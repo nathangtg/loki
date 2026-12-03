@@ -15,6 +15,22 @@ from src.tools.utils.window_capture import capture_focused_window
 LOGGER = logging.getLogger(__name__)
 
 _MIN_NATIVE_ELEMENTS = 8
+_PAGE_TEXT_LINES = 30
+_WEB_LABEL_LIMIT = 50
+_GENERAL_LABEL_LIMIT = 40
+_IGNORED_LABEL_MAX_CHARS = 3
+_OCR_MAX_LINES = 40
+_OCR_TEXT_CHARS = 60
+_NATIVE_ELEMENT_LIMIT = 60
+_NATIVE_TEXT_CHARS = 60
+_LOCATOR_ELEMENT_LIMIT = 80
+_SIDEBAR_ELEMENT_CAP = 6
+_SIDEBAR_X_THRESHOLD = 200
+_LABEL_CHARS = 50
+_TREE_LINE_LIMIT = 25
+_TREE_LABEL_CHARS = 40
+_LOG_URL_CHARS = 60
+_LOG_TITLE_CHARS = 40
 
 
 def observe_node(state: LokiState) -> dict[str, Any]:
@@ -47,8 +63,8 @@ def observe_node(state: LokiState) -> dict[str, Any]:
 
     LOGGER.info(
         "observe: url=%s title=%s text=%d chars, ax_tree=%d chars, %d element lines",
-        cur_url[:60] if cur_url else "(none)",
-        page_title[:40] if page_title else "(none)",
+        cur_url[:_LOG_URL_CHARS] if cur_url else "(none)",
+        page_title[:_LOG_TITLE_CHARS] if page_title else "(none)",
         len(page_text),
         len(ax_tree),
         elements_str.count("\n") + 1 if elements_str else 0,
@@ -94,7 +110,7 @@ def _try_cdp_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | None:
         cdp_elements = get_cdp_ax_elements(app_info["cdp_port"])
         if len(cdp_elements) >= _MIN_NATIVE_ELEMENTS:
             elements_str = _format_native_elements(cdp_elements)
-            page_text = "\n".join(e["text"] for e in cdp_elements[:30])
+            page_text = "\n".join(e["text"] for e in cdp_elements[:_PAGE_TEXT_LINES])
             LOGGER.info("observe: CDP tier accepted (%d elements)", len(cdp_elements))
             return elements_str, page_text
     except Exception as exc:
@@ -109,7 +125,7 @@ def _try_osascript_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | No
         osa_elements = get_osascript_elements(app_info["name"])
         if len(osa_elements) >= _MIN_NATIVE_ELEMENTS:
             elements_str = _format_native_elements(osa_elements)
-            page_text = "\n".join(e["text"] for e in osa_elements[:30])
+            page_text = "\n".join(e["text"] for e in osa_elements[:_PAGE_TEXT_LINES])
             LOGGER.info("observe: osascript tier accepted (%d elements)", len(osa_elements))
             return elements_str, page_text
     except Exception as exc:
@@ -133,17 +149,17 @@ def _try_ax_locator_tier(target_pid: int | None) -> tuple[str, str, str, dict[st
             e["label"]
             for e in all_locators
             if e.get("label")
-            and len(str(e["label"]).strip()) > 3
+            and len(str(e["label"]).strip()) > _IGNORED_LABEL_MAX_CHARS
             and "AXWebArea" in str(e.get("locator", ""))
         ]
         general_labels = [
             e["label"]
             for e in all_locators
             if e.get("label")
-            and len(str(e["label"]).strip()) > 3
+            and len(str(e["label"]).strip()) > _IGNORED_LABEL_MAX_CHARS
             and e.get("role", "") not in ("AXMenuBarItem", "AXMenuBar", "AXMenuItem")
         ]
-        chosen_labels = web_labels[:50] if web_labels else general_labels[:40]
+        chosen_labels = web_labels[:_WEB_LABEL_LIMIT] if web_labels else general_labels[:_GENERAL_LABEL_LIMIT]
         page_text = "\n".join(chosen_labels)
 
         interactable_content = [
@@ -181,8 +197,8 @@ def _append_ocr_fallback(
         ocr_lines_raw = run_ocr(img_path)
         if ocr_lines_raw:
             ocr_lines = [
-                f"[{start_idx + i:02d}] [static] <ocr> {text[:60]}"
-                for i, text in enumerate(ocr_lines_raw[:40])
+                f"[{start_idx + i:02d}] [static] <ocr> {text[:_OCR_TEXT_CHARS]}"
+                for i, text in enumerate(ocr_lines_raw[:_OCR_MAX_LINES])
                 if text.strip()
             ]
             if ocr_lines:
@@ -222,18 +238,18 @@ def _observe_native(target_app: str = "") -> tuple[str, str, str, dict[str, Any]
 
 def _format_native_elements(elements: list[dict[str, Any]]) -> str:
     lines = []
-    for i, e in enumerate(elements[:60]):
+    for i, e in enumerate(elements[:_NATIVE_ELEMENT_LIMIT]):
         role = e.get("role_desc") or e.get("role", "").removeprefix("AX").lower() or "element"
-        text = e.get("text", "")[:60]
+        text = e.get("text", "")[:_NATIVE_TEXT_CHARS]
         marker = "" if e.get("interactable", True) else " [static]"
         lines.append(f"[{i:02d}]{marker} <{role}> {text}")
     return "\n".join(lines)
 
 
 def _format_locator_elements(locators: list[dict[str, Any]]) -> tuple[str, dict[str, Any], dict[str, Any]]:
-    max_elements = 80
-    sidebar_cap = 6
-    sidebar_x_threshold = 200
+    max_elements = _LOCATOR_ELEMENT_LIMIT
+    sidebar_cap = _SIDEBAR_ELEMENT_CAP
+    sidebar_x_threshold = _SIDEBAR_X_THRESHOLD
 
     def is_sidebar(e: dict[str, Any]) -> bool:
         loc = e.get("locator", "").lower()
@@ -258,7 +274,7 @@ def _format_locator_elements(locators: list[dict[str, Any]]) -> tuple[str, dict[
 
     label_counts: dict[str, int] = {}
     for e in ordered:
-        lbl = (e.get("label") or "")[:50].strip().lower()
+        lbl = (e.get("label") or "")[:_LABEL_CHARS].strip().lower()
         if lbl:
             label_counts[lbl] = label_counts.get(lbl, 0) + 1
 
@@ -267,7 +283,7 @@ def _format_locator_elements(locators: list[dict[str, Any]]) -> tuple[str, dict[
     coords_map: dict[str, Any] = {}
     for i, e in enumerate(ordered):
         role = e.get("role", "").removeprefix("AX").lower() or "element"
-        label = e.get("label", "")[:50]
+        label = e.get("label", "")[:_LABEL_CHARS]
         container = (e.get("container") or "").strip()
         is_dup = label_counts.get(label.strip().lower(), 0) > 1
         role_tag = f"{role} @{container}" if (container and is_dup) else role
@@ -291,7 +307,7 @@ def _format_locator_tree(locators: list[dict[str, Any]]) -> str:
         role = e.get("role", "")
         label = e.get("label", "")
         enabled = "enabled" if e.get("enabled", True) else "disabled"
-        lines.append(f'[{role}] "{label[:40]}" {enabled}')
-        if len(lines) >= 25:
+        lines.append(f'[{role}] "{label[:_TREE_LABEL_CHARS]}" {enabled}')
+        if len(lines) >= _TREE_LINE_LIMIT:
             break
     return "\n".join(lines)

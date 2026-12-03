@@ -27,6 +27,91 @@ from src.graph.llm import call_llm_audio
 
 VOICE_LOGGER = LOGGER.getChild("voice.http")
 
+_STT_CHUNK_SECONDS = 0.1
+_AUDIO_SUFFIXES = (("mp3", ".mp3"), ("flac", ".flac"))
+_TRUTHY_HEADER_VALUES = ("1", "true", "yes")
+_LOG_COMMAND_CHARS = 80
+
+
+def _audio_suffix(content_type: str) -> str:
+    for marker, suffix in _AUDIO_SUFFIXES:
+        if marker in content_type:
+            return suffix
+    return ".wav"
+
+
+def _client_wants_tts(headers: Any) -> bool:
+    return headers.get("X-Loki-Client-TTS", "").strip() in _TRUTHY_HEADER_VALUES
+
+
+def _transcribe_with_stt(wav_path: str) -> tuple[str, Any]:
+    engine = get_stt_engine()
+    if not engine.is_loaded:
+        engine.load()
+
+    audio_samples = read_wav_as_16k_mono_f32(wav_path)
+    session = engine.create_session(f"assist-audio-{uuid.uuid4().hex[:8]}")
+    chunk_samples = int(VOICE_SAMPLE_RATE_HZ * _STT_CHUNK_SECONDS)
+    for i in range(0, len(audio_samples), chunk_samples):
+        session.add_audio(audio_samples[i : i + chunk_samples])
+    transcription = session.finalize().text
+    metrics = session.get_metrics()
+    engine.release_session(session.session_id)
+    LOGGER.info(
+        "Transcribed audio via Speculative STT (savings=%.1f%%, verified=%s): %s",
+        metrics.compute_savings_pct,
+        metrics.verification_triggered,
+        transcription[:_LOG_COMMAND_CHARS],
+    )
+    return transcription, metrics
+
+
+def _transcribe_audio(audio_data: bytes, suffix: str) -> tuple[str, Any]:
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(audio_data)
+        wav_path = tmp.name
+    try:
+        return _transcribe_with_stt(wav_path)
+    except Exception as stt_err:
+        LOGGER.warning("Speculative STT failed, falling back to LLM audio: %s", stt_err)
+        return call_llm_audio(wav_path), None
+    finally:
+        if os.path.exists(wav_path):
+            os.unlink(wav_path)
+
+
+def _stt_metrics_payload(metrics: Any) -> dict[str, Any]:
+    return {
+        "compute_savings_pct": round(metrics.compute_savings_pct, 1),
+        "verification_triggered": metrics.verification_triggered,
+        "mean_entropy": round(metrics.mean_entropy, 3),
+        "total_chunks": metrics.total_chunks,
+    }
+
+
+def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: dict[str, Any], label: str) -> str:
+    job_id = str(uuid.uuid4())
+    with jobs_lock:
+        job_done_events[job_id] = threading.Event()
+        jobs[job_id] = {
+            "status": "running",
+            "result": None,
+            "steps": [],
+            "messages": messages,
+            "question": None,
+        }
+
+    LOGGER.info("Accepted %s %s: %s", label, job_id, command[:_LOG_COMMAND_CHARS])
+    stop_system_speech()
+    threading.Thread(
+        target=run_pipeline_async,
+        args=(job_id, command),
+        kwargs=pipeline_kwargs,
+        daemon=True,
+        name=f"loki-pipeline-{job_id[:8]}",
+    ).start()
+    return job_id
+
 
 class LokiHandler(BaseHTTPRequestHandler):
     def do_POST(self):
@@ -83,27 +168,7 @@ class LokiHandler(BaseHTTPRequestHandler):
             self._respond(400, {"status": "error", "message": "Empty command"})
             return
 
-        job_id = str(uuid.uuid4())
-        with jobs_lock:
-            job_done_events[job_id] = threading.Event()
-            jobs[job_id] = {
-                "status": "running",
-                "result": None,
-                "steps": [],
-                "messages": [],
-                "question": None,
-            }
-
-        LOGGER.info("Accepted job %s: %s", job_id, command)
-        client_tts = self.headers.get("X-Loki-Client-TTS", "").strip() in ("1", "true", "yes")
-        stop_system_speech()
-        threading.Thread(
-            target=run_pipeline_async,
-            args=(job_id, command),
-            kwargs={"client_handles_tts": client_tts},
-            daemon=True,
-            name=f"loki-pipeline-{job_id[:8]}",
-        ).start()
+        job_id = _start_job(command, [], {"client_handles_tts": _client_wants_tts(self.headers)}, "job")
 
         self._respond(202, {"status": "accepted", "job_id": job_id})
 
@@ -125,75 +190,18 @@ class LokiHandler(BaseHTTPRequestHandler):
                 self._respond(400, {"status": "error", "message": "No audio data received"})
                 return
 
-            ext = ".wav"
-            if "mp3" in content_type:
-                ext = ".mp3"
-            elif "flac" in content_type:
-                ext = ".flac"
-
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-                tmp.write(audio_data)
-                wav_path = tmp.name
-
-            transcription = ""
-            metrics = None
-            try:
-                engine = get_stt_engine()
-                if not engine.is_loaded:
-                    engine.load()
-
-                audio_samples = read_wav_as_16k_mono_f32(wav_path)
-                session = engine.create_session(f"assist-audio-{uuid.uuid4().hex[:8]}")
-                chunk_samples = int(VOICE_SAMPLE_RATE_HZ * 0.1)
-                for i in range(0, len(audio_samples), chunk_samples):
-                    session.add_audio(audio_samples[i : i + chunk_samples])
-                transcript = session.finalize()
-                transcription = transcript.text
-                metrics = session.get_metrics()
-                engine.release_session(session.session_id)
-                LOGGER.info(
-                    "Transcribed audio via Speculative STT (savings=%.1f%%, verified=%s): %s",
-                    metrics.compute_savings_pct,
-                    metrics.verification_triggered,
-                    transcription[:80],
-                )
-            except Exception as stt_err:
-                LOGGER.warning(
-                    "Speculative STT failed, falling back to LLM audio: %s",
-                    stt_err,
-                )
-
-                transcription = call_llm_audio(wav_path)
-            finally:
-                if os.path.exists(wav_path):
-                    os.unlink(wav_path)
-
+            transcription, metrics = _transcribe_audio(audio_data, _audio_suffix(content_type))
             command = transcription.strip()
             if not command:
                 self._respond(400, {"status": "error", "message": "Could not transcribe audio"})
                 return
 
-            job_id = str(uuid.uuid4())
-            with jobs_lock:
-                job_done_events[job_id] = threading.Event()
-                jobs[job_id] = {
-                    "status": "running",
-                    "result": None,
-                    "steps": [],
-                    "messages": [{"type": "transcription", "content": command}],
-                    "question": None,
-                }
-
-            LOGGER.info("Accepted audio job %s: %s", job_id, command[:80])
-            client_tts = self.headers.get("X-Loki-Client-TTS", "").strip() in ("1", "true", "yes")
-            stop_system_speech()
-            threading.Thread(
-                target=run_pipeline_async,
-                args=(job_id, command),
-                kwargs={"speak_response": True, "client_handles_tts": client_tts},
-                daemon=True,
-                name=f"loki-pipeline-{job_id[:8]}",
-            ).start()
+            job_id = _start_job(
+                command,
+                [{"type": "transcription", "content": command}],
+                {"speak_response": True, "client_handles_tts": _client_wants_tts(self.headers)},
+                "audio job",
+            )
 
             resp_payload: dict[str, Any] = {
                 "status": "accepted",
@@ -201,13 +209,7 @@ class LokiHandler(BaseHTTPRequestHandler):
                 "transcription": command,
             }
             if metrics:
-                resp_payload["stt_metrics"] = {
-                    "compute_savings_pct": round(metrics.compute_savings_pct, 1),
-                    "verification_triggered": metrics.verification_triggered,
-                    "mean_entropy": round(metrics.mean_entropy, 3),
-                    "total_chunks": metrics.total_chunks,
-                }
-
+                resp_payload["stt_metrics"] = _stt_metrics_payload(metrics)
             self._respond(202, resp_payload)
 
         except Exception as exc:

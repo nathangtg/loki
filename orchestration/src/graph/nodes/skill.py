@@ -18,6 +18,8 @@ from src.skills.registry import find_skill_by_name
 
 LOGGER = logging.getLogger(__name__)
 
+_ROUTE_NUM_PREDICT = 256
+
 def _matched_hardcoded_skills(goal: str, plan: list[str] | None = None) -> list:
     goal_lower = (goal or "").lower()
     is_multi_step = bool(plan and len(plan) > 1) or is_compound_web_goal(goal)
@@ -56,6 +58,36 @@ def _mentioned_installed_app(goal: str, installed_apps: list[str]) -> str | None
     return None
 
 
+def _run_skill(
+    state: LokiState,
+    skill: Any,
+    intent_name: str,
+    params: dict[str, Any],
+    target_label: str | None = None,
+) -> dict[str, Any] | None:
+    try:
+        result_msg = skill.execute(intent_name, params)
+        LOGGER.info("skill_node: executed %s.%s → %s", skill.name, intent_name, result_msg[:120])
+    except Exception as exc:
+        LOGGER.warning("skill_node: %s.%s failed: %s", skill.name, intent_name, exc)
+        return None
+
+    on_step = state.get("on_step")
+    if on_step:
+        try:
+            on_step(intent_name, skill.name, result_msg[:120])
+        except Exception:
+            pass
+
+    history = list(state.get("history", []))
+    history.append({"action": intent_name, "target": target_label or skill.name, "result": result_msg})
+    return {
+        "done": True,
+        "result": result_msg,
+        "history": history,
+    }
+
+
 def _execute_and_record(
     state: LokiState,
     skill_name: str,
@@ -66,33 +98,10 @@ def _execute_and_record(
     skill = find_skill_by_name(skill_name)
     if skill is None:
         return None
-    try:
-        result_msg = skill.execute(intent_name, params)
-        LOGGER.info("skill_node: executed %s.%s → %s", skill_name, intent_name, result_msg[:120])
-    except Exception as exc:
-        LOGGER.warning("skill_node: %s.%s failed: %s", skill_name, intent_name, exc)
-        return None
-
-    on_step = state.get("on_step")
-    if on_step:
-        try:
-            on_step(intent_name, skill_name, result_msg[:120])
-        except Exception:
-            pass
-
-    history = list(state.get("history", []))
-    history.append({"action": intent_name, "target": target_label or skill_name, "result": result_msg})
-    return {
-        "done": True,
-        "result": result_msg,
-        "history": history,
-    }
+    return _run_skill(state, skill, intent_name, params, target_label)
 
 
-def skill_node(state: LokiState) -> dict[str, Any]:
-    ensure_builtin_skills_loaded()
-    goal = state.get("goal", "")
-
+def _try_direct_routes(state: LokiState, goal: str) -> dict[str, Any] | None:
     direct_query = extract_direct_web_search_query(goal)
     if direct_query:
         res = _execute_and_record(state, "web_search", "search_web", {"query": direct_query}, target_label=direct_query)
@@ -105,25 +114,30 @@ def skill_node(state: LokiState) -> dict[str, Any]:
             return res
 
     for skill, intent_name, params in iter_goal_matches(goal):
-        res = _execute_and_record(state, skill.name, intent_name, params)
+        res = _run_skill(state, skill, intent_name, params)
         if res:
             return res
+    return None
 
+
+def _candidate_skills_for(state: LokiState, goal: str) -> list[Any]:
     candidates = _matched_hardcoded_skills(goal, state.get("plan"))
-    if not candidates:
-        mentioned_app = _mentioned_installed_app(goal, state.get("installed_apps", []))
-        if mentioned_app and is_info_question(goal):
-            # Generated .sdef skills only expose commands that act on an app; they cannot
-            # answer a question, so let the UI loop read the screen and reply instead.
-            LOGGER.info("skill_node: info question — skipping discovered %s skill", mentioned_app)
-        elif mentioned_app:
-            discovered = discover_skill_for_app(mentioned_app)
-            if discovered:
-                candidates = [discovered]
+    if candidates:
+        return candidates
 
-    if not candidates:
-        return {}
+    mentioned_app = _mentioned_installed_app(goal, state.get("installed_apps", []))
+    if mentioned_app and is_info_question(goal):
+        # Generated .sdef skills only expose commands that act on an app; they cannot
+        # answer a question, so let the UI loop read the screen and reply instead.
+        LOGGER.info("skill_node: info question — skipping discovered %s skill", mentioned_app)
+    elif mentioned_app:
+        discovered = discover_skill_for_app(mentioned_app)
+        if discovered:
+            return [discovered]
+    return []
 
+
+def _choose_skill_with_llm(goal: str, candidates: list[Any]) -> tuple[Any, str, dict[str, Any]] | None:
     skills_context = "\n\n".join(s.describe() for s in candidates)
     prompt = f"GOAL: {goal}\n\nAVAILABLE SKILLS:\n{skills_context}"
 
@@ -131,46 +145,43 @@ def skill_node(state: LokiState) -> dict[str, Any]:
         raw = call_llm(
             SKILL_ROUTE_SYSTEM,
             prompt,
-            num_predict=256,
+            num_predict=_ROUTE_NUM_PREDICT,
             temperature=0.0,
             grammar=grammar_for_skill_candidates(candidates),
         )
         decision = extract_json(raw)
     except Exception as exc:
         LOGGER.warning("skill_node: routing call failed: %s", exc)
-        return {}
+        return None
 
     skill_name = decision.get("skill", "none")
     intent_name = decision.get("intent", "none")
     params = decision.get("params", {}) or {}
 
     if skill_name in ("none", "", None) or intent_name in ("none", "", None):
-        return {}
+        return None
 
     skill = next((s for s in candidates if s.name == skill_name), None)
     if skill is None:
         LOGGER.warning("skill_node: unknown skill '%s'", skill_name)
+        return None
+    return skill, intent_name, params
+
+
+def skill_node(state: LokiState) -> dict[str, Any]:
+    ensure_builtin_skills_loaded()
+    goal = state.get("goal", "")
+
+    direct = _try_direct_routes(state, goal)
+    if direct:
+        return direct
+
+    candidates = _candidate_skills_for(state, goal)
+    if not candidates:
         return {}
 
-    try:
-        result_msg = skill.execute(intent_name, params)
-        LOGGER.info("skill_node: executed %s.%s → %s", skill_name, intent_name, result_msg)
-    except Exception as exc:
-        LOGGER.warning("skill_node: execution failed (%s.%s): %s", skill_name, intent_name, exc)
+    choice = _choose_skill_with_llm(goal, candidates)
+    if choice is None:
         return {}
-
-    on_step = state.get("on_step")
-    if on_step:
-        try:
-            on_step(intent_name, skill_name, result_msg[:120])
-        except Exception:
-            pass
-
-    history = list(state.get("history", []))
-    history.append({"action": intent_name, "target": skill_name, "result": result_msg})
-
-    return {
-        "done": True,
-        "result": result_msg,
-        "history": history,
-    }
+    skill, intent_name, params = choice
+    return _run_skill(state, skill, intent_name, params) or {}

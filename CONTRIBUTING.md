@@ -17,7 +17,7 @@ make models         # downloads the LLM, TTS and STT models
 make dev            # starts the server, then the macOS app
 ```
 
-See [README.md](README.md) for configuration.
+See [README.md](README.md) for configuration and [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organised.
 
 ## Checks
 

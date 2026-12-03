@@ -28,6 +28,39 @@ TERSE_SYSTEM_ENABLED = os.getenv("LOKI_TERSE_SYSTEM", "0") in ("1", "true", "Tru
 MAX_TURNS = 25
 
 
+class Action(TypedDict, total=False):
+    action: str
+    url: str
+    target: str
+    selector: str
+    text: str
+    combo: str
+    direction: str
+    name: str
+    query: str
+    description: str
+    destination: str
+    summary: str
+    reason: str
+    question: str
+    seconds: int
+
+
+class HistoryEntry(TypedDict, total=False):
+    action: str
+    target: str
+    result: str
+    url: str
+    selector: str
+    text: str
+
+
+class Finding(TypedDict, total=False):
+    type: str
+    query_or_url: str
+    content: str
+
+
 class LokiState(TypedDict, total=False):
     goal: str
     on_step: Any
@@ -39,8 +72,8 @@ class LokiState(TypedDict, total=False):
     plan_reasoning: str
 
     turn: int
-    history: list[dict]
-    next_action: dict
+    history: list[HistoryEntry]
+    next_action: Action
     done: bool
     user_answer: str
 
@@ -54,7 +87,7 @@ class LokiState(TypedDict, total=False):
     _prev_locators: list[str]
     ui_delta_summary: str
 
-    findings: list[dict]
+    findings: list[Finding]
 
     step_routed: bool
 

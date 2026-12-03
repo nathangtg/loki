@@ -7,7 +7,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from src.graph.config import LokiState
+from src.graph.config import Action, HistoryEntry, LokiState
 from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.safari import read_safari_front_document
 from src.tools.utils.ax_locator import activate_app, wait_for_safari_ready
@@ -21,6 +21,13 @@ from src.memory import SessionMemory
 from src.knowledge.site_knowledge import SiteKnowledge
 
 LOGGER = logging.getLogger(__name__)
+
+_DEFAULT_WAIT_SECONDS = 2
+_RECORDED_RESULT_CHARS = 200
+_REPORTED_RESULT_CHARS = 120
+_TARGET_PREVIEW_CHARS = 60
+_PASSWORD_PLACEHOLDER = "{{password}}"
+_PASSWORD_MASK = "••••••••"
 
 _SHORTCUTS_CACHE: dict[str, str] = {}
 
@@ -76,7 +83,7 @@ def _ensure_app_focused(state: LokiState) -> None:
         activate_app(app_name)
 
 
-def _human_label(action: str, decision: dict[str, Any], screen_elements: str = "") -> str:
+def _human_label(action: str, decision: Action, screen_elements: str = "") -> str:
     if action == "navigate":
         url = decision.get("url", "")
         domain = urllib.parse.urlparse(url).netloc or url
@@ -120,7 +127,7 @@ def _human_label(action: str, decision: dict[str, Any], screen_elements: str = "
 
 
 def _handle_navigate(
-    decision: dict[str, Any],
+    decision: Action,
     state: LokiState,
     updates: dict[str, Any],
     bt: dict[str, Any] | None = None,
@@ -135,7 +142,7 @@ def _handle_navigate(
 
 
 def _handle_click(
-    decision: dict[str, Any],
+    decision: Action,
     state: LokiState,
     updates: dict[str, Any],
     bt: dict[str, Any] | None = None,
@@ -203,7 +210,7 @@ def _append_finding(state: LokiState, updates: dict[str, Any], kind: str, source
     updates["findings"] = findings
 
 
-def _handle_web_search(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
+def _handle_web_search(decision: Action, state: LokiState, updates: dict[str, Any]) -> str:
     query = decision.get("query", "")
 
     result = WebSearchTool()._run(query)
@@ -211,7 +218,7 @@ def _handle_web_search(decision: dict[str, Any], state: LokiState, updates: dict
     return result
 
 
-def _handle_read_url(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
+def _handle_read_url(decision: Action, state: LokiState, updates: dict[str, Any]) -> str:
     url = decision.get("url", "")
 
     result = FetchPageContentTool()._run(url)
@@ -224,7 +231,7 @@ def _handle_read_url(decision: dict[str, Any], state: LokiState, updates: dict[s
 
 
 def _handle_type_text(
-    decision: dict[str, Any],
+    decision: Action,
     state: LokiState,
     bt: dict[str, Any] | None = None,
     nt: dict[str, Any] | None = None,
@@ -293,7 +300,7 @@ def _generate_content(state: LokiState, description: str) -> str:
     return agent.generate(description)
 
 
-def _handle_type_content(decision: dict[str, Any], state: LokiState, nt: dict[str, Any]) -> str:
+def _handle_type_content(decision: Action, state: LokiState, nt: dict[str, Any]) -> str:
     desc = decision.get("description", "")
     text = _generate_content(state, desc)
     LOGGER.info("Generated content (%d chars): %s…", len(text), text[:80])
@@ -347,7 +354,7 @@ def _write_file(title: str, text: str) -> str:
 
 
 def _handle_write_content(
-    decision: dict[str, Any], state: LokiState, nt: dict[str, Any]
+    decision: Action, state: LokiState, nt: dict[str, Any]
 ) -> str:
     destination = (decision.get("destination") or "").strip().lower()
     description = decision.get("description", "")
@@ -382,7 +389,7 @@ def _handle_write_content(
     return nt["type"]._run(text)
 
 
-def _handle_key_combo(decision: dict[str, Any], state: LokiState, nt: dict[str, Any]) -> str:
+def _handle_key_combo(decision: Action, state: LokiState, nt: dict[str, Any]) -> str:
     combo = decision.get("combo", "")
     if not state.get("current_url"):
         _ensure_app_focused(state)
@@ -391,7 +398,7 @@ def _handle_key_combo(decision: dict[str, Any], state: LokiState, nt: dict[str, 
     return result
 
 
-def _handle_open_app(decision: dict[str, Any], state: LokiState, updates: dict[str, Any], nt: dict[str, Any]) -> str:
+def _handle_open_app(decision: Action, state: LokiState, updates: dict[str, Any], nt: dict[str, Any]) -> str:
     name = decision.get("name", "")
 
     apps = state.get("installed_apps") or nt["find_apps"]._run("").strip().splitlines()
@@ -427,11 +434,11 @@ def _handle_open_app(decision: dict[str, Any], state: LokiState, updates: dict[s
     return result
 
 
-def _handle_scroll(decision: dict[str, Any], state: LokiState, nt: dict[str, Any]) -> str:
+def _handle_scroll(decision: Action, state: LokiState, nt: dict[str, Any]) -> str:
     return nt["scroll"]._run(decision.get("direction", "down"))
 
 
-def _handle_ask_user(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
+def _handle_ask_user(decision: Action, state: LokiState, updates: dict[str, Any]) -> str:
     question = decision.get("question", "I need more information to proceed.")
     ask_fn = state.get("ask_user")
     if ask_fn:
@@ -443,6 +450,97 @@ def _handle_ask_user(decision: dict[str, Any], state: LokiState, updates: dict[s
     return "Cannot ask user (not running interactively)"
 
 
+def _dispatch(
+    action: str,
+    decision: Action,
+    state: LokiState,
+    updates: dict[str, Any],
+    bt: dict[str, Any],
+    nt: dict[str, Any],
+) -> tuple[str, bool]:
+    if action == "navigate":
+        return _handle_navigate(decision, state, updates, bt)
+    if action == "click":
+        return _handle_click(decision, state, updates, bt, nt), False
+    if action == "read_page":
+        return _handle_read_page(updates, nt), False
+    if action == "web_search":
+        return _handle_web_search(decision, state, updates), False
+    if action == "read_url":
+        return _handle_read_url(decision, state, updates), False
+    if action == "write_content":
+        return _handle_write_content(decision, state, nt), False
+    if action == "type_text":
+        return _handle_type_text(decision, state, bt, nt), False
+    if action == "type_content":
+        return _handle_type_content(decision, state, nt), False
+    if action == "key_combo":
+        return _handle_key_combo(decision, state, nt), False
+    if action == "open_app":
+        return _handle_open_app(decision, state, updates, nt), False
+    if action == "wait":
+        return nt["wait"]._run(str(decision.get("seconds", _DEFAULT_WAIT_SECONDS))), False
+    if action == "scroll":
+        return _handle_scroll(decision, state, nt), False
+    if action == "ask_user":
+        return _handle_ask_user(decision, state, updates), False
+    if action in ("done", "fail"):
+        result = decision.get("summary", decision.get("reason", "Finished"))
+        updates["result"] = result
+        return result, False
+    return f"Unknown action: {action}", False
+
+
+def _is_secret_entry(action: str, decision: Action, result: Any) -> bool:
+    return action == "type_text" and (
+        decision.get("text", "").strip() == _PASSWORD_PLACEHOLDER
+        or "password" in str(decision.get("selector", "")).lower()
+        or _PASSWORD_MASK in str(result)
+    )
+
+
+def _target_label(decision: Action, safe_text: str) -> str:
+    return (
+        decision.get("url")
+        or decision.get("target")
+        or decision.get("name")
+        or decision.get("query")
+        or safe_text[:_TARGET_PREVIEW_CHARS]
+        or decision.get("description", "")[:_TARGET_PREVIEW_CHARS]
+        or decision.get("combo")
+        or decision.get("direction")
+        or ""
+    )
+
+
+def _history_entry(action: str, decision: Action, result: Any) -> tuple[HistoryEntry, str]:
+    raw_text = decision.get("text", "")
+    safe_text = _PASSWORD_PLACEHOLDER if _is_secret_entry(action, decision, result) else raw_text
+    target = _target_label(decision, safe_text)
+    entry: HistoryEntry = {"action": action, "target": target, "result": str(result)[:_RECORDED_RESULT_CHARS]}
+    if decision.get("url"):
+        entry["url"] = decision["url"]
+    if decision.get("selector"):
+        entry["selector"] = decision["selector"]
+    if decision.get("text"):
+        entry["text"] = safe_text
+    return entry, target
+
+
+def _record_and_notify(state: LokiState, action: str, target: str, result: Any) -> None:
+    try:
+        SessionMemory().record_action("graph", action, target, str(result)[:_RECORDED_RESULT_CHARS])
+    except Exception:
+        pass
+
+    on_step = state.get("on_step")
+    if on_step:
+        try:
+            on_step(action, target, str(result)[:_REPORTED_RESULT_CHARS])
+        except Exception:
+            pass
+
+
 def act_node(state: LokiState) -> dict[str, Any]:
     decision = state.get("next_action", {})
     action = decision.get("action", "done")
@@ -451,100 +549,27 @@ def act_node(state: LokiState) -> dict[str, Any]:
     bt: dict[str, Any] = {}
 
     LOGGER.info("act: %s", decision)
-    result = ""
     updates: dict[str, Any] = {}
 
     try:
-        if action == "navigate":
-            res, is_blocked = _handle_navigate(decision, state, updates, bt)
-            if is_blocked:
-                history.append({"action": "navigate", "target": decision.get("url", ""), "result": res})
-                updates["history"] = history
-                return updates
-            result = res
-        elif action == "click":
-            result = _handle_click(decision, state, updates, bt, nt)
-        elif action == "read_page":
-            result = _handle_read_page(updates, nt)
-        elif action == "web_search":
-            result = _handle_web_search(decision, state, updates)
-        elif action == "read_url":
-            result = _handle_read_url(decision, state, updates)
-        elif action == "write_content":
-            result = _handle_write_content(decision, state, nt)
-        elif action == "type_text":
-            result = _handle_type_text(decision, state, bt, nt)
-        elif action == "type_content":
-            result = _handle_type_content(decision, state, nt)
-        elif action == "key_combo":
-            result = _handle_key_combo(decision, state, nt)
-        elif action == "open_app":
-            result = _handle_open_app(decision, state, updates, nt)
-        elif action == "wait":
-            result = nt["wait"]._run(str(decision.get("seconds", 2)))
-        elif action == "scroll":
-            result = _handle_scroll(decision, state, nt)
-        elif action == "ask_user":
-            result = _handle_ask_user(decision, state, updates)
-        elif action in ("done", "fail"):
-            result = decision.get("summary", decision.get("reason", "Finished"))
-            updates["result"] = result
-        else:
-            result = f"Unknown action: {action}"
+        result, is_blocked = _dispatch(action, decision, state, updates, bt, nt)
     except Exception as exc:
-        result = f"Error: {exc}"
+        result, is_blocked = f"Error: {exc}", False
         LOGGER.error("act failed: %s", exc)
+
+    if is_blocked:
+        history.append({"action": "navigate", "target": decision.get("url", ""), "result": result})
+        updates["history"] = history
+        return updates
 
     on_message = state.get("on_message")
     if on_message and action not in ("ask_user",):
         on_message("step", _human_label(action, decision, state.get("screen_elements", "")))
 
-    raw_text_val = decision.get("text", "")
-    is_secret_entry = (
-        action == "type_text"
-        and (
-            raw_text_val.strip() == "{{password}}"
-            or "password" in str(decision.get("selector", "")).lower()
-            or "••••••••" in str(result)
-        )
-    )
-    safe_text_val = "{{password}}" if is_secret_entry else raw_text_val
-    target_str = (
-        decision.get("url")
-        or decision.get("target")
-        or decision.get("name")
-        or decision.get("query")
-        or safe_text_val[:60]
-        or decision.get("description", "")[:60]
-        or decision.get("combo")
-        or decision.get("direction")
-        or ""
-    )
-    history_entry = {
-        "action": action,
-        "target": target_str,
-        "result": str(result)[:200],
-    }
-    if decision.get("url"):
-        history_entry["url"] = decision["url"]
-    if decision.get("selector"):
-        history_entry["selector"] = decision["selector"]
-    if decision.get("text"):
-        history_entry["text"] = safe_text_val
-    history.append(history_entry)
+    entry, target = _history_entry(action, decision, result)
+    history.append(entry)
+    _record_and_notify(state, action, target, result)
 
-    try:
-        SessionMemory().record_action("graph", action, target_str, str(result)[:200])
-    except Exception:
-        pass
-
-    on_step = state.get("on_step")
-    if on_step:
-        try:
-            on_step(action, target_str, str(result)[:120])
-        except Exception:
-            pass
-
-    LOGGER.info("act result: %s", str(result)[:120])
+    LOGGER.info("act result: %s", str(result)[:_REPORTED_RESULT_CHARS])
     updates["history"] = history
     return updates

@@ -6,6 +6,7 @@ from typing import Any
 from langchain_core.tools import BaseTool
 
 from src.agents.base_agent import BaseAgent
+from src.graph.config import Finding
 from src.tools.mapper_tools import get_ax_elements, capture_screen, timestamped_screenshot_path
 from src.tools.utils.ocr import run_ocr
 from src.tools.browser_tools import BrowserConnection
@@ -113,7 +114,7 @@ class ContentAgent(BaseAgent):
             return description
 
     @staticmethod
-    def format_findings(findings: list[dict], page_text: str = "") -> str:
+    def format_findings(findings: list[Finding], page_text: str = "") -> str:
         parts: list[str] = []
         for f in findings:
             kind = f.get("type", "read")
@@ -125,7 +126,7 @@ class ContentAgent(BaseAgent):
         return "\n\n".join(parts)
 
     def generate_from_findings(
-        self, description: str, findings: list[dict], page_text: str = ""
+        self, description: str, findings: list[Finding], page_text: str = ""
     ) -> str:
         context = self.format_findings(findings, page_text)
         if not context:

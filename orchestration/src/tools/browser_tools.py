@@ -594,25 +594,7 @@ class BrowserGetTextTool(BaseTool):
             return f"Error getting text: {exc}"
 
 
-class BrowserGetElementsTool(BaseTool):
-
-    name: str = "BrowserGetElementsTool"
-    description: str = (
-        "List interactive elements (inputs, buttons, links) on the current page. "
-        "Returns a summary of clickable/typeable elements with their selectors and "
-        "visible text. Pass 'all' for everything, or a CSS scope selector to limit "
-        "the search (e.g. '.login-form', '#main')."
-    )
-
-    def _run(self, input: Any) -> str:
-        scope = str(input).strip()
-        if not scope or scope.lower() == "all":
-            scope = "body"
-
-        try:
-            page = BrowserConnection.get_page()
-            elements = page.evaluate(
-                """(scope) => {
+_LIST_ELEMENTS_JS = """(scope) => {
                 const root = document.querySelector(scope) || document.body;
                 const results = [];
                 const els = root.querySelectorAll(
@@ -692,47 +674,67 @@ class BrowserGetElementsTool(BaseTool):
                     });
                 });
                 return results;
-            }""",
-                scope,
-            )
+            }"""
 
+
+def _format_element_listing(elements: list[dict[str, Any]]) -> str:
+    useful = [
+        e
+        for e in elements
+        if e.get("text") or e.get("id") or e.get("name") or e.get("placeholder")
+    ]
+    visible_els = [e for e in useful if e.get("visible")]
+    hidden_els = [
+        e
+        for e in useful
+        if not e.get("visible") and (e.get("text") or e.get("id"))
+    ]
+
+    lines = [f"Found {len(visible_els)} visible + {len(hidden_els)} hidden:"]
+    lines.append("VISIBLE:")
+
+    for el in visible_els:
+        label = (
+            el.get("text")
+            or el.get("id")
+            or el.get("name")
+            or el.get("placeholder")
+            or "?"
+        )
+        lines.append(f"  {label}  → {el['selector']}")
+
+    if hidden_els:
+        lines.append("HIDDEN:")
+        for el in hidden_els:
+            label = el.get("text") or el.get("id") or "?"
+            pm = el.get("parentMenu")
+            expand = f'  [click "{pm["text"]}" first]' if pm else ""
+            lines.append(f"  {label}  → {el['selector']}{expand}")
+
+    return "\n".join(lines)
+
+
+class BrowserGetElementsTool(BaseTool):
+
+    name: str = "BrowserGetElementsTool"
+    description: str = (
+        "List interactive elements (inputs, buttons, links) on the current page. "
+        "Returns a summary of clickable/typeable elements with their selectors and "
+        "visible text. Pass 'all' for everything, or a CSS scope selector to limit "
+        "the search (e.g. '.login-form', '#main')."
+    )
+
+    def _run(self, input: Any) -> str:
+        scope = str(input).strip()
+        if not scope or scope.lower() == "all":
+            scope = "body"
+
+        try:
+            page = BrowserConnection.get_page()
+            elements = page.evaluate(_LIST_ELEMENTS_JS, scope)
             if not elements:
                 return f"No interactive elements found in '{scope}'."
-
-            useful = [
-                e
-                for e in elements
-                if e.get("text") or e.get("id") or e.get("name") or e.get("placeholder")
-            ]
-            visible_els = [e for e in useful if e.get("visible")]
-            hidden_els = [
-                e
-                for e in useful
-                if not e.get("visible") and (e.get("text") or e.get("id"))
-            ]
-
-            lines = [f"Found {len(visible_els)} visible + {len(hidden_els)} hidden:"]
-            lines.append("VISIBLE:")
-
-            for el in visible_els:
-                label = (
-                    el.get("text")
-                    or el.get("id")
-                    or el.get("name")
-                    or el.get("placeholder")
-                    or "?"
-                )
-                lines.append(f"  {label}  → {el['selector']}")
-
-            if hidden_els:
-                lines.append("HIDDEN:")
-                for el in hidden_els:
-                    label = el.get("text") or el.get("id") or "?"
-                    pm = el.get("parentMenu")
-                    expand = f'  [click "{pm["text"]}" first]' if pm else ""
-                    lines.append(f"  {label}  → {el['selector']}{expand}")
-
-            return "\n".join(lines)
+            return _format_element_listing(elements)
         except Exception as exc:
             return f"Error listing elements: {exc}"
 

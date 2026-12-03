@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from src.graph.answers import goal_needs_spoken_answer, synthesize_answer_or_complete
-from src.graph.config import LokiState
+from src.graph.config import HistoryEntry, LokiState
 from src.graph.grammars import REFLECT_GRAMMAR, load_grammar
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import REFLECT_SYSTEM
@@ -14,6 +14,13 @@ from src.audio.tts.system import humanize_goal_completion
 LOGGER = logging.getLogger(__name__)
 
 _FAILURE_WORDS = ("error", "no element", "could not", "failed", "unknown application", "timed out")
+_FAST_CONTINUE_ACTIONS = frozenset({"wait", "read_page", "scroll", "key_combo"})
+_ADVANCING_ACTIONS = frozenset({"open_app", "navigate", "click", "type_content", "web_search", "read_url", "write_content"})
+_RECOVERY_FAILURES = 2
+_RECENT_WINDOW = 4
+_RECENT_RESULT_CHARS = 100
+_LAST_RESULT_CHARS = 200
+_REFLECT_NUM_PREDICT = 256
 
 
 def _is_failed_result(res_text: str) -> bool:
@@ -60,6 +67,109 @@ def _goal_is_only_open_app(goal: str) -> bool:
     return not _BEYOND_OPEN_GOAL_RE.search(goal or "")
 
 
+def _finishes_single_open_app(state: LokiState, plan: list[str], last_action: str, last_result_lower: str) -> bool:
+    return (
+        len(plan) == 1
+        and last_action == "open_app"
+        and "error" not in last_result_lower
+        and _goal_is_only_open_app(state.get("goal", ""))
+    )
+
+
+def _consecutive_failures(history: list[HistoryEntry]) -> int:
+    count = 0
+    for h in reversed(history[-_RECENT_WINDOW:]):
+        if not _is_failed_result(str(h.get("result", ""))):
+            break
+        count += 1
+    return count
+
+
+def _recovery_prompt(state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry]) -> str:
+    cur_step_text = plan[plan_step] if plan_step < len(plan) else ""
+    recent_lines = "\n".join(
+        f"- {h.get('action')}: {h.get('target', '')} -> {str(h.get('result', ''))[:_RECENT_RESULT_CHARS]}"
+        for h in history[-_RECENT_WINDOW:]
+    )
+    return (
+        f"GOAL: {state.get('goal', '')}\n"
+        f"CURRENT PLAN: {plan}\n"
+        f"CURRENT STEP ({plan_step + 1}/{len(plan)}): {cur_step_text}\n"
+        f"RECENT FAILED ACTIONS:\n{recent_lines}"
+    )
+
+
+def _recover_with_llm(
+    state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry]
+) -> dict[str, Any] | None:
+    try:
+        raw = call_llm(
+            REFLECT_SYSTEM,
+            _recovery_prompt(state, plan, plan_step, history),
+            num_predict=_REFLECT_NUM_PREDICT,
+            temperature=0.0,
+            grammar=load_grammar(REFLECT_GRAMMAR),
+        )
+        decision = extract_json(raw)
+        if not decision:
+            return None
+        new_plan, new_step, is_done = _apply_plan_adjustment(plan, plan_step, decision)
+        LOGGER.info(
+            "reflect: LLM plan adjustment '%s' -> step %d/%d",
+            decision.get("adjust", "none"),
+            new_step + 1,
+            len(new_plan),
+        )
+        updates: dict[str, Any] = {"plan": new_plan, "plan_step": new_step}
+        if is_done:
+            updates["done"] = True
+            updates["result"] = synthesize_answer_or_complete(state, history)
+        return updates
+    except Exception as exc:
+        LOGGER.debug("reflect: LLM recovery reflection skipped: %s", exc)
+        return None
+
+
+def _after_failure(
+    state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry], last_action: str
+) -> dict[str, Any]:
+    if _consecutive_failures(history) >= _RECOVERY_FAILURES and plan:
+        recovered = _recover_with_llm(state, plan, plan_step, history)
+        if recovered is not None:
+            return recovered
+
+    LOGGER.info(
+        "reflect: last action '%s' reported failure — retrying step %d without LLM call",
+        last_action,
+        plan_step + 1,
+    )
+    return {}
+
+
+def _after_success(
+    state: LokiState,
+    plan: list[str],
+    plan_step: int,
+    history: list[HistoryEntry],
+    last_action: str,
+    last_result_lower: str,
+) -> dict[str, Any]:
+    advances = last_action in _ADVANCING_ACTIONS or (
+        last_action == "type_text" and "pressed return" in last_result_lower
+    )
+    if not (advances and plan):
+        return {}
+
+    if plan_step < len(plan) - 1:
+        new_step = plan_step + 1
+        LOGGER.info("reflect: deterministic advance step %d→%d after '%s'", plan_step + 1, new_step + 1, last_action)
+        return {"plan_step": new_step}
+    if not goal_needs_spoken_answer(state.get("goal", "")):
+        LOGGER.info("reflect: final step '%s' succeeded — marking goal complete", last_action)
+        return {"done": True, "result": synthesize_answer_or_complete(state, history)}
+    return {}
+
+
 def reflect_node(state: LokiState) -> dict[str, Any]:
     if state.get("done"):
         return {}
@@ -73,98 +183,20 @@ def reflect_node(state: LokiState) -> dict[str, Any]:
 
     last = history[-1]
     last_action = last.get("action", "")
-    last_result = str(last.get("result", ""))[:200]
-    last_result_lower = last_result.lower()
+    last_result_lower = str(last.get("result", ""))[:_LAST_RESULT_CHARS].lower()
 
-    if plan_len := len(plan):
-        if (
-            plan_len == 1
-            and last_action == "open_app"
-            and "error" not in last_result_lower
-            and _goal_is_only_open_app(state.get("goal", ""))
-        ):
-            LOGGER.info("reflect: single-step open_app succeeded — marking goal complete")
-            return {
-                "done": True,
-                "result": humanize_goal_completion(state.get("goal", ""), history=history),
-            }
+    if _finishes_single_open_app(state, plan, last_action, last_result_lower):
+        LOGGER.info("reflect: single-step open_app succeeded — marking goal complete")
+        return {
+            "done": True,
+            "result": humanize_goal_completion(state.get("goal", ""), history=history),
+        }
 
-    if last_action in {"wait", "read_page", "scroll", "key_combo"}:
+    if last_action in _FAST_CONTINUE_ACTIONS:
         LOGGER.info("reflect: fast-continue after '%s'", last_action)
         return {}
 
-    failed = _is_failed_result(last_result_lower)
-    if failed:
-        consecutive_failures = 0
-        for h in reversed(history[-4:]):
-            if _is_failed_result(str(h.get("result", ""))):
-                consecutive_failures += 1
-            else:
-                break
+    if _is_failed_result(last_result_lower):
+        return _after_failure(state, plan, plan_step, history, last_action)
 
-        if consecutive_failures >= 2 and plan:
-            cur_step_text = plan[plan_step] if plan_step < len(plan) else ""
-            recent_lines = "\n".join(
-                f"- {h.get('action')}: {h.get('target', '')} -> {str(h.get('result', ''))[:100]}"
-                for h in history[-4:]
-            )
-            prompt = (
-                f"GOAL: {state.get('goal', '')}\n"
-                f"CURRENT PLAN: {plan}\n"
-                f"CURRENT STEP ({plan_step + 1}/{len(plan)}): {cur_step_text}\n"
-                f"RECENT FAILED ACTIONS:\n{recent_lines}"
-            )
-            try:
-                raw = call_llm(
-                    REFLECT_SYSTEM,
-                    prompt,
-                    num_predict=256,
-                    temperature=0.0,
-                    grammar=load_grammar(REFLECT_GRAMMAR),
-                )
-                decision = extract_json(raw)
-                if decision:
-                    new_plan, new_step, is_done = _apply_plan_adjustment(plan, plan_step, decision)
-                    LOGGER.info(
-                        "reflect: LLM plan adjustment '%s' -> step %d/%d",
-                        decision.get("adjust", "none"),
-                        new_step + 1,
-                        len(new_plan),
-                    )
-                    updates: dict[str, Any] = {"plan": new_plan, "plan_step": new_step}
-                    if is_done:
-                        updates["done"] = True
-                        updates["result"] = synthesize_answer_or_complete(state, history)
-                    return updates
-            except Exception as exc:
-                LOGGER.debug("reflect: LLM recovery reflection skipped: %s", exc)
-
-        LOGGER.info(
-            "reflect: last action '%s' reported failure — retrying step %d without LLM call",
-            last_action,
-            plan_step + 1,
-        )
-        return {}
-
-    if last_action in {"open_app", "navigate", "click", "type_content", "web_search", "read_url", "write_content"} or (
-        last_action == "type_text" and "pressed return" in last_result_lower
-    ):
-        if plan_len := len(plan):
-            if plan_step < plan_len - 1:
-                new_step = plan_step + 1
-                LOGGER.info(
-                    "reflect: deterministic advance step %d→%d after '%s'",
-                    plan_step + 1,
-                    new_step + 1,
-                    last_action,
-                )
-                return {"plan_step": new_step}
-            if not goal_needs_spoken_answer(state.get("goal", "")):
-                LOGGER.info("reflect: final step '%s' succeeded — marking goal complete", last_action)
-                return {
-                    "done": True,
-                    "result": synthesize_answer_or_complete(state, history),
-                }
-        return {}
-
-    return {}
+    return _after_success(state, plan, plan_step, history, last_action, last_result_lower)
