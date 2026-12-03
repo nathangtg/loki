@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from src.graph.answers import goal_needs_spoken_answer, synthesize_answer_or_complete
-from src.graph.config import LokiState
+from src.graph.config import HistoryEntry, LokiState
 from src.graph.grammars import REFLECT_GRAMMAR, load_grammar
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import REFLECT_SYSTEM
@@ -76,7 +76,7 @@ def _finishes_single_open_app(state: LokiState, plan: list[str], last_action: st
     )
 
 
-def _consecutive_failures(history: list[dict[str, Any]]) -> int:
+def _consecutive_failures(history: list[HistoryEntry]) -> int:
     count = 0
     for h in reversed(history[-_RECENT_WINDOW:]):
         if not _is_failed_result(str(h.get("result", ""))):
@@ -85,7 +85,7 @@ def _consecutive_failures(history: list[dict[str, Any]]) -> int:
     return count
 
 
-def _recovery_prompt(state: LokiState, plan: list[str], plan_step: int, history: list[dict[str, Any]]) -> str:
+def _recovery_prompt(state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry]) -> str:
     cur_step_text = plan[plan_step] if plan_step < len(plan) else ""
     recent_lines = "\n".join(
         f"- {h.get('action')}: {h.get('target', '')} -> {str(h.get('result', ''))[:_RECENT_RESULT_CHARS]}"
@@ -100,7 +100,7 @@ def _recovery_prompt(state: LokiState, plan: list[str], plan_step: int, history:
 
 
 def _recover_with_llm(
-    state: LokiState, plan: list[str], plan_step: int, history: list[dict[str, Any]]
+    state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry]
 ) -> dict[str, Any] | None:
     try:
         raw = call_llm(
@@ -131,7 +131,7 @@ def _recover_with_llm(
 
 
 def _after_failure(
-    state: LokiState, plan: list[str], plan_step: int, history: list[dict[str, Any]], last_action: str
+    state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry], last_action: str
 ) -> dict[str, Any]:
     if _consecutive_failures(history) >= _RECOVERY_FAILURES and plan:
         recovered = _recover_with_llm(state, plan, plan_step, history)
@@ -150,7 +150,7 @@ def _after_success(
     state: LokiState,
     plan: list[str],
     plan_step: int,
-    history: list[dict[str, Any]],
+    history: list[HistoryEntry],
     last_action: str,
     last_result_lower: str,
 ) -> dict[str, Any]:

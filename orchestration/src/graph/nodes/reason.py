@@ -5,7 +5,14 @@ from collections import Counter
 from typing import Any
 from urllib.parse import urlparse
 
-from src.graph.config import MAX_TURNS, PROMPT_COMPRESSION_ENABLED, TERSE_SYSTEM_ENABLED, LokiState
+from src.graph.config import (
+    MAX_TURNS,
+    PROMPT_COMPRESSION_ENABLED,
+    TERSE_SYSTEM_ENABLED,
+    Finding,
+    HistoryEntry,
+    LokiState,
+)
 from src.graph.grammars import extract_element_indices, grammar_for_step
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompt_utils import (
@@ -38,7 +45,7 @@ _PAGE_TEXT_PROMPT_CHARS = 500
 _ACTION_NUM_PREDICT = 512
 
 
-def _build_history_summary(history: list[dict]) -> tuple[str, set[str]]:
+def _build_history_summary(history: list[HistoryEntry]) -> tuple[str, set[str]]:
     history_lines = []
     for i, h in enumerate(history[-_HISTORY_WINDOW:]):
         res_short = str(h.get("result", ""))[:_HISTORY_RESULT_CHARS]
@@ -93,7 +100,7 @@ def _prepare_element_list(
     return "\n".join(compress_elements(capped))
 
 
-def _format_findings(findings: list[dict]) -> str:
+def _format_findings(findings: list[Finding]) -> str:
     if not findings:
         return ""
     parts: list[str] = []
