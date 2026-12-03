@@ -96,7 +96,7 @@ class FindMacApplicationsTool(BaseTool):
     description: str = "A tool for finding applications on a Mac system."
 
     def _run(self, input: str = "") -> str:
-        from src.graph.app_knowledge import AppKnowledge
+        from src.knowledge.app_knowledge import AppKnowledge
 
         return "\n".join(AppKnowledge().scan_and_save())
 
@@ -107,7 +107,7 @@ class OpenMacApplicationTool(BaseTool):
     installed_apps: list[str] | None = None
 
     def _run(self, input: str) -> str:
-        from src.graph.app_knowledge import AppKnowledge
+        from src.knowledge.app_knowledge import AppKnowledge
 
         exact_app_name, err = AppKnowledge().resolve_app(
             input, custom_apps=self.installed_apps or []

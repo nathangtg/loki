@@ -5,7 +5,7 @@ import json
 import pytest
 
 import src.graph.nodes.plan as plan_mod
-from src.graph import _after_plan
+from src.graph.builder import _after_plan
 
 
 def _state(goal: str = "hello there", **extra) -> dict:
@@ -147,7 +147,7 @@ def test_app_list_query_answers_deterministically_without_llm_call(monkeypatch: 
     def _boom(*a, **k):
         raise AssertionError("call_llm should not be invoked for a deterministic app-list query")
 
-    from src.graph.app_knowledge import AppKnowledge
+    from src.knowledge.app_knowledge import AppKnowledge
 
     monkeypatch.setattr(plan_mod, "call_llm", _boom)
     monkeypatch.setattr(AppKnowledge, "get_canonical_names", lambda self: ["Safari", "Notes", "Calculator"])

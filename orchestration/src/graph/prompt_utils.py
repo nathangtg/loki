@@ -138,7 +138,7 @@ def rank_elements(
         return [elements[i] for i in ranked_lex[:top_k]]
 
     try:
-        from src.graph.vector_store import embed_query, embed_documents
+        from src.knowledge.vector_store import embed_query, embed_documents
         import numpy as np
 
         query_vec = np.asarray(embed_query(query_text), dtype=np.float32)
@@ -194,7 +194,7 @@ def narrow_elements_iterative(
     groups = [elements[i : i + group_size] for i in range(0, len(elements), group_size)]
 
     try:
-        from src.graph.vector_store import embed_query, embed_documents
+        from src.knowledge.vector_store import embed_query, embed_documents
         import numpy as np
 
         query_vec = np.asarray(embed_query(query_text), dtype=np.float32)
