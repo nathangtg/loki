@@ -593,10 +593,18 @@ def _find_free_slot(params: dict) -> str:
     return f"No free slot of {duration_minutes} min found on {date_label}."
 
 
+def match_calendar_goal(goal: str) -> tuple[str, dict] | None:
+    params = extract_calendar_event_from_goal(goal)
+    return ("create_event", params) if params else None
+
+
 _calendar_skill = Skill(
     name="calendar",
     description="Read and write Apple Calendar events via AppleScript",
     app_names={"calendar", "apple calendar", "ical"},
+    matcher=match_calendar_goal,
+    match_order=10,
+    match_reason="Direct calendar event creation via Calendar skill",
 )
 
 _calendar_skill.add_intent(

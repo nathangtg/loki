@@ -186,6 +186,9 @@ def _build_spotify_skill() -> Skill:
         name="spotify",
         description="Spotify — search, play a track URI, pause, skip tracks, check the current track, and adjust volume via local AppleScript",
         app_names={"spotify", "spotify.app"},
+        matcher=extract_spotify_intent_from_goal,
+        match_order=30,
+        match_reason="Direct playback action via Spotify skill",
     )
 
     skill.add_intent(

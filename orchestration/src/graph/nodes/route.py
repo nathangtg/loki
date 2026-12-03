@@ -7,7 +7,7 @@ from src.graph.config import LokiState
 from src.graph.grammars import grammar_for_skill_candidates
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import STEP_ROUTE_SYSTEM
-from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills_loaded
+from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills_loaded, iter_goal_matches
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,39 +46,6 @@ def _format_step_context(state: LokiState) -> str:
     return "\n".join(parts)
 
 
-def _extract_intent(skill_name: str, step_text: str) -> tuple[str, dict[str, Any]] | None:
-    # Imported lazily: the skill modules import src.graph.llm, which would be circular at load time.
-    if skill_name == "calendar":
-        from src.skills.calendar_skill import extract_calendar_event_from_goal
-
-        params = extract_calendar_event_from_goal(step_text)
-        return ("create_event", params) if params else None
-    if skill_name == "mail":
-        from src.skills.mail_skill import extract_mail_intent_from_goal
-
-        return extract_mail_intent_from_goal(step_text)
-    if skill_name == "spotify":
-        from src.skills.spotify_skill import extract_spotify_intent_from_goal
-
-        return extract_spotify_intent_from_goal(step_text)
-    return None
-
-
-def _try_deterministic_step_route(step_text: str, candidates: list) -> tuple[Any, str, dict[str, Any]] | None:
-    by_name = {s.name: s for s in candidates}
-    for name in ("calendar", "mail", "spotify"):
-        if name not in by_name:
-            continue
-        try:
-            match = _extract_intent(name, step_text)
-        except Exception as exc:
-            LOGGER.warning("route_node: %s intent extraction failed: %s", name, exc)
-            continue
-        if match:
-            return by_name[name], match[0], match[1]
-    return None
-
-
 def route_node(state: LokiState) -> dict[str, Any]:
     ensure_builtin_skills_loaded()
 
@@ -93,7 +60,7 @@ def route_node(state: LokiState) -> dict[str, Any]:
     if not candidates:
         return {"step_routed": False}
 
-    det_match = _try_deterministic_step_route(step_text, candidates)
+    det_match = next(iter_goal_matches(step_text, only=candidates), None)
     if det_match is not None:
         skill, intent_name, params = det_match
         skill_name = skill.name

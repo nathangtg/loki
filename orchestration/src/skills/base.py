@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Optional
+
+GoalMatcher = Callable[[str], Optional[tuple[str, dict]]]
 
 
 @dataclass
@@ -18,6 +20,9 @@ class Skill:
     description: str
     app_names: set[str]
     intents: dict[str, SkillIntent] = field(default_factory=dict)
+    matcher: Optional[GoalMatcher] = None
+    match_order: int = 100
+    match_reason: str = ""
 
     def add_intent(self, intent: SkillIntent) -> None:
         self.intents[intent.name] = intent
