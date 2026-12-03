@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+from typing import Iterable, Iterator
 
 from src.skills.base import Skill
 
@@ -34,6 +35,23 @@ def register_skill(skill: Skill) -> None:
 
 def all_skills() -> list[Skill]:
     return list(_REGISTRY)
+
+
+def iter_goal_matches(
+    goal: str, only: Iterable[Skill] | None = None
+) -> Iterator[tuple[Skill, str, dict]]:
+    if only is None:
+        ensure_builtin_skills_loaded()
+    pool = _REGISTRY if only is None else only
+    with_matcher = [s for s in pool if getattr(s, "matcher", None)]
+    for skill in sorted(with_matcher, key=lambda s: s.match_order):
+        try:
+            match = skill.matcher(goal)
+        except Exception as exc:
+            LOGGER.warning("skills: %s matcher failed: %s", skill.name, exc)
+            continue
+        if match:
+            yield skill, match[0], match[1]
 
 
 def find_skill_for_app(app_name: str) -> Skill | None:
