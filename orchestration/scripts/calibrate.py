@@ -7,9 +7,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-CALIBRATION_PATH = Path(__file__).parent / "calibration.json"
+from src.tools.utils.constants import CALIBRATION_PATH
+
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 SCREENSHOT_PATH = Path(__file__).parent / "data" / "screenshots" / "calibration_capture.png"
 
 MARKERS = [
@@ -23,6 +25,7 @@ FONT_SIZE = 28
 
 
 def _save_calibration(data: dict) -> None:
+    CALIBRATION_PATH.parent.mkdir(parents=True, exist_ok=True)
     CALIBRATION_PATH.write_text(json.dumps(data, indent=2))
 
 

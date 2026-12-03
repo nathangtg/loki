@@ -13,6 +13,7 @@ from langchain_core.tools import BaseTool
 from src.memory import SessionMemory
 
 from .utils import (
+    CALIBRATION_PATH,
     CLICK_RETRY_DELAY,
     MAX_CLICK_RETRIES,
     VALID_IMAGE_EXTENSIONS,
@@ -416,10 +417,9 @@ class ClickByLabelTool(BaseTool):
                 substr_end_x = substr_start_x + len(label) * char_w
                 click_x = int((substr_start_x + substr_end_x) / 2)
 
-        cal_path = Path(__file__).resolve().parents[2] / "calibration.json"
         try:
-            if cal_path.exists():
-                cal = json.loads(cal_path.read_text())
+            if CALIBRATION_PATH.exists():
+                cal = json.loads(CALIBRATION_PATH.read_text())
                 click_x += int(cal.get("offset_x", 0))
                 click_y += int(cal.get("offset_y", 0))
         except Exception:
