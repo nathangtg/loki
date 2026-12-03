@@ -77,6 +77,21 @@ Speech input uses [Moonshine](https://github.com/usefulsensors/moonshine) stream
 - Swift 5.9+ (Xcode Command Line Tools)
 - About 5 GB of disk for the default models, and a Hugging Face account if you want the embedding model
 
+## Memory footprint
+
+With the default configuration, four models stay resident in one Python process:
+
+| Model | Role | Runtime |
+|:--|:--|:--|
+| Gemma 4 E2B (Q4_K_M, with the `mmproj` projector) | Planning, routing, UI actions, vision | llama.cpp on Metal |
+| Moonshine Tiny Streaming | Draft speech-to-text | ONNX on CPU |
+| Moonshine Small Streaming | Verifier speech-to-text | ONNX on CPU |
+| EmbeddingGemma-300M | UI element ranking and knowledge retrieval | sentence-transformers |
+
+The author measured a peak of about **4.6 GB** with these four loaded. The hardware, context size and `.env` settings used for that run were not recorded, so treat it as a rough figure and measure your own: `uv run python scripts/voice_demo.py --text "..."` from `orchestration/` prints resident memory after warmup and after one full turn.
+
+Kokoro TTS (`LOKI_TTS_BACKEND=kokoro`), LLMLingua prompt compression (`LOKI_PROMPT_COMPRESSION=1`) and a draft LLM (`LOKI_SPECULATIVE_MODE=draft_model`) are off by default and add to this figure when enabled. The wake word uses Apple's on-device recognizer, which is outside the Python process.
+
 ## Quick start
 
 ```bash
