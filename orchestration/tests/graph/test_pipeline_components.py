@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -62,6 +64,7 @@ class TestPipelineComponents(unittest.TestCase):
         total_intents = sum(len(s.intents) for s in skills)
         self.assertGreaterEqual(total_intents, 50)
 
+    @unittest.skipUnless(sys.platform == "darwin", "needs the macOS Finder scripting dictionary")
     def test_sdef_command_and_property_discovery(self) -> None:
         finder_bundle = find_app_bundle_path("Finder")
         self.assertIsNotNone(finder_bundle)
@@ -147,10 +150,12 @@ class TestPipelineComponents(unittest.TestCase):
             "findings": [{"type": "read", "query_or_url": "q3.pdf", "content": "Revenue grew 14%."}],
             "shortcuts_raw": "New Note -> Cmd+N",
         }
-        p1 = _assemble_prompt(state, "Open Notes", True, "  (none)", '[00] button "New"', set())
-        p2 = _assemble_prompt(
-            state, "Click New", True, "  1. open_app Notes -> OK", '[00] button "New"', set()
-        )
+        apps = "INSTALLED APPS:\n" + "\n".join(f"  - App {i}" for i in range(40))
+        with mock.patch("src.graph.app_knowledge.AppKnowledge.format_for_prompt", return_value=apps):
+            p1 = _assemble_prompt(state, "Open Notes", True, "  (none)", '[00] button "New"', set())
+            p2 = _assemble_prompt(
+                state, "Click New", True, "  1. open_app Notes -> OK", '[00] button "New"', set()
+            )
         common = 0
         for c1, c2 in zip(p1, p2):
             if c1 == c2:
@@ -190,6 +195,7 @@ class TestPipelineComponents(unittest.TestCase):
         mem.record_action("graph", "open_app", "Notes", "Opened Notes")
         self.assertEqual(mem.current_app, "Notes")
 
+    @unittest.skipUnless(sys.platform == "darwin", "needs macOS Quartz and the system clipboard")
     def test_pdfkit_and_clipboard_skills_live(self) -> None:
         import Quartz
         from Foundation import NSURL

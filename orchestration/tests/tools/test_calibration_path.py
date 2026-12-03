@@ -5,7 +5,7 @@ from pathlib import Path
 from src.tools import mapper_tools
 from src.tools.utils.constants import CALIBRATION_PATH
 
-_SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "calibrate.py"
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "calibrate.py"
 
 
 def _load_calibrate_script():

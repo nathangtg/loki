@@ -82,6 +82,7 @@ def test_full_vocabulary_includes_research_and_write_actions():
 
 
 def test_grammars_compile_with_llama_cpp():
+    pytest.importorskip("llama_cpp")
     for grammar_text in (
         g.ACTION_GRAMMAR,
         g.RESEARCH_GRAMMAR,
@@ -102,6 +103,12 @@ def test_extract_element_indices_and_constrained_grammar():
     assert "idx-token" in constrained
     assert '"\\"[00]\\""' in constrained
     assert '"\\"[12]\\""' in constrained
+
+
+def test_constrained_grammar_compiles_with_llama_cpp():
+    pytest.importorskip("llama_cpp")
+    indices = g.extract_element_indices('[00] button "Save"\n[03] textfield "Username"')
+    constrained = g.grammar_for_step("Click the Save button", APPS, valid_indices=indices)
     assert g._compile(constrained) is not None
 
 
