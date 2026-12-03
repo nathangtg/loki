@@ -67,12 +67,12 @@ def _warmup_llm() -> None:
 def _warmup_vectors() -> None:
     LOGGER.info("Warmup: loading EmbeddingGemma-300M …")
     try:
-        from src.graph.vector_store import _get_embedding_model, VectorStore
+        from src.knowledge.vector_store import _get_embedding_model, VectorStore
 
         _get_embedding_model()
         LOGGER.info("Warmup: embedding model loaded")
 
-        from src.graph.site_knowledge import SiteKnowledge
+        from src.knowledge.site_knowledge import SiteKnowledge
 
         sk = SiteKnowledge()
         count = sk.sync_vectors()
@@ -84,7 +84,7 @@ def _warmup_vectors() -> None:
 
 def _warmup_apps() -> None:
     try:
-        from src.graph.app_knowledge import AppKnowledge
+        from src.knowledge.app_knowledge import AppKnowledge
 
         ak = AppKnowledge()
         apps = ak.get_installed_apps()

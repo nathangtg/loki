@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import logging
+from typing import Any, Callable
+
+from src.graph import telemetry
+from src.graph.builder import build_loki_graph
+from src.knowledge.app_knowledge import AppKnowledge
+from src.knowledge.playbook import (
+    _extract_domain,
+    extract_credentials_from_goal,
+    get_native_macro,
+    get_playbook_for_goal,
+    record_native_macro,
+    record_playbook,
+    replay_login,
+    replay_native_macro,
+)
+from src.knowledge.site_knowledge import SiteKnowledge
+from src.memory import SessionMemory
+
+LOGGER = logging.getLogger(__name__)
+
+RECURSION_LIMIT = 150
+
+
+def run_graph(
+    goal: str,
+    on_step: Callable[..., Any] | None = None,
+    on_message: Callable[..., Any] | None = None,
+    ask_user: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    with telemetry.run(goal):
+        return _run(goal, on_step, on_message, ask_user)
+
+
+def _run(
+    goal: str,
+    on_step: Callable[..., Any] | None,
+    on_message: Callable[..., Any] | None,
+    ask_user: Callable[..., Any] | None,
+) -> dict[str, Any]:
+    memory = SessionMemory()
+    memory.record_command(goal)
+
+    macro_message = _replay_known_macro(goal, on_step)
+    if macro_message is not None:
+        return {"status": "ok", "message": macro_message, "turns": 0}
+
+    graph = build_loki_graph()
+    apps = _installed_apps()
+    replay_history = _replay_login_if_known(goal, memory, on_step)
+
+    final = graph.invoke(
+        _initial_state(goal, on_step, on_message, ask_user, apps, replay_history, memory.get_state_only()),
+        config={"recursion_limit": RECURSION_LIMIT},
+    )
+    _record_outcome(goal, memory, final)
+
+    return {
+        "status": "ok",
+        "message": final.get("result", ""),
+        "turns": final.get("turn", 0),
+    }
+
+
+def _replay_known_macro(goal: str, on_step: Callable[..., Any] | None) -> str | None:
+    native_macro = get_native_macro(goal)
+    if not native_macro:
+        return None
+    with telemetry.stage("macro_replay"):
+        replayed, _history, message = replay_native_macro(native_macro, on_step=on_step)
+    if not replayed:
+        return None
+    LOGGER.info("Replayed native AXPath macro for goal '%s' in 0 LLM turns", goal[:60])
+    return message
+
+
+def _installed_apps() -> list[str]:
+    try:
+        return AppKnowledge().get_installed_apps()
+    except Exception:
+        return []
+
+
+def _login_credentials(goal: str, domain: str) -> dict[str, str]:
+    try:
+        creds = SiteKnowledge().resolve_credentials_for_domain(domain)
+    except Exception:
+        creds = {}
+    if not (creds.get("username") and creds.get("password")):
+        extracted = extract_credentials_from_goal(goal)
+        if extracted.get("username"):
+            creds["username"] = extracted["username"]
+        if extracted.get("password"):
+            creds["password"] = extracted["password"]
+    return creds
+
+
+def _replay_login_if_known(
+    goal: str, memory: SessionMemory, on_step: Callable[..., Any] | None
+) -> list[dict[str, Any]]:
+    domain, playbook = get_playbook_for_goal(goal)
+    if not (playbook and playbook.get("login")):
+        return []
+
+    logged_in = memory.logged_in.get(domain) or ""
+    if logged_in:
+        LOGGER.info("Already on %s (logged_in=%s) — skipping playbook login", domain, logged_in)
+        return []
+
+    creds = _login_credentials(goal, domain)
+    if not (creds.get("username") and creds.get("password")):
+        LOGGER.info("Playbook exists for %s but no credentials in goal — delegating to planner", domain)
+        return []
+
+    LOGGER.info("Replaying playbook for %s (%d login steps)", domain, len(playbook["login"]))
+    with telemetry.stage("login_replay"):
+        history = replay_login(playbook, creds, on_step=on_step)
+    if history and "Error" not in history[-1].get("result", ""):
+        memory.logged_in[domain] = "confirmed"
+    return history
+
+
+def _initial_state(
+    goal: str,
+    on_step: Callable[..., Any] | None,
+    on_message: Callable[..., Any] | None,
+    ask_user: Callable[..., Any] | None,
+    installed_apps: list[str],
+    history: list[dict[str, Any]],
+    session_context: str,
+) -> dict[str, Any]:
+    return {
+        "goal": goal,
+        "on_step": on_step,
+        "on_message": on_message,
+        "ask_user": ask_user,
+        "turn": 0,
+        "history": history,
+        "plan": [],
+        "plan_step": 0,
+        "plan_reasoning": "",
+        "next_action": {},
+        "done": False,
+        "current_url": "",
+        "page_title": "",
+        "page_text": "",
+        "screen_elements": "",
+        "installed_apps": installed_apps,
+        "shortcuts_raw": "",
+        "browser_launched": False,
+        "findings": [],
+        "step_routed": False,
+        "result": "",
+        "error": "",
+        "session_context": session_context,
+    }
+
+
+def _record_outcome(goal: str, memory: SessionMemory, final: dict[str, Any]) -> None:
+    if not final.get("result") or final.get("error"):
+        return
+
+    full_history = final.get("history", [])
+    final_url = final.get("current_url", "")
+    memory.current_url = final_url
+    memory.current_page_title = final.get("page_title", "")
+
+    final_domain = _extract_domain(final_url)
+    if final_domain:
+        record_playbook(domain=final_domain, history=full_history, post_login_url=final_url)
+    elif final.get("_opened_app_name"):
+        record_native_macro(goal=goal, app_name=str(final.get("_opened_app_name")), history=full_history)

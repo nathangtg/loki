@@ -4,7 +4,7 @@ import pytest
 
 import src.graph.nodes.finish as finish_mod
 import src.graph.nodes.reason as reason_mod
-import src.graph.site_knowledge as sk_mod
+import src.knowledge.site_knowledge as sk_mod
 
 
 def _state(**extra) -> dict:

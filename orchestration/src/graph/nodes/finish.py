@@ -56,7 +56,7 @@ def finish_node(state: LokiState) -> dict[str, Any]:
 
     def _run_site_learning() -> None:
         try:
-            from src.graph.site_knowledge import SiteKnowledge
+            from src.knowledge.site_knowledge import SiteKnowledge
 
             sk = SiteKnowledge()
             sk.learn_from_session(

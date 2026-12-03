@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from src.graph.config import LokiState
-from src.graph.tools import get_native_tools, live_title, live_url
+from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.ax_locator import activate_app, wait_for_safari_ready
 
 LOGGER = logging.getLogger(__name__)
@@ -235,7 +235,7 @@ def _handle_type_text(
     is_secret = text.strip() == "{{password}}" or "password" in (raw_sel + " " + selector).lower()
     if text.strip() == "{{password}}":
         try:
-            from src.graph.site_knowledge import SiteKnowledge
+            from src.knowledge.site_knowledge import SiteKnowledge
 
             resolved_pw = SiteKnowledge().resolve_password_for_domain(
                 state.get("current_url") or state.get("goal", "")
@@ -404,7 +404,7 @@ def _handle_key_combo(decision: dict[str, Any], state: LokiState, nt: dict[str, 
 
 def _handle_open_app(decision: dict[str, Any], state: LokiState, updates: dict[str, Any], nt: dict[str, Any]) -> str:
     name = decision.get("name", "")
-    from src.graph.app_knowledge import AppKnowledge
+    from src.knowledge.app_knowledge import AppKnowledge
 
     apps = state.get("installed_apps") or nt["find_apps"]._run("").strip().splitlines()
     exact, err = AppKnowledge().resolve_app(name, custom_apps=apps)

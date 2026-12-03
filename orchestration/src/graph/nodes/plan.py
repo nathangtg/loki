@@ -71,7 +71,7 @@ def _looks_like_app_list_query(goal: str) -> bool:
 
 
 def _answer_installed_apps(state: LokiState) -> str:
-    from src.graph.app_knowledge import AppKnowledge, canonicalize_app_name
+    from src.knowledge.app_knowledge import AppKnowledge, canonicalize_app_name
 
     try:
         apps = AppKnowledge().get_canonical_names()
@@ -100,7 +100,7 @@ def _fix_plan(steps: list[str], goal: str, installed_apps: list[str]) -> list[st
     goal_lower = goal.lower()
     if not installed_apps:
         try:
-            from src.graph.app_knowledge import AppKnowledge
+            from src.knowledge.app_knowledge import AppKnowledge
 
             installed_apps = AppKnowledge().get_canonical_names()
         except Exception:
@@ -167,7 +167,7 @@ def _build_plan_prompt(state: LokiState, goal: str) -> str:
     user_parts: list[str] = []
 
     try:
-        from src.graph.app_knowledge import AppKnowledge
+        from src.knowledge.app_knowledge import AppKnowledge
 
         ak = AppKnowledge()
         app_ctx = ak.format_for_prompt(limit=40)
@@ -178,7 +178,7 @@ def _build_plan_prompt(state: LokiState, goal: str) -> str:
     user_parts.append(f"\nGoal: {goal}")
 
     try:
-        from src.graph.site_knowledge import SiteKnowledge
+        from src.knowledge.site_knowledge import SiteKnowledge
 
         sk = SiteKnowledge()
         known_url = sk.resolve_site_url(goal)
