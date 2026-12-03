@@ -8,8 +8,8 @@ from src.skills import calendar_skill
 
 def test_parse_datetime_natural_expressions():
     tomorrow = date.today() + timedelta(days=1)
-    dt_start = calendar_skill._parse_datetime("tomorrow 8am")
-    dt_end = calendar_skill._parse_datetime("10am", default_date=dt_start.date())
+    dt_start = calendar_skill.parse_datetime("tomorrow 8am")
+    dt_end = calendar_skill.parse_datetime("10am", default_date=dt_start.date())
 
     assert dt_start.date() == tomorrow
     assert (dt_start.hour, dt_start.minute) == (8, 0)

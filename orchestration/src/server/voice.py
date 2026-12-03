@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import threading
+from typing import Optional
+
+from src.server.config import LOGGER, get_active_tts_adapter, get_stt_engine, pipeline_lock
+from src.server.pipeline import run_pipeline
+from src.voice import VoiceSessionHandles, VoiceSessionManager
+
+_voice_manager: Optional[VoiceSessionManager] = None
+_voice_manager_lock = threading.Lock()
+
+
+def get_voice_manager() -> VoiceSessionManager:
+    global _voice_manager
+    if _voice_manager is None:
+        with _voice_manager_lock:
+            if _voice_manager is None:
+                def _handles_factory() -> VoiceSessionHandles:
+                    stt_engine = get_stt_engine()
+                    if not stt_engine.is_loaded:
+                        try:
+                            stt_engine.load()
+                        except Exception as exc:
+                            LOGGER.warning("voice: STT engine load failed — %s", exc)
+                    tts_adapter = get_active_tts_adapter()
+                    return VoiceSessionHandles(
+                        stt_engine=stt_engine,
+                        tts_adapter=tts_adapter,
+                        pipeline_lock=pipeline_lock,
+                        run_pipeline=run_pipeline,
+                    )
+
+                _voice_manager = VoiceSessionManager(handles_factory=_handles_factory)
+                _voice_manager.start_sweeper()
+    return _voice_manager

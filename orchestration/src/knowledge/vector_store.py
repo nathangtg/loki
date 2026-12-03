@@ -20,7 +20,7 @@ _QUERY_CACHE_MAX = 128
 _DOC_CACHE_MAX = 512
 
 
-def _get_embedding_model():
+def get_embedding_model():
     global _embedding_model
     if _embedding_model is None:
         from sentence_transformers import SentenceTransformer
@@ -36,7 +36,7 @@ def embed_query(text: str, use_cache: bool = True) -> list[float]:
         _QUERY_VEC_CACHE.move_to_end(text)
         return _QUERY_VEC_CACHE[text]
 
-    model = _get_embedding_model()
+    model = get_embedding_model()
     vec: Any = model.encode_query(text)
     out = [float(x) for x in (vec.tolist() if hasattr(vec, "tolist") else vec)]
     if use_cache and text:
@@ -52,7 +52,7 @@ def embed_document(text: str, use_cache: bool = True) -> list[float]:
         cached = _DOC_VEC_CACHE[text]
         return [float(x) for x in (cached.tolist() if hasattr(cached, "tolist") else cached)]
 
-    model = _get_embedding_model()
+    model = get_embedding_model()
     vec: Any = model.encode_document(text)
     out = [float(x) for x in (vec.tolist() if hasattr(vec, "tolist") else vec)]
     if use_cache and text:
@@ -71,7 +71,7 @@ def embed_documents(texts: list[str], batch_size: int = 32, use_cache: bool = Tr
         return np.empty((0, _EMBED_DIM), dtype=np.float32)
 
     if not use_cache:
-        model = _get_embedding_model()
+        model = get_embedding_model()
         if hasattr(model, "encode_document"):
             return model.encode_document(texts, batch_size=batch_size, convert_to_numpy=True)
         return model.encode(texts, batch_size=batch_size, convert_to_numpy=True)
@@ -86,7 +86,7 @@ def embed_documents(texts: list[str], batch_size: int = 32, use_cache: bool = Tr
             missing_texts.append(t)
 
     if missing_texts:
-        model = _get_embedding_model()
+        model = get_embedding_model()
         if hasattr(model, "encode_document"):
             new_vecs = model.encode_document(
                 missing_texts, batch_size=batch_size, convert_to_numpy=True

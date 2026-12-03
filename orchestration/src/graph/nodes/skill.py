@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 from src.graph.config import LokiState
+from src.graph.goal_patterns import (
+    extract_direct_web_search_query,
+    is_compound_web_goal,
+    is_info_question,
+    is_safari_status_query,
+)
 from src.graph.grammars import grammar_for_skill_candidates
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import SKILL_ROUTE_SYSTEM
@@ -13,89 +18,9 @@ from src.skills.registry import find_skill_by_name
 
 LOGGER = logging.getLogger(__name__)
 
-_DIRECT_WEB_SEARCH_RE = re.compile(
-    r"^(?:hey\s+loki[,\s]*|loki[,\s]*|please\s+|can\s+you\s+(?:please\s+)?|could\s+you\s+(?:please\s+)?)*"
-    r"(?:search(?:\s+(?:google|safari|the\s+web|online|up))?(?:\s+for)?|look\s+up|google)\s+(.+?)"
-    r"(?:\s+(?:in|on)\s+(?:safari|google|the\s+browser|edge|chrome))?"
-    r"(?:\s+for\s+me)?(?:\s+please)?$",
-    re.IGNORECASE,
-)
-_DIRECT_WEATHER_RE = re.compile(
-    r"^(?:hey\s+loki[,\s]*|loki[,\s]*|please\s+|can\s+you\s+(?:please\s+)?)?"
-    r"(?:what(?:'s|\s+is)\s+the\s+weather|how(?:'s|\s+is)\s+the\s+weather|check\s+(?:the\s+)?weather)\s+(?:in|at|for)\s+(.+?)"
-    r"(?:\s+right\s+now|\s+today|\s+for\s+me)?$",
-    re.IGNORECASE,
-)
-_NON_BROWSER_APP_RE = re.compile(
-    r"\b("
-    r"spotify|notes|mail|calendar|reminders|finder|photos|messages|calculator|terminal|"
-    r"contacts|music|preview|excel|pages|numbers|keynote|teams|zoom|system\s+settings|clipboard|spotlight"
-    r")\b",
-    re.IGNORECASE,
-)
-_COMPOUND_SEARCH_FOLLOWUP_RE = re.compile(
-    r"(?:"
-    r"\band\s+(?:then\s+)?(?:tell|read|find|click|select|open|show|summarize|explain|give|pick|choose|check|get|see|write|type|save|extract)\b"
-    r"|\bthen\s+(?:tell|read|find|click|select|open|show|summarize|explain|give|pick|choose|check|get|see)\b"
-    r"|\b(?:tell|give|read|find|show)\s+me\s+(?:a|an|the|some)?\s*(?:fun\s+fact|fact|summary|answer|info|information|details?)\b"
-    r"|\b(?:login|log\s+in)\b"
-    r")",
-    re.IGNORECASE,
-)
-
-
-def _is_compound_web_goal(goal: str) -> bool:
-    clean = " ".join((goal or "").split()).strip()
-    return bool(_COMPOUND_SEARCH_FOLLOWUP_RE.search(clean))
-
-
-_SAFARI_STATUS_RE = re.compile(
-    r"\bsafari\b.*\b(?:what|which)\b|\b(?:what|which)\b.*\bsafari\b|"
-    r"\b(?:what|which)\b.*\b(?:tabs?|windows?)\b.*\bopen\b|\b(?:list|read\s+out)\b.*\bsafari\b",
-    re.IGNORECASE,
-)
-_SAFARI_STATUS_TOPIC_RE = re.compile(
-    r"\b(?:open|tabs?|windows?|showing|displayed|on\s+(?:my\s+)?(?:screen|safari)|looking\s+at|viewing)\b",
-    re.IGNORECASE,
-)
-_INFO_QUESTION_RE = re.compile(
-    r"^(?:(?:hey\s+)?loki[,\s]*)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
-    r"(?:tell\s+me|what|which|who|where|how\s+many|is\s+there|are\s+there|describe|read\s+out)\b",
-    re.IGNORECASE,
-)
-
-
-def _is_safari_status_query(goal: str) -> bool:
-    clean = " ".join((goal or "").split()).strip()
-    return (
-        bool(_SAFARI_STATUS_RE.search(clean))
-        and bool(_SAFARI_STATUS_TOPIC_RE.search(clean))
-        and not _is_compound_web_goal(clean)
-    )
-
-
-def _is_info_question(goal: str) -> bool:
-    return bool(_INFO_QUESTION_RE.search(" ".join((goal or "").split()).strip()))
-
-
-def _extract_direct_web_search_query(goal: str) -> str | None:
-    clean = " ".join((goal or "").split()).strip().rstrip(".!?")
-    if not clean or _NON_BROWSER_APP_RE.search(clean) or _is_compound_web_goal(clean):
-        return None
-    m_weather = _DIRECT_WEATHER_RE.match(clean)
-    if m_weather:
-        loc = m_weather.group(1).strip()
-        return f"weather in {loc}" if loc else None
-    m_search = _DIRECT_WEB_SEARCH_RE.match(clean)
-    if m_search:
-        q = m_search.group(1).strip()
-        return q if q else None
-    return None
-
-
 def _matched_hardcoded_skills(goal: str, plan: list[str] | None = None) -> list:
     goal_lower = (goal or "").lower()
-    is_multi_step = bool(plan and len(plan) > 1) or _is_compound_web_goal(goal)
+    is_multi_step = bool(plan and len(plan) > 1) or is_compound_web_goal(goal)
     matched = [
         s
         for s in all_skills()
@@ -168,13 +93,13 @@ def skill_node(state: LokiState) -> dict[str, Any]:
     ensure_builtin_skills_loaded()
     goal = state.get("goal", "")
 
-    direct_query = _extract_direct_web_search_query(goal)
+    direct_query = extract_direct_web_search_query(goal)
     if direct_query:
         res = _execute_and_record(state, "web_search", "search_web", {"query": direct_query}, target_label=direct_query)
         if res:
             return res
 
-    if _is_safari_status_query(goal):
+    if is_safari_status_query(goal):
         res = _execute_and_record(state, "web_search", "describe_open_tabs", {}, target_label="Safari")
         if res:
             return res
@@ -187,7 +112,7 @@ def skill_node(state: LokiState) -> dict[str, Any]:
     candidates = _matched_hardcoded_skills(goal, state.get("plan"))
     if not candidates:
         mentioned_app = _mentioned_installed_app(goal, state.get("installed_apps", []))
-        if mentioned_app and _is_info_question(goal):
+        if mentioned_app and is_info_question(goal):
             # Generated .sdef skills only expose commands that act on an app; they cannot
             # answer a question, so let the UI loop read the screen and reply instead.
             LOGGER.info("skill_node: info question — skipping discovered %s skill", mentioned_app)

@@ -6,15 +6,13 @@ from typing import Any, Callable
 from src.graph import telemetry
 from src.graph.builder import build_loki_graph
 from src.knowledge.app_knowledge import AppKnowledge
+from src.graph.replay import extract_credentials_from_goal, replay_login, replay_native_macro
 from src.knowledge.playbook import (
-    _extract_domain,
-    extract_credentials_from_goal,
+    extract_domain,
     get_native_macro,
     get_playbook_for_goal,
     record_native_macro,
     record_playbook,
-    replay_login,
-    replay_native_macro,
 )
 from src.knowledge.site_knowledge import SiteKnowledge
 from src.memory import SessionMemory
@@ -167,7 +165,7 @@ def _record_outcome(goal: str, memory: SessionMemory, final: dict[str, Any]) -> 
     memory.current_url = final_url
     memory.current_page_title = final.get("page_title", "")
 
-    final_domain = _extract_domain(final_url)
+    final_domain = extract_domain(final_url)
     if final_domain:
         record_playbook(domain=final_domain, history=full_history, post_login_url=final_url)
     elif final.get("_opened_app_name"):

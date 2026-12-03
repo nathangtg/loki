@@ -142,7 +142,7 @@ The STT and TTS tests use the Moonshine and Kokoro runtimes and need the models 
 
 ## Reproducibility
 
-- Benchmark and probe scripts are in `orchestration/scripts/` (for example `evaluate_thesis_ablation.py` and `benchmark_models.py`). Results depend on your hardware and models, so rerun them rather than relying on figures from elsewhere.
+- Benchmark and probe scripts are in `orchestration/scripts/benchmarks/` and `orchestration/scripts/probes/` (for example `evaluate_thesis_ablation.py` and `benchmark_models.py`). Results depend on your hardware and models, so rerun them rather than relying on figures from elsewhere.
 
 ## Known limitations
 

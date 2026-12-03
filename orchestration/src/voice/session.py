@@ -13,6 +13,8 @@ from src.audio.tts.exceptions import TTSError
 from src.voice.audio_queue import VoicePCMQueue
 from src.voice.events import VoiceEventLog
 from src.voice.exceptions import VoiceInvalidStateError, VoiceSequenceGapError
+from src.voice.exceptions import VoiceBodyTooLargeError
+from src.audio.tts.system import format_for_speech
 
 LOGGER = logging.getLogger("loki.voice.session")
 
@@ -99,8 +101,6 @@ class VoiceSession:
         if self.text_only:
             raise VoiceInvalidStateError("text_only", "push_audio")
         if len(pcm_bytes) > MAX_AUDIO_CHUNK_BYTES:
-            from src.voice.exceptions import VoiceBodyTooLargeError
-
             raise VoiceBodyTooLargeError(MAX_AUDIO_CHUNK_BYTES)
 
         with self._lock:
@@ -276,8 +276,6 @@ class VoiceSession:
             self.state = VoiceSessionState.SPEAKING
 
         try:
-            from src.audio.tts.system import format_for_speech
-
             segments = format_for_speech(text, goal=goal) or [text]
             is_system_speech = type(self._handles.tts_adapter).__name__ == "MacOSSystemSpeechAdapter"
             self.events.emit(

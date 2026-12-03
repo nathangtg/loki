@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Scripts in `orchestration/scripts/` are grouped into `models/` (download and verify), `benchmarks/` and `probes/`. The `make` targets are unchanged; if you run a script by path, use the new path. `calibrate.py` and `voice_demo.py` stay where they were.
 - Code defaults for `LOKI_N_CTX` (8192), `LOKI_N_BATCH` (512) and `LOKI_MLOCK` (on) now match `.env.example`. Previously they were 2048, 256 and off, so a server started without a `.env` ran a different configuration from the documented one.
 - `orchestration/README.md` now shows `LOKI_CHAT_FORMAT=auto`; the loader ignores `gemma` and logs a warning, so the embedded template is used either way.
 

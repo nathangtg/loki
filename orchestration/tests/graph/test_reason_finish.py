@@ -4,7 +4,6 @@ import pytest
 
 import src.graph.nodes.finish as finish_mod
 import src.graph.nodes.reason as reason_mod
-import src.knowledge.site_knowledge as sk_mod
 
 
 def _state(**extra) -> dict:
@@ -59,7 +58,7 @@ def test_finish_skips_llm_site_learning_for_native_sessions(monkeypatch: pytest.
         def __init__(self, *a, **k):
             raise AssertionError("SiteKnowledge must not run for native-only sessions")
 
-    monkeypatch.setattr(sk_mod, "SiteKnowledge", _Boom)
+    monkeypatch.setattr(finish_mod, "SiteKnowledge", _Boom)
 
     out = finish_mod.finish_node(
         {"history": [{"action": "open_app", "target": "Calculator", "result": "ok"}], "result": "Done."}
@@ -75,7 +74,7 @@ def test_finish_learns_from_web_sessions(monkeypatch: pytest.MonkeyPatch):
         def learn_from_session(self, goal, history, current_url):
             calls.append(current_url)
 
-    monkeypatch.setattr(sk_mod, "SiteKnowledge", _SK)
+    monkeypatch.setattr(finish_mod, "SiteKnowledge", _SK)
 
     finish_mod.finish_node(
         {"goal": "g", "current_url": "https://a.test", "history": [{"action": "navigate", "url": "https://a.test"}]}
@@ -85,10 +84,10 @@ def test_finish_learns_from_web_sessions(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_finish_synthesizes_selected_fact_from_screen_when_summary_is_generic(monkeypatch: pytest.MonkeyPatch):
-    import src.graph.nodes.reflect as reflect_mod
+    import src.graph.answers as answers_mod
 
     monkeypatch.setattr(
-        reflect_mod,
+        answers_mod,
         "call_llm",
         lambda *a, **k: "Here's a fun fact about SpongeBob: his original name was SpongeBoy before it was changed due to a trademark!",
     )
@@ -108,10 +107,9 @@ def test_finish_synthesizes_selected_fact_from_screen_when_summary_is_generic(mo
 
 def test_act_navigate_uses_safari_without_launching_edge_when_cdp_down(monkeypatch: pytest.MonkeyPatch):
     import src.graph.nodes.act as act_mod
-    from src.skills import web_search_skill
 
     opened_urls: list[str] = []
-    monkeypatch.setattr(web_search_skill, "open_in_safari", lambda u: opened_urls.append(u))
+    monkeypatch.setattr(act_mod, "open_in_safari", lambda u: opened_urls.append(u))
     monkeypatch.setattr(act_mod.time, "sleep", lambda _: None)
 
     updates: dict = {}

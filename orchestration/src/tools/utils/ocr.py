@@ -5,6 +5,7 @@ import platform
 from pathlib import Path
 
 from .constants import SCREENSHOTS_DIR, VALID_IMAGE_EXTENSIONS
+from src.graph.llm import call_llm_vision
 
 LOGGER = logging.getLogger(__name__)
 
@@ -37,8 +38,6 @@ def get_scale_factor(img_path: Path) -> float:
 
 def run_ocr(img_path: Path) -> list[str]:
     try:
-        from src.graph.llm import call_llm_vision
-
         raw = call_llm_vision(
             img_path=str(img_path),
             prompt=(
