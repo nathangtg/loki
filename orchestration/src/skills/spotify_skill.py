@@ -17,7 +17,7 @@ _PLAY_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _TRAILING_POLITE_RE = re.compile(r"(?:\s+for\s+me)?(?:\s+please)?$", re.IGNORECASE)
-_TRAILING_SPOTIFY_RE = re.compile(r"(?:\s+(?:on|in|with|using))?\s+spotify$", re.IGNORECASE)
+_TRAILING_SPOTIFY_RE = re.compile(r"(?:^|\s+)(?:(?:on|in|with|using)\s+)?spotify$", re.IGNORECASE)
 _GENERIC_QUERIES = {"music", "some music", "a song", "something", "spotify", "on spotify", "in spotify"}
 
 
