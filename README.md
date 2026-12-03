@@ -149,7 +149,6 @@ The STT and TTS tests use the Moonshine and Kokoro runtimes and need the models 
 - Applications that expose a poor accessibility tree (some Electron, game and custom-drawn UIs) fall back to OCR, which is less reliable.
 - Routing depends on wording (see above). In testing, dark-mode requests toggled the setting even when asked for "on" or "off".
 - LOKI acts autonomously with the permissions you grant it. Try it on non-critical tasks first and read [SECURITY.md](SECURITY.md).
-- `scripts/calibrate.py` writes `calibration.json` to a different location than `mapper_tools.py` reads, so calibration has no effect.
 - The interface has no automated tests.
 
 ## Contributing
