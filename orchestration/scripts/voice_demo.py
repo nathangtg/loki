@@ -16,7 +16,8 @@ if not _env_file.exists():
 load_dotenv(_env_file, override=False)
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-from src.server.config import LOGGER, get_voice_manager
+from src.server.config import LOGGER
+from src.server.voice import get_voice_manager
 from src.voice.session import VoiceSessionState
 from src.voice.wav_utils import (
     VOICE_SAMPLE_RATE_HZ,

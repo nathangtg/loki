@@ -11,6 +11,7 @@ from src.skills.base import Skill, SkillIntent
 from src.skills.finder_skill import spotlight_locate_paths
 from src.skills.registry import register_skill
 from src.skills.shell_utils import human_size
+from src.skills.shell_utils import pdf_snippet
 
 LOGGER = logging.getLogger(__name__)
 
@@ -60,9 +61,8 @@ def _extract_pdf_with_quartz(pdf_path: Path, max_pages: int = 10) -> tuple[int, 
         return page_count, "\n\n".join(pages_text), meta
     except Exception as exc:
         LOGGER.debug("documents_skill: Quartz PDF extraction fallback: %s", exc)
-        from src.skills.shell_utils import _pdf_snippet
 
-        text = _pdf_snippet(pdf_path, max_chars=6000)
+        text = pdf_snippet(pdf_path, max_chars=6000)
         return 1, text, {"title": pdf_path.stem, "author": "Unknown", "pages": "?"}
 
 

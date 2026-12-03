@@ -13,13 +13,14 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-_env_file = Path(__file__).resolve().parent.parent.parent / ".env"
+_env_file = Path(__file__).resolve().parents[3] / ".env"
 load_dotenv(_env_file, override=False)
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-from src.graph import config, run_graph, telemetry
+from src.graph import config, telemetry
+from src.graph.runner import run_graph
 
 DEFAULT_GOALS = Path(__file__).resolve().parent / "benchmark_goals.json"
 

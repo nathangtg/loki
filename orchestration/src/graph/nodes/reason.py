@@ -15,6 +15,8 @@ from src.graph.prompt_utils import (
     rank_elements,
 )
 from src.graph.prompts import REASON_SYSTEM, TERSE_REASON_SYSTEM
+from src.knowledge.app_knowledge import AppKnowledge
+from src.knowledge.site_knowledge import SiteKnowledge
 
 LOGGER = logging.getLogger(__name__)
 
@@ -106,8 +108,6 @@ def _assemble_prompt(
     if is_native:
         user += "MODE: native desktop app (use open_app, click, type_text, key_combo — NOT navigate or read_page)\n"
         try:
-            from src.knowledge.app_knowledge import AppKnowledge
-
             ak = AppKnowledge()
             user += f"\n{ak.format_for_prompt(limit=40)}\n"
         except Exception:
@@ -119,8 +119,6 @@ def _assemble_prompt(
     else:
         user += f"GOAL: {goal}\n"
         try:
-            from src.knowledge.site_knowledge import SiteKnowledge
-
             sk = SiteKnowledge()
             known_url = sk.resolve_site_url(goal)
             if known_url and urlparse(known_url).netloc != urlparse(cur_url or "").netloc:

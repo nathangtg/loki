@@ -138,7 +138,7 @@ def _extract_time_hm(text: str) -> tuple[int, int] | None:
     return None
 
 
-def _parse_datetime(value: str, default_date: date | None = None) -> datetime:
+def parse_datetime(value: str, default_date: date | None = None) -> datetime:
     s = (value or "").strip()
     if not s:
         raise ValueError("Empty datetime")
@@ -183,7 +183,7 @@ _AS_MONTH_NAMES = (
 )
 
 
-def _as_date_block(var_name: str, dt: datetime | date) -> str:
+def as_date_block(var_name: str, dt: datetime | date) -> str:
     year = dt.year
     month_const = _AS_MONTH_NAMES[dt.month]
     day = dt.day
@@ -320,8 +320,8 @@ end tell\
 
 
 def _build_list_events_range_script(start_date: date, end_date: date) -> str:
-    start_block = _as_date_block("rangeStart", start_date)
-    end_block = _as_date_block("rangeEnd", end_date + timedelta(days=1))
+    start_block = as_date_block("rangeStart", start_date)
+    end_block = as_date_block("rangeEnd", end_date + timedelta(days=1))
     return f'''\
 {start_block}
 {end_block}
@@ -500,9 +500,9 @@ def _create_event(params: dict) -> str:
         if len(parts) == 2 and parts[0].strip() and parts[1].strip():
             raw_start, raw_end = parts[0].strip(), parts[1].strip()
 
-    start_dt = _parse_datetime(raw_start)
+    start_dt = parse_datetime(raw_start)
     if raw_end:
-        end_dt = _parse_datetime(raw_end, default_date=start_dt.date())
+        end_dt = parse_datetime(raw_end, default_date=start_dt.date())
     else:
         end_dt = start_dt + timedelta(hours=1)
 
@@ -514,8 +514,8 @@ def _create_event(params: dict) -> str:
         end_dt = start_dt + timedelta(hours=1)
 
     escaped_title = escape_as_string(title)
-    start_block = _as_date_block("evStart", start_dt)
-    end_block = _as_date_block("evEnd", end_dt)
+    start_block = as_date_block("evStart", start_dt)
+    end_block = as_date_block("evEnd", end_dt)
 
     if not _try_eventkit_create_event(title, start_dt, end_dt):
         script = f'''\

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import time
 from typing import Any
 
 from src.graph.config import LokiState
 from src.tools.utils.ax_locator import activate_app, build_locator_tree, get_all_locators
+from src.tools.utils.safari import read_safari_front_document, read_safari_front_url
+from src.tools.utils.chromium_cdp import get_cdp_ax_elements, get_osascript_elements, get_chromium_app_info
+from src.tools.utils.constants import SCREENSHOTS_DIR
+from src.tools.utils.ocr import latest_screenshot, run_ocr
+from src.tools.utils.window_capture import capture_focused_window
 
 LOGGER = logging.getLogger(__name__)
 
@@ -32,8 +36,8 @@ def observe_node(state: LokiState) -> dict[str, Any]:
     elements_str, ax_tree, page_text, locator_map, coords_map = _observe_native(target_app=target_app)
 
     if target_app.lower() == "safari":
-        safari_title, safari_text = _read_safari_front_document()
-        safari_url = _read_safari_front_url()
+        safari_title, safari_text = read_safari_front_document()
+        safari_url = read_safari_front_url()
         if safari_url:
             cur_url = safari_url
         if safari_title and not page_title:
@@ -87,8 +91,6 @@ def _try_cdp_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | None:
     if not app_info or not app_info.get("cdp_port"):
         return None
     try:
-        from src.tools.utils.chromium_cdp import get_cdp_ax_elements
-
         cdp_elements = get_cdp_ax_elements(app_info["cdp_port"])
         if len(cdp_elements) >= _MIN_NATIVE_ELEMENTS:
             elements_str = _format_native_elements(cdp_elements)
@@ -104,8 +106,6 @@ def _try_osascript_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | No
     if not app_info:
         return None
     try:
-        from src.tools.utils.chromium_cdp import get_osascript_elements
-
         osa_elements = get_osascript_elements(app_info["name"])
         if len(osa_elements) >= _MIN_NATIVE_ELEMENTS:
             elements_str = _format_native_elements(osa_elements)
@@ -115,63 +115,6 @@ def _try_osascript_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | No
     except Exception as exc:
         LOGGER.debug("observe: osascript tier failed: %s", exc)
     return None
-
-
-def _read_safari_front_url() -> str:
-    script = """
-    tell application "Safari"
-        if (count of documents) is 0 then return ""
-        return URL of front document
-    end tell
-    """
-    try:
-        res = subprocess.run(
-            ["osascript", "-e", script],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
-        if res.returncode == 0 and (res.stdout or "").strip():
-            return res.stdout.strip()
-    except Exception as exc:
-        LOGGER.debug("observe: Safari URL read failed: %s", exc)
-    return ""
-
-
-def _read_safari_front_document() -> tuple[str, str]:
-    script = """
-    tell application "Safari"
-        if (count of documents) is 0 then return ""
-        set docTitle to name of front document
-        set docText to text of front document
-        return docTitle & "|||" & docText
-    end tell
-    """
-    try:
-        res = subprocess.run(
-            ["osascript", "-e", script],
-            capture_output=True,
-            text=True,
-            timeout=4,
-        )
-        if res.returncode != 0 or not (res.stdout or "").strip():
-            return "", ""
-        raw = res.stdout.strip()
-        if "|||" not in raw:
-            return "", _clean_safari_text(raw)[:3500]
-        title, text = raw.split("|||", 1)
-        return title.strip(), _clean_safari_text(text)[:3500]
-    except Exception as exc:
-        LOGGER.debug("observe: Safari document read failed: %s", exc)
-        return "", ""
-
-
-def _clean_safari_text(text: str) -> str:
-    cleaned = (text or "").strip()
-    idx = cleaned.find("Search Results")
-    if 0 < idx < 800:
-        cleaned = cleaned[idx:]
-    return cleaned
 
 
 def _try_ax_locator_tier(target_pid: int | None) -> tuple[str, str, str, dict[str, Any], dict[str, Any], bool]:
@@ -226,10 +169,6 @@ def _append_ocr_fallback(
         return elements_str, loc_map
 
     try:
-        from src.tools.utils.constants import SCREENSHOTS_DIR
-        from src.tools.utils.ocr import latest_screenshot, run_ocr
-        from src.tools.utils.window_capture import capture_focused_window
-
         out_path = SCREENSHOTS_DIR / f"observe_{int(time.time())}.png"
         capture_focused_window(out_path)
         img_path = out_path if out_path.exists() else latest_screenshot()
@@ -265,8 +204,6 @@ def _observe_native(target_app: str = "") -> tuple[str, str, str, dict[str, Any]
 
     app_info: dict[str, Any] | None = None
     try:
-        from src.tools.utils.chromium_cdp import get_chromium_app_info
-
         app_info = get_chromium_app_info()
     except Exception:
         pass

@@ -4,12 +4,12 @@ from datetime import datetime
 
 from src.skills.applescript_utils import run_applescript, escape_as_string
 from src.skills.base import Skill, SkillIntent
-from src.skills.calendar_skill import _as_date_block, _parse_datetime
+from src.skills.calendar_skill import as_date_block, parse_datetime
 from src.skills.registry import register_skill
 
 
 def _parse_due_datetime(raw: str) -> datetime:
-    dt = _parse_datetime(raw)
+    dt = parse_datetime(raw)
     if dt.hour == 0 and dt.minute == 0 and dt.second == 0 and "midnight" not in (raw or "").lower():
         dt = dt.replace(hour=9, minute=0)
     return dt
@@ -32,7 +32,7 @@ def _add_reminder_with_due(params: dict) -> str:
     due_datetime = params["due_datetime"]
 
     dt = _parse_due_datetime(due_datetime)
-    due_block = _as_date_block("dueDate", dt)
+    due_block = as_date_block("dueDate", dt)
     safe_title = escape_as_string(title)
 
     script = f'''

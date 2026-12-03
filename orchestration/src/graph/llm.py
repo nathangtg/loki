@@ -27,6 +27,7 @@ from src.graph.config import (
     USE_MLOCK,
     PROMPT_CACHE_MB,
 )
+from src.graph.grammars import GENERIC_JSON_OBJECT_GRAMMAR, load_grammar
 
 LOGGER = logging.getLogger(__name__)
 
@@ -242,8 +243,6 @@ def call_llm(
         LOGGER.debug("llm: images param ignored (no MMPROJ_PATH set)")
 
     if grammar is None and json_format:
-        from src.graph.grammars import GENERIC_JSON_OBJECT_GRAMMAR, load_grammar
-
         grammar = load_grammar(GENERIC_JSON_OBJECT_GRAMMAR)
 
     chat_messages = messages if messages is not None else [

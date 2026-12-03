@@ -47,7 +47,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat(graph): 
 
 ## Research contributions
 
-If you use LOKI in academic work, cite it with [CITATION.cff](CITATION.cff). Evaluation and reproducibility improvements are especially welcome; the benchmark and probe scripts live in `orchestration/scripts/`.
+If you use LOKI in academic work, cite it with [CITATION.cff](CITATION.cff). Evaluation and reproducibility improvements are especially welcome; the benchmark and probe scripts live in `orchestration/scripts/benchmarks/` and `orchestration/scripts/probes/`.
 
 ## License
 

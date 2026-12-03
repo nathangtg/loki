@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import re
+
+
+_DIRECT_WEB_SEARCH_RE = re.compile(
+    r"^(?:hey\s+loki[,\s]*|loki[,\s]*|please\s+|can\s+you\s+(?:please\s+)?|could\s+you\s+(?:please\s+)?)*"
+    r"(?:search(?:\s+(?:google|safari|the\s+web|online|up))?(?:\s+for)?|look\s+up|google)\s+(.+?)"
+    r"(?:\s+(?:in|on)\s+(?:safari|google|the\s+browser|edge|chrome))?"
+    r"(?:\s+for\s+me)?(?:\s+please)?$",
+    re.IGNORECASE,
+)
+
+
+_DIRECT_WEATHER_RE = re.compile(
+    r"^(?:hey\s+loki[,\s]*|loki[,\s]*|please\s+|can\s+you\s+(?:please\s+)?)?"
+    r"(?:what(?:'s|\s+is)\s+the\s+weather|how(?:'s|\s+is)\s+the\s+weather|check\s+(?:the\s+)?weather)\s+(?:in|at|for)\s+(.+?)"
+    r"(?:\s+right\s+now|\s+today|\s+for\s+me)?$",
+    re.IGNORECASE,
+)
+
+
+_NON_BROWSER_APP_RE = re.compile(
+    r"\b("
+    r"spotify|notes|mail|calendar|reminders|finder|photos|messages|calculator|terminal|"
+    r"contacts|music|preview|excel|pages|numbers|keynote|teams|zoom|system\s+settings|clipboard|spotlight"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+_COMPOUND_SEARCH_FOLLOWUP_RE = re.compile(
+    r"(?:"
+    r"\band\s+(?:then\s+)?(?:tell|read|find|click|select|open|show|summarize|explain|give|pick|choose|check|get|see|write|type|save|extract)\b"
+    r"|\bthen\s+(?:tell|read|find|click|select|open|show|summarize|explain|give|pick|choose|check|get|see)\b"
+    r"|\b(?:tell|give|read|find|show)\s+me\s+(?:a|an|the|some)?\s*(?:fun\s+fact|fact|summary|answer|info|information|details?)\b"
+    r"|\b(?:login|log\s+in)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_compound_web_goal(goal: str) -> bool:
+    clean = " ".join((goal or "").split()).strip()
+    return bool(_COMPOUND_SEARCH_FOLLOWUP_RE.search(clean))
+
+
+_SAFARI_STATUS_RE = re.compile(
+    r"\bsafari\b.*\b(?:what|which)\b|\b(?:what|which)\b.*\bsafari\b|"
+    r"\b(?:what|which)\b.*\b(?:tabs?|windows?)\b.*\bopen\b|\b(?:list|read\s+out)\b.*\bsafari\b",
+    re.IGNORECASE,
+)
+
+
+_SAFARI_STATUS_TOPIC_RE = re.compile(
+    r"\b(?:open|tabs?|windows?|showing|displayed|on\s+(?:my\s+)?(?:screen|safari)|looking\s+at|viewing)\b",
+    re.IGNORECASE,
+)
+
+
+_INFO_QUESTION_RE = re.compile(
+    r"^(?:(?:hey\s+)?loki[,\s]*)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:tell\s+me|what|which|who|where|how\s+many|is\s+there|are\s+there|describe|read\s+out)\b",
+    re.IGNORECASE,
+)
+
+
+def is_safari_status_query(goal: str) -> bool:
+    clean = " ".join((goal or "").split()).strip()
+    return (
+        bool(_SAFARI_STATUS_RE.search(clean))
+        and bool(_SAFARI_STATUS_TOPIC_RE.search(clean))
+        and not is_compound_web_goal(clean)
+    )
+
+
+def is_info_question(goal: str) -> bool:
+    return bool(_INFO_QUESTION_RE.search(" ".join((goal or "").split()).strip()))
+
+
+def extract_direct_web_search_query(goal: str) -> str | None:
+    clean = " ".join((goal or "").split()).strip().rstrip(".!?")
+    if not clean or _NON_BROWSER_APP_RE.search(clean) or is_compound_web_goal(clean):
+        return None
+    m_weather = _DIRECT_WEATHER_RE.match(clean)
+    if m_weather:
+        loc = m_weather.group(1).strip()
+        return f"weather in {loc}" if loc else None
+    m_search = _DIRECT_WEB_SEARCH_RE.match(clean)
+    if m_search:
+        q = m_search.group(1).strip()
+        return q if q else None
+    return None

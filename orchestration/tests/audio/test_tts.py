@@ -180,13 +180,11 @@ def test_server_returns_one_resident_adapter(monkeypatch: pytest.MonkeyPatch):
 def test_tts_warmup_loads_resident_adapter(monkeypatch: pytest.MonkeyPatch):
     import importlib
 
-    from src.server import config
-
     warmup = importlib.import_module("src.server.warmup")
     adapter = KokoroStreamingAdapter(runtime_loader=lambda _: None)
     loaded: list[bool] = []
     monkeypatch.setattr(adapter, "load", lambda: loaded.append(True))
-    monkeypatch.setattr(config, "get_tts_adapter", lambda: adapter)
+    monkeypatch.setattr(warmup, "get_tts_adapter", lambda: adapter)
 
     warmup._warmup_tts()
 

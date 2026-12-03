@@ -3,6 +3,11 @@ from __future__ import annotations
 import os
 
 from src.server.config import LOGGER, TTS_BACKEND
+from src.server.config import get_stt_engine, get_system_tts_adapter, get_tts_adapter
+from src.graph.llm import call_llm
+from src.knowledge.vector_store import get_embedding_model, VectorStore
+from src.knowledge.site_knowledge import SiteKnowledge
+from src.knowledge.app_knowledge import AppKnowledge
 
 
 def warmup() -> None:
@@ -20,8 +25,6 @@ def warmup() -> None:
 def _warmup_stt() -> None:
     LOGGER.info("Warmup: pre-loading STT speculative engine")
     try:
-        from src.server.config import get_stt_engine
-
         engine = get_stt_engine()
         engine.load()
         LOGGER.info("Warmup: STT speculative engine loaded and resident in Unified Memory.")
@@ -32,8 +35,6 @@ def _warmup_stt() -> None:
 def _warmup_system_tts() -> None:
     LOGGER.info("Warmup: initialising macOS system speech fallback")
     try:
-        from src.server.config import get_system_tts_adapter
-
         adapter = get_system_tts_adapter()
         adapter.load()
         LOGGER.info("Warmup: macOS system speech fallback ready.")
@@ -44,8 +45,6 @@ def _warmup_system_tts() -> None:
 def _warmup_tts() -> None:
     LOGGER.info("Warmup: pre-loading Kokoro TTS adapter")
     try:
-        from src.server.config import get_tts_adapter
-
         adapter = get_tts_adapter()
         adapter.load()
         LOGGER.info("Warmup: Kokoro TTS model loaded and resident in Unified Memory.")
@@ -56,8 +55,6 @@ def _warmup_tts() -> None:
 def _warmup_llm() -> None:
     LOGGER.info("Warmup: initialising LLM")
     try:
-        from src.graph.llm import call_llm
-
         call_llm("You are a test.", "hi", num_predict=1, temperature=0.0)
         LOGGER.info("Warmup: LLM loaded and resident in-process.")
     except Exception as exc:
@@ -67,12 +64,8 @@ def _warmup_llm() -> None:
 def _warmup_vectors() -> None:
     LOGGER.info("Warmup: loading EmbeddingGemma-300M …")
     try:
-        from src.knowledge.vector_store import _get_embedding_model, VectorStore
-
-        _get_embedding_model()
+        get_embedding_model()
         LOGGER.info("Warmup: embedding model loaded")
-
-        from src.knowledge.site_knowledge import SiteKnowledge
 
         sk = SiteKnowledge()
         count = sk.sync_vectors()
@@ -84,8 +77,6 @@ def _warmup_vectors() -> None:
 
 def _warmup_apps() -> None:
     try:
-        from src.knowledge.app_knowledge import AppKnowledge
-
         ak = AppKnowledge()
         apps = ak.get_installed_apps()
         LOGGER.info("Warmup: AppKnowledge initialized with %d applications", len(apps))
