@@ -4,6 +4,7 @@ import logging
 import re
 from typing import Any
 
+from src.graph.answers import goal_needs_spoken_answer, synthesize_answer_or_complete
 from src.graph.config import LokiState
 from src.graph.grammars import REFLECT_GRAMMAR, load_grammar
 from src.graph.llm import call_llm, extract_json
@@ -56,43 +57,6 @@ _BEYOND_OPEN_GOAL_RE = re.compile(
 
 def _goal_is_only_open_app(goal: str) -> bool:
     return not _BEYOND_OPEN_GOAL_RE.search(goal or "")
-
-
-_ANSWER_SEEKING_GOAL_RE = re.compile(
-    r"\b(tell\s+me|fun\s+fact|what\s+is|what's|who\s+is|how\s+many|summarize|explain|read\s+.*and|find\s+out|give\s+me\s+a\s+fact)\b",
-    re.IGNORECASE,
-)
-
-
-def _goal_needs_spoken_answer(goal: str) -> bool:
-    return bool(_ANSWER_SEEKING_GOAL_RE.search(goal or ""))
-
-
-def _synthesize_answer_or_complete(state: LokiState, history: list[dict[str, Any]]) -> str:
-    from src.audio.tts.system import humanize_goal_completion
-
-    goal = state.get("goal", "")
-    page_text = (state.get("page_text") or "").strip()
-    elements = (state.get("screen_elements") or "").strip()
-    if _goal_needs_spoken_answer(goal) and (page_text or elements):
-        try:
-            context = page_text[:2500] if page_text else elements[:2000]
-            answer = call_llm(
-                system=(
-                    "You are Loki, a warm, casual, and upbeat voice assistant on macOS. "
-                    "Using the on-screen page content below, directly answer the user's request "
-                    "(such as selecting and telling them a specific fun fact or detail from the page) "
-                    "in 1-2 short, natural spoken sentences (no markdown, no bullet points, no URLs)."
-                ),
-                user=f"Goal: {goal}\n\nOn-screen content:\n{context}",
-                num_predict=160,
-                temperature=0.2,
-            ).strip()
-            if answer:
-                return answer
-        except Exception as exc:
-            LOGGER.debug("reflect: answer synthesis failed: %s", exc)
-    return humanize_goal_completion(goal, history=history)
 
 
 def reflect_node(state: LokiState) -> dict[str, Any]:
@@ -171,7 +135,7 @@ def reflect_node(state: LokiState) -> dict[str, Any]:
                     updates: dict[str, Any] = {"plan": new_plan, "plan_step": new_step}
                     if is_done:
                         updates["done"] = True
-                        updates["result"] = _synthesize_answer_or_complete(state, history)
+                        updates["result"] = synthesize_answer_or_complete(state, history)
                     return updates
             except Exception as exc:
                 LOGGER.debug("reflect: LLM recovery reflection skipped: %s", exc)
@@ -196,11 +160,11 @@ def reflect_node(state: LokiState) -> dict[str, Any]:
                     last_action,
                 )
                 return {"plan_step": new_step}
-            if not _goal_needs_spoken_answer(state.get("goal", "")):
+            if not goal_needs_spoken_answer(state.get("goal", "")):
                 LOGGER.info("reflect: final step '%s' succeeded — marking goal complete", last_action)
                 return {
                     "done": True,
-                    "result": _synthesize_answer_or_complete(state, history),
+                    "result": synthesize_answer_or_complete(state, history),
                 }
         return {}
 

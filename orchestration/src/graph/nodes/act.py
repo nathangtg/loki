@@ -9,6 +9,7 @@ from typing import Any
 
 from src.graph.config import LokiState
 from src.graph.tool_registry import get_native_tools, live_title, live_url
+from src.tools.utils.safari import read_safari_front_document
 from src.tools.utils.ax_locator import activate_app, wait_for_safari_ready
 
 LOGGER = logging.getLogger(__name__)
@@ -176,9 +177,7 @@ def _handle_click(
 
 def _handle_read_page(updates: dict[str, Any], nt: dict[str, Any]) -> str:
     try:
-        from src.graph.nodes.observe import _read_safari_front_document
-
-        title, safari_text = _read_safari_front_document()
+        title, safari_text = read_safari_front_document()
         if safari_text:
             if title:
                 updates["page_title"] = title
@@ -283,7 +282,7 @@ def _handle_type_text(
 
 
 def _generate_content(state: LokiState, description: str) -> str:
-    from src.agents.ContentAgent import ContentAgent
+    from src.agents.content_agent import ContentAgent
 
     agent = ContentAgent()
     findings = state.get("findings", [])

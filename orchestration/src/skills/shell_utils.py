@@ -40,7 +40,7 @@ def read_file_snippet(path: str, max_bytes: int = 512) -> str:
     suffix = fpath.suffix.lower()
 
     if suffix == ".pdf":
-        snippet = _pdf_snippet(fpath, max_chars=max_bytes)
+        snippet = pdf_snippet(fpath, max_chars=max_bytes)
         if snippet:
             return snippet
 
@@ -51,7 +51,7 @@ def read_file_snippet(path: str, max_bytes: int = 512) -> str:
         return ""
 
 
-def _pdf_snippet(path: Path, max_chars: int) -> str:
+def pdf_snippet(path: Path, max_chars: int) -> str:
     try:
         from pdfminer.high_level import extract_text_to_fp
         import io

@@ -101,9 +101,10 @@ def test_looks_like_automation_heuristic(goal: str, expected: bool):
 
 def test_compound_search_and_tell_goal_decomposes_into_multi_step_plan(monkeypatch: pytest.MonkeyPatch):
     import src.graph.nodes.skill as skill_mod
+    from src.graph import goal_patterns
 
     goal = "Can you search up Spongebob and tell me a fun fact about it?"
-    assert skill_mod._extract_direct_web_search_query(goal) is None
+    assert goal_patterns.extract_direct_web_search_query(goal) is None
 
     monkeypatch.setattr(
         plan_mod,

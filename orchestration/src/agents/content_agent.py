@@ -5,7 +5,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 
-from src.agents.BaseAgent import BaseAgent
+from src.agents.base_agent import BaseAgent
 
 LOGGER = logging.getLogger(__name__)
 
@@ -21,18 +21,18 @@ class ReadPageTool(BaseTool):
 
     def _run(self, input: Any = "") -> str:
         try:
-            from src.tools.mapper_tools import _get_ax_elements
+            from src.tools.mapper_tools import get_ax_elements
 
-            ax = _get_ax_elements()
+            ax = get_ax_elements()
             if ax:
                 text = " ".join(e.get("text", "") for e in ax if e.get("text"))
                 if len(text) > 200:
                     return text[:4000]
 
             try:
-                from src.tools.browser_tools import _BrowserConnection
+                from src.tools.browser_tools import BrowserConnection
 
-                page = _BrowserConnection.get_page()
+                page = BrowserConnection.get_page()
                 if page and not page.is_closed():
                     body_text = page.inner_text("body", timeout=3000)
                     return body_text[:4000]

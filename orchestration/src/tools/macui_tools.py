@@ -7,8 +7,8 @@ from langchain_core.tools import BaseTool
 from src.memory import SessionMemory
 from src.tools.utils.ax_locator import (
     AXNode,
-    _ax_attr,
-    _ax_attrs_batch,
+    ax_attr,
+    ax_attrs_batch,
     activate_app,
     build_locator_tree,
     find_app_pid,
@@ -187,20 +187,20 @@ end tell
             if ax_app is None:
                 return None
 
-            menu_bar = _ax_attr(ax_app, "AXMenuBar")
+            menu_bar = ax_attr(ax_app, "AXMenuBar")
             if menu_bar is None:
                 return None
 
-            top_items = _ax_attr(menu_bar, "AXChildren") or []
+            top_items = ax_attr(menu_bar, "AXChildren") or []
             shortcuts: list[str] = []
             item_attrs = ("AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers")
 
             for top_item in top_items:
-                menus = _ax_attr(top_item, "AXChildren") or []
+                menus = ax_attr(top_item, "AXChildren") or []
                 for menu in menus:
-                    menu_items = _ax_attr(menu, "AXChildren") or []
+                    menu_items = ax_attr(menu, "AXChildren") or []
                     for mi in menu_items:
-                        vals = _ax_attrs_batch(mi, item_attrs)
+                        vals = ax_attrs_batch(mi, item_attrs)
                         cmd_char = vals.get("AXMenuItemCmdChar")
                         title = vals.get("AXTitle")
                         if not cmd_char or not title or not isinstance(cmd_char, str):

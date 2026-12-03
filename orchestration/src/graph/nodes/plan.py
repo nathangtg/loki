@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from src.graph.config import LokiState
+from src.graph.goal_patterns import extract_direct_web_search_query, is_safari_status_query
 from src.graph.grammars import AUTOMATION_STEPS_GRAMMAR, PLAN_GRAMMAR, load_grammar
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import AUTOMATION_PLAN_SYSTEM, PLAN_SYSTEM
@@ -323,17 +324,16 @@ def plan_node(state: LokiState) -> dict[str, Any]:
     LOGGER.info("plan: decomposing goal: %s", goal[:100])
 
     try:
-        from src.graph.nodes.skill import _extract_direct_web_search_query, _is_safari_status_query
 
         installed_apps = state.get("installed_apps", [])
 
         if _looks_like_app_list_query(goal):
             LOGGER.info("plan: deterministic installed-apps answer — skipping LLM call entirely")
             mode, steps, reply = "chat", [], _answer_installed_apps(state)
-        elif _extract_direct_web_search_query(goal):
+        elif extract_direct_web_search_query(goal):
             LOGGER.info("plan: direct web search detected — fast-tracking to skill_node")
             return _fast_track_plan(goal, "Direct web search via Safari skill")
-        elif _is_safari_status_query(goal):
+        elif is_safari_status_query(goal):
             LOGGER.info("plan: Safari status question detected — fast-tracking to skill_node")
             return _fast_track_plan(goal, "Describe open Safari tabs via Safari skill")
         elif (skill_match := next(iter_goal_matches(goal), None)) is not None:

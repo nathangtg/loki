@@ -368,7 +368,7 @@ def build_locator_tree(
     return root
 
 
-def _ax_attr(element: Any, attr: str) -> Any:
+def ax_attr(element: Any, attr: str) -> Any:
     funcs = _get_as_funcs()
     if funcs is None:
         return None
@@ -381,7 +381,7 @@ def _ax_attr(element: Any, attr: str) -> Any:
     return None
 
 
-def _ax_attrs_batch(element: Any, attrs: tuple[str, ...] = _NODE_ATTR_NAMES) -> dict[str, Any]:
+def ax_attrs_batch(element: Any, attrs: tuple[str, ...] = _NODE_ATTR_NAMES) -> dict[str, Any]:
     funcs = _get_as_funcs()
     if funcs is not None:
         _, copy_multi, get_type, err_type = funcs
@@ -403,7 +403,7 @@ def _ax_attrs_batch(element: Any, attrs: tuple[str, ...] = _NODE_ATTR_NAMES) -> 
         except Exception:
             pass
 
-    return {name: _ax_attr(element, name) for name in attrs}
+    return {name: ax_attr(element, name) for name in attrs}
 
 
 def _parse_pos_val(pos: Any) -> tuple[int, int] | None:
@@ -435,11 +435,11 @@ def _parse_size_val(size: Any) -> tuple[int, int] | None:
 
 
 def _extract_pos(element: Any) -> tuple[int, int] | None:
-    return _parse_pos_val(_ax_attr(element, "AXPosition"))
+    return _parse_pos_val(ax_attr(element, "AXPosition"))
 
 
 def _extract_size(element: Any) -> tuple[int, int] | None:
-    return _parse_size_val(_ax_attr(element, "AXSize"))
+    return _parse_size_val(ax_attr(element, "AXSize"))
 
 
 def _build_node(
@@ -453,7 +453,7 @@ def _build_node(
         return None
 
     if use_batch_ipc:
-        attrs = _ax_attrs_batch(element)
+        attrs = ax_attrs_batch(element)
         role = attrs.get("AXRole") or ""
         if not role:
             return None
@@ -469,20 +469,20 @@ def _build_node(
         size = _parse_size_val(attrs.get("AXSize"))
         children_raw = attrs.get("AXChildren")
     else:
-        role = _ax_attr(element, "AXRole") or ""
+        role = ax_attr(element, "AXRole") or ""
         if not role:
             return None
-        title = _ax_attr(element, "AXTitle") or ""
-        desc = _ax_attr(element, "AXDescription") or ""
-        value = _ax_attr(element, "AXValue")
-        identifier = _ax_attr(element, "AXIdentifier") or ""
-        role_desc = _ax_attr(element, "AXRoleDescription") or ""
-        subrole = _ax_attr(element, "AXSubrole") or ""
-        enabled = _ax_attr(element, "AXEnabled")
-        focused = _ax_attr(element, "AXFocused")
+        title = ax_attr(element, "AXTitle") or ""
+        desc = ax_attr(element, "AXDescription") or ""
+        value = ax_attr(element, "AXValue")
+        identifier = ax_attr(element, "AXIdentifier") or ""
+        role_desc = ax_attr(element, "AXRoleDescription") or ""
+        subrole = ax_attr(element, "AXSubrole") or ""
+        enabled = ax_attr(element, "AXEnabled")
+        focused = ax_attr(element, "AXFocused")
         position = _extract_pos(element)
         size = _extract_size(element)
-        children_raw = _ax_attr(element, "AXChildren")
+        children_raw = ax_attr(element, "AXChildren")
 
     value_str = str(value) if isinstance(value, str) else ""
     role_str = role if isinstance(role, str) else str(role)

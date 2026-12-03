@@ -85,10 +85,10 @@ def test_finish_learns_from_web_sessions(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_finish_synthesizes_selected_fact_from_screen_when_summary_is_generic(monkeypatch: pytest.MonkeyPatch):
-    import src.graph.nodes.reflect as reflect_mod
+    import src.graph.answers as answers_mod
 
     monkeypatch.setattr(
-        reflect_mod,
+        answers_mod,
         "call_llm",
         lambda *a, **k: "Here's a fun fact about SpongeBob: his original name was SpongeBoy before it was changed due to a trademark!",
     )

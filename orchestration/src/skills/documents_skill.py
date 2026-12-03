@@ -60,9 +60,9 @@ def _extract_pdf_with_quartz(pdf_path: Path, max_pages: int = 10) -> tuple[int, 
         return page_count, "\n\n".join(pages_text), meta
     except Exception as exc:
         LOGGER.debug("documents_skill: Quartz PDF extraction fallback: %s", exc)
-        from src.skills.shell_utils import _pdf_snippet
+        from src.skills.shell_utils import pdf_snippet
 
-        text = _pdf_snippet(pdf_path, max_chars=6000)
+        text = pdf_snippet(pdf_path, max_chars=6000)
         return 1, text, {"title": pdf_path.stem, "author": "Unknown", "pages": "?"}
 
 
