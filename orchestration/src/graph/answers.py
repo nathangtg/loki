@@ -6,6 +6,7 @@ from typing import Any
 
 from src.graph.config import LokiState
 from src.graph.llm import call_llm
+from src.audio.tts.system import humanize_goal_completion
 
 LOGGER = logging.getLogger(__name__)
 
@@ -21,8 +22,6 @@ def goal_needs_spoken_answer(goal: str) -> bool:
 
 
 def synthesize_answer_or_complete(state: LokiState, history: list[dict[str, Any]]) -> str:
-    from src.audio.tts.system import humanize_goal_completion
-
     goal = state.get("goal", "")
     page_text = (state.get("page_text") or "").strip()
     elements = (state.get("screen_elements") or "").strip()

@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 import src.graph.nodes.act as act_mod
-import src.tools.research_tools as research_mod
 from src.agents.content_agent import ContentAgent
 
 
@@ -60,7 +59,7 @@ def test_act_web_search_appends_finding_and_history(
         def _run(self, query):
             return f"results for {query}"
 
-    monkeypatch.setattr(research_mod, "WebSearchTool", _FakeSearch)
+    monkeypatch.setattr(act_mod, "WebSearchTool", _FakeSearch)
 
     updates = act_mod.act_node(
         _state(next_action={"action": "web_search", "query": "cats"})
@@ -81,7 +80,7 @@ def test_act_read_url_appends_finding_and_updates_page_state(
         def _run(self, url):
             return "Title: Cats\nURL: https://cats.test\n\nAll about cats."
 
-    monkeypatch.setattr(research_mod, "FetchPageContentTool", _FakeFetch)
+    monkeypatch.setattr(act_mod, "FetchPageContentTool", _FakeFetch)
     monkeypatch.setattr(act_mod, "live_url", lambda: "https://cats.test")
     monkeypatch.setattr(act_mod, "live_title", lambda: "Cats")
 
@@ -102,7 +101,7 @@ def test_act_read_url_error_keeps_previous_page_text(
         def _run(self, url):
             return "Error: could not read https://cats.test: boom"
 
-    monkeypatch.setattr(research_mod, "FetchPageContentTool", _FakeFetch)
+    monkeypatch.setattr(act_mod, "FetchPageContentTool", _FakeFetch)
     monkeypatch.setattr(act_mod, "live_url", lambda: "")
     monkeypatch.setattr(act_mod, "live_title", lambda: "")
 
@@ -146,10 +145,6 @@ class _FakeSkill:
 
 @pytest.fixture
 def fake_generation(monkeypatch: pytest.MonkeyPatch):
-    import importlib
-
-    content_mod = importlib.import_module("src.agents.content_agent")
-
     class _FakeAgent:
         def generate(self, description):
             return f"generated for {description}"
@@ -160,17 +155,15 @@ def fake_generation(monkeypatch: pytest.MonkeyPatch):
         def generate_from_findings(self, description, findings, page_text=""):
             return f"generated for {description}"
 
-    monkeypatch.setattr(content_mod, "ContentAgent", _FakeAgent)
+    monkeypatch.setattr(act_mod, "ContentAgent", _FakeAgent)
     return _FakeAgent
 
 
 def test_write_content_notes_routes_to_notes_skill(
     monkeypatch: pytest.MonkeyPatch, fake_tools, fake_generation
 ):
-    import src.skills as skills_pkg
-
     skill = _FakeSkill("Note 'X' created.")
-    monkeypatch.setattr(skills_pkg, "find_skill_by_name", lambda name: skill)
+    monkeypatch.setattr(act_mod, "find_skill_by_name", lambda name: skill)
 
     updates = act_mod.act_node(
         _state(
@@ -193,10 +186,8 @@ def test_write_content_notes_routes_to_notes_skill(
 def test_write_content_email_routes_to_mail_draft(
     monkeypatch: pytest.MonkeyPatch, fake_tools, fake_generation
 ):
-    import src.skills as skills_pkg
-
     skill = _FakeSkill("Draft opened.")
-    monkeypatch.setattr(skills_pkg, "find_skill_by_name", lambda name: skill)
+    monkeypatch.setattr(act_mod, "find_skill_by_name", lambda name: skill)
 
     updates = act_mod.act_node(
         _state(
@@ -218,9 +209,7 @@ def test_write_content_email_routes_to_mail_draft(
 def test_write_content_missing_skill_returns_error(
     monkeypatch: pytest.MonkeyPatch, fake_tools, fake_generation
 ):
-    import src.skills as skills_pkg
-
-    monkeypatch.setattr(skills_pkg, "find_skill_by_name", lambda name: None)
+    monkeypatch.setattr(act_mod, "find_skill_by_name", lambda name: None)
 
     updates = act_mod.act_node(
         _state(

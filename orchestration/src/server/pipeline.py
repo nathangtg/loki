@@ -12,11 +12,11 @@ from src.server.config import (
     jobs_lock,
     pipeline_lock,
 )
+from src.audio.tts.system import format_for_speech
+from src.graph.runner import run_graph
 
 
 def _speak_system_async(text: str, session_id: str, goal: str = "") -> None:
-    from src.audio.tts.system import format_for_speech
-
     segments = format_for_speech(text, goal=goal)
     if not segments:
         return
@@ -55,8 +55,6 @@ def run_pipeline(
     on_message: Callable[..., Any] | None = None,
     ask_user: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    from src.graph import run_graph
-
     return run_graph(
         command,
         on_step=on_step,
@@ -134,8 +132,6 @@ def run_pipeline_async(
                 ask_user=_ask_user,
             )
             if isinstance(result, dict):
-                from src.audio.tts.system import format_for_speech
-
                 raw_msg = (result.get("message") or "").strip()
                 spoken_segments = format_for_speech(raw_msg, goal=command) if raw_msg else []
                 if spoken_segments:

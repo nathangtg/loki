@@ -10,6 +10,8 @@ from src.graph.grammars import AUTOMATION_STEPS_GRAMMAR, PLAN_GRAMMAR, load_gram
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import AUTOMATION_PLAN_SYSTEM, PLAN_SYSTEM
 from src.skills import iter_goal_matches
+from src.knowledge.app_knowledge import AppKnowledge, canonicalize_app_name
+from src.knowledge.site_knowledge import SiteKnowledge
 
 LOGGER = logging.getLogger(__name__)
 
@@ -72,8 +74,6 @@ def _looks_like_app_list_query(goal: str) -> bool:
 
 
 def _answer_installed_apps(state: LokiState) -> str:
-    from src.knowledge.app_knowledge import AppKnowledge, canonicalize_app_name
-
     try:
         apps = AppKnowledge().get_canonical_names()
     except Exception:
@@ -101,8 +101,6 @@ def _fix_plan(steps: list[str], goal: str, installed_apps: list[str]) -> list[st
     goal_lower = goal.lower()
     if not installed_apps:
         try:
-            from src.knowledge.app_knowledge import AppKnowledge
-
             installed_apps = AppKnowledge().get_canonical_names()
         except Exception:
             installed_apps = []
@@ -168,8 +166,6 @@ def _build_plan_prompt(state: LokiState, goal: str) -> str:
     user_parts: list[str] = []
 
     try:
-        from src.knowledge.app_knowledge import AppKnowledge
-
         ak = AppKnowledge()
         app_ctx = ak.format_for_prompt(limit=40)
         user_parts.append(app_ctx)
@@ -179,8 +175,6 @@ def _build_plan_prompt(state: LokiState, goal: str) -> str:
     user_parts.append(f"\nGoal: {goal}")
 
     try:
-        from src.knowledge.site_knowledge import SiteKnowledge
-
         sk = SiteKnowledge()
         known_url = sk.resolve_site_url(goal)
         if known_url:

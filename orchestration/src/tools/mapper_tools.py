@@ -11,6 +11,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 from src.memory import SessionMemory
+from src.tools.utils.chromium_cdp import get_cdp_ax_elements, get_chromium_app_info, get_osascript_elements
 
 from .utils import (
     CALIBRATION_PATH,
@@ -146,12 +147,6 @@ def get_ax_elements() -> list[dict[str, Any]]:
         return []
 
     try:
-        from src.tools.utils.chromium_cdp import (
-            get_cdp_ax_elements,
-            get_chromium_app_info,
-            get_osascript_elements,
-        )
-
         app_info = get_chromium_app_info()
         if app_info and app_info.get("cdp_port"):
             cdp_elements = get_cdp_ax_elements(app_info["cdp_port"])

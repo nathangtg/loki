@@ -19,7 +19,8 @@ _env_file = Path(__file__).resolve().parent.parent.parent / ".env"
 load_dotenv(_env_file, override=False)
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-from src.graph import config, run_graph, telemetry
+from src.graph import config, telemetry
+from src.graph.runner import run_graph
 
 DEFAULT_GOALS = Path(__file__).resolve().parent / "benchmark_goals.json"
 

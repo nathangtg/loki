@@ -10,10 +10,10 @@ import uuid
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 
+from src.server.voice import get_voice_manager
 from src.server.config import (
     LOGGER,
     get_stt_engine,
-    get_voice_manager,
     jobs,
     jobs_lock,
     job_events,
@@ -22,6 +22,8 @@ from src.server.config import (
 from src.server.pipeline import run_pipeline_async, stop_system_speech
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
+from src.voice.wav_utils import VOICE_SAMPLE_RATE_HZ, read_wav_as_16k_mono_f32
+from src.graph.llm import call_llm_audio
 
 VOICE_LOGGER = LOGGER.getChild("voice.http")
 
@@ -136,11 +138,6 @@ class LokiHandler(BaseHTTPRequestHandler):
             transcription = ""
             metrics = None
             try:
-                from src.voice.wav_utils import (
-                    VOICE_SAMPLE_RATE_HZ,
-                    read_wav_as_16k_mono_f32,
-                )
-
                 engine = get_stt_engine()
                 if not engine.is_loaded:
                     engine.load()
@@ -165,7 +162,6 @@ class LokiHandler(BaseHTTPRequestHandler):
                     "Speculative STT failed, falling back to LLM audio: %s",
                     stt_err,
                 )
-                from src.graph.llm import call_llm_audio
 
                 transcription = call_llm_audio(wav_path)
             finally:

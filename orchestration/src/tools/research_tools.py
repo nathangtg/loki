@@ -10,6 +10,7 @@ from typing import Any
 import requests
 from langchain_core.tools import BaseTool
 from src.memory import SessionMemory
+from src.tools.browser_tools import BrowserConnection
 
 LOGGER = logging.getLogger(__name__)
 _memory = SessionMemory()
@@ -161,8 +162,6 @@ def clean_page_text(text: str) -> str:
 
 
 def _fetch_via_browser(url: str) -> tuple[str, str]:
-    from src.tools.browser_tools import BrowserConnection
-
     page = BrowserConnection.get_page()
     research_page = page.context.new_page()
     BrowserConnection._page = research_page

@@ -7,6 +7,10 @@ from typing import Any
 from src.graph.config import LokiState
 from src.tools.utils.ax_locator import activate_app, build_locator_tree, get_all_locators
 from src.tools.utils.safari import read_safari_front_document, read_safari_front_url
+from src.tools.utils.chromium_cdp import get_cdp_ax_elements, get_osascript_elements, get_chromium_app_info
+from src.tools.utils.constants import SCREENSHOTS_DIR
+from src.tools.utils.ocr import latest_screenshot, run_ocr
+from src.tools.utils.window_capture import capture_focused_window
 
 LOGGER = logging.getLogger(__name__)
 
@@ -87,8 +91,6 @@ def _try_cdp_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | None:
     if not app_info or not app_info.get("cdp_port"):
         return None
     try:
-        from src.tools.utils.chromium_cdp import get_cdp_ax_elements
-
         cdp_elements = get_cdp_ax_elements(app_info["cdp_port"])
         if len(cdp_elements) >= _MIN_NATIVE_ELEMENTS:
             elements_str = _format_native_elements(cdp_elements)
@@ -104,8 +106,6 @@ def _try_osascript_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | No
     if not app_info:
         return None
     try:
-        from src.tools.utils.chromium_cdp import get_osascript_elements
-
         osa_elements = get_osascript_elements(app_info["name"])
         if len(osa_elements) >= _MIN_NATIVE_ELEMENTS:
             elements_str = _format_native_elements(osa_elements)
@@ -169,10 +169,6 @@ def _append_ocr_fallback(
         return elements_str, loc_map
 
     try:
-        from src.tools.utils.constants import SCREENSHOTS_DIR
-        from src.tools.utils.ocr import latest_screenshot, run_ocr
-        from src.tools.utils.window_capture import capture_focused_window
-
         out_path = SCREENSHOTS_DIR / f"observe_{int(time.time())}.png"
         capture_focused_window(out_path)
         img_path = out_path if out_path.exists() else latest_screenshot()
@@ -208,8 +204,6 @@ def _observe_native(target_app: str = "") -> tuple[str, str, str, dict[str, Any]
 
     app_info: dict[str, Any] | None = None
     try:
-        from src.tools.utils.chromium_cdp import get_chromium_app_info
-
         app_info = get_chromium_app_info()
     except Exception:
         pass

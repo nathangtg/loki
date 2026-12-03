@@ -9,6 +9,7 @@ from src.graph.config import LokiState
 from src.graph.grammars import REFLECT_GRAMMAR, load_grammar
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import REFLECT_SYSTEM
+from src.audio.tts.system import humanize_goal_completion
 
 LOGGER = logging.getLogger(__name__)
 
@@ -82,8 +83,6 @@ def reflect_node(state: LokiState) -> dict[str, Any]:
             and "error" not in last_result_lower
             and _goal_is_only_open_app(state.get("goal", ""))
         ):
-            from src.audio.tts.system import humanize_goal_completion
-
             LOGGER.info("reflect: single-step open_app succeeded — marking goal complete")
             return {
                 "done": True,

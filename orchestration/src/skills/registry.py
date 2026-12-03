@@ -5,6 +5,7 @@ import logging
 from typing import Iterable, Iterator
 
 from src.skills.base import Skill
+from src.skills.sdef_skill_builder import build_skill_from_sdef
 
 LOGGER = logging.getLogger(__name__)
 
@@ -78,8 +79,6 @@ def discover_skill_for_app(app_name: str) -> Skill | None:
         return _discovered_cache[key]
 
     try:
-        from src.skills.sdef_skill_builder import build_skill_from_sdef
-
         skill = build_skill_from_sdef(app_name)
     except Exception as exc:
         LOGGER.warning("skills: sdef discovery failed for '%s': %s", app_name, exc)

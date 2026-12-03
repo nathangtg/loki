@@ -11,6 +11,14 @@ from src.graph.config import LokiState
 from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.safari import read_safari_front_document
 from src.tools.utils.ax_locator import activate_app, wait_for_safari_ready
+from src.skills.web_search_skill import open_in_safari
+from src.tools.macui_tools import AXLocatorClickTool, AXLocatorSetValueTool
+from src.tools.research_tools import WebSearchTool, FetchPageContentTool
+from src.agents.content_agent import ContentAgent
+from src.skills import find_skill_by_name
+from src.knowledge.app_knowledge import AppKnowledge
+from src.memory import SessionMemory
+from src.knowledge.site_knowledge import SiteKnowledge
 
 LOGGER = logging.getLogger(__name__)
 
@@ -118,7 +126,6 @@ def _handle_navigate(
     bt: dict[str, Any] | None = None,
 ) -> tuple[str, bool]:
     url = decision.get("url", "")
-    from src.skills.web_search_skill import open_in_safari
 
     open_in_safari(url)
     wait_for_safari_ready(timeout=1.5)
@@ -140,7 +147,6 @@ def _handle_click(
     selector = _resolve_element(raw_sel, elements_str)
 
     _ensure_app_focused(state)
-    from src.tools.macui_tools import AXLocatorClickTool
 
     exact_locator = _resolve_locator(raw_sel, state.get("_locator_map"))
     if exact_locator:
@@ -199,7 +205,6 @@ def _append_finding(state: LokiState, updates: dict[str, Any], kind: str, source
 
 def _handle_web_search(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
     query = decision.get("query", "")
-    from src.tools.research_tools import WebSearchTool
 
     result = WebSearchTool()._run(query)
     _append_finding(state, updates, "search", query, result)
@@ -208,7 +213,6 @@ def _handle_web_search(decision: dict[str, Any], state: LokiState, updates: dict
 
 def _handle_read_url(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
     url = decision.get("url", "")
-    from src.tools.research_tools import FetchPageContentTool
 
     result = FetchPageContentTool()._run(url)
     _append_finding(state, updates, "read", url, result)
@@ -234,8 +238,6 @@ def _handle_type_text(
     is_secret = text.strip() == "{{password}}" or "password" in (raw_sel + " " + selector).lower()
     if text.strip() == "{{password}}":
         try:
-            from src.knowledge.site_knowledge import SiteKnowledge
-
             resolved_pw = SiteKnowledge().resolve_password_for_domain(
                 state.get("current_url") or state.get("goal", "")
             )
@@ -249,8 +251,6 @@ def _handle_type_text(
     time.sleep(0.05)
     res = ""
     if selector or raw_sel:
-        from src.tools.macui_tools import AXLocatorClickTool, AXLocatorSetValueTool
-
         exact_locator = _resolve_locator(raw_sel, state.get("_locator_map"))
         target_loc = exact_locator or selector
         set_res = AXLocatorSetValueTool()._run(f"{target_loc} ||| {text}")
@@ -282,8 +282,6 @@ def _handle_type_text(
 
 
 def _generate_content(state: LokiState, description: str) -> str:
-    from src.agents.content_agent import ContentAgent
-
     agent = ContentAgent()
     findings = state.get("findings", [])
     if findings:
@@ -309,8 +307,6 @@ def _derive_title(state: LokiState, description: str) -> str:
 
 
 def _write_note(title: str, text: str) -> str:
-    from src.skills import find_skill_by_name
-
     skill = find_skill_by_name("notes")
     if skill is None:
         return "Error: notes skill unavailable"
@@ -322,8 +318,6 @@ def _write_note(title: str, text: str) -> str:
 
 
 def _draft_email(subject: str, text: str) -> str:
-    from src.skills import find_skill_by_name
-
     skill = find_skill_by_name("mail")
     if skill is None:
         return "Error: mail skill unavailable"
@@ -370,8 +364,6 @@ def _handle_write_content(
     if destination in ("email", "mail", "email draft", "draft", "draft an email"):
         return _draft_email(title, text)
     if destination in ("pages", "apple pages", "pages creator studio", "pages doc", "pages document"):
-        from src.skills import find_skill_by_name
-
         doc_skill = find_skill_by_name("documents")
         if doc_skill is not None:
             try:
@@ -379,8 +371,6 @@ def _handle_write_content(
             except Exception as exc:
                 LOGGER.warning("write_content: pages skill failed: %s", exc)
     if destination in ("clipboard", "pasteboard", "copy"):
-        from src.skills import find_skill_by_name
-
         sys_skill = find_skill_by_name("system_control")
         if sys_skill is not None:
             try:
@@ -403,7 +393,6 @@ def _handle_key_combo(decision: dict[str, Any], state: LokiState, nt: dict[str, 
 
 def _handle_open_app(decision: dict[str, Any], state: LokiState, updates: dict[str, Any], nt: dict[str, Any]) -> str:
     name = decision.get("name", "")
-    from src.knowledge.app_knowledge import AppKnowledge
 
     apps = state.get("installed_apps") or nt["find_apps"]._run("").strip().splitlines()
     exact, err = AppKnowledge().resolve_app(name, custom_apps=apps)
@@ -545,8 +534,6 @@ def act_node(state: LokiState) -> dict[str, Any]:
     history.append(history_entry)
 
     try:
-        from src.memory import SessionMemory
-
         SessionMemory().record_action("graph", action, target_str, str(result)[:200])
     except Exception:
         pass
