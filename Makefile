@@ -29,16 +29,16 @@ llm: ## Download the Gemma 4 GGUF and mmproj into ./models
 	$(UV) hf download $(LLM_REPO) $(LLM_FILES) --local-dir $(MODELS_DIR)
 
 tts: ## Download Kokoro-82M 4-bit per model-manifests/*.json and verify SHA-256
-	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/prepare_tts_model.py
+	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/models/prepare_tts_model.py
 
 stt: ## Download Moonshine tiny + small streaming and verify CRC32C
-	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/prepare_stt_model.py
+	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/models/prepare_stt_model.py
 
 embeddings: ## Download EmbeddingGemma-300M (gated: accept the terms and run `hf auth login` first)
 	$(UV) hf download google/embeddinggemma-300m
 
 verify: ## Check downloaded model files against their manifests (no download)
-	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/verify_models.py
+	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/models/verify_models.py
 
 test: ## Run the Python tests
 	cd $(ORCH_DIR) && uv run --frozen pytest
