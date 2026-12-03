@@ -123,6 +123,8 @@ All settings are environment variables, read from `.env` in the repository root.
 | `LOKI_MODEL_PATH`, `LOKI_MMPROJ_PATH` | GGUF model and multimodal projector. |
 | `LOKI_LLM_BACKEND` | `llamacpp` (default) or `mlx`. The MLX backend needs `mlx-lm`, which is not installed by default. |
 | `LOKI_LORA_PATH`, `LOKI_TERSE_SYSTEM` | Use a fine-tuned adapter with a shortened system prompt. |
+| `LOKI_N_CTX`, `LOKI_N_BATCH` | LLM context size (default 8192) and batch size (default 512). A larger context uses more memory. |
+| `LOKI_MLOCK` | `1` (default) keeps the model weights pinned in RAM. Set `0` on Macs with 8 GB or less. |
 | `LOKI_SPECULATIVE_MODE` | `prompt_lookup` (default), `draft_model` or `none`. |
 | `LOKI_TTS_BACKEND` | `system` or `kokoro`. |
 
