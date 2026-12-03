@@ -93,6 +93,20 @@ LOKI_MODEL_PATH=/path/to/qwen2.5-1.5b-instruct-q4.gguf LOKI_CHAT_FORMAT=chatml \
 Each model runs in its own process (the `Llama` singleton loads once per
 process from `LOKI_MODEL_PATH`).
 
+## Pipeline timing and benchmark
+
+Every request logs one `telemetry:` line per graph stage (plan, skill, route, observe, reason, act, reflect, finish), one per LLM call with its prompt and completion token counts, and a run summary that includes time spent outside any stage. The MLX backend reports time only, because it returns no token usage.
+
+`scripts/benchmark_pipeline.py` runs the goals in `scripts/benchmark_goals.json` through the full pipeline after a normal server warmup, and prints median and p95 time per stage, LLM calls per run, tokens per call and memory use:
+
+```bash
+cd orchestration
+uv run python scripts/benchmark_pipeline.py --out ../benchmark-baseline.json
+uv run python scripts/benchmark_pipeline.py --only apps_list,calendar_read --runs 6
+```
+
+The first run of each goal is a warm-up and is not counted. The JSON output records the Mac model, RAM, macOS version, git commit and LLM settings next to the numbers, so results from different settings can be compared. Some goals act on your Mac (they open Calculator or Safari), so edit the goal file to suit your machine.
+
 ## Prompt Compression (optional)
 
 Set `LOKI_PROMPT_COMPRESSION=1` to enable llmlingua-2 compression of long
