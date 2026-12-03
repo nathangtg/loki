@@ -9,6 +9,9 @@ import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+from src.graph.grammars import GENERIC_JSON_OBJECT_GRAMMAR, load_grammar
+from src.graph.llm import call_llm, extract_json
+from src.knowledge.vector_store import VectorStore
 
 LOGGER = logging.getLogger(__name__)
 
@@ -159,7 +162,6 @@ class SiteKnowledge:
     def _get_vector_store(self) -> Any:
         if self._vs is None:
             try:
-                from src.knowledge.vector_store import VectorStore
                 self._vs = VectorStore()
             except Exception as exc:
                 LOGGER.debug("VectorStore init failed: %s", exc)
@@ -381,9 +383,6 @@ class SiteKnowledge:
         )
 
         try:
-            from src.graph.grammars import GENERIC_JSON_OBJECT_GRAMMAR, load_grammar
-            from src.graph.llm import call_llm, extract_json
-
             raw = call_llm(
                 _LEARN_SYSTEM,
                 user_prompt,

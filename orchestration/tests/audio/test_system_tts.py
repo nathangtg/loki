@@ -225,13 +225,11 @@ def test_server_rejects_invalid_system_rate(monkeypatch: pytest.MonkeyPatch):
 def test_system_speech_warmup_loads_resident_adapter(monkeypatch: pytest.MonkeyPatch):
     import importlib
 
-    from src.server import config
-
     warmup = importlib.import_module("src.server.warmup")
     adapter = MacOSSystemSpeechAdapter(process_factory=ProcessFactory(FakeProcess()))
     loaded: list[bool] = []
     monkeypatch.setattr(adapter, "load", lambda: loaded.append(True))
-    monkeypatch.setattr(config, "get_system_tts_adapter", lambda: adapter)
+    monkeypatch.setattr(warmup, "get_system_tts_adapter", lambda: adapter)
 
     warmup._warmup_system_tts()
 

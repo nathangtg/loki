@@ -5,10 +5,11 @@ import os
 import threading
 from typing import TYPE_CHECKING, Optional
 
+# The speech engines are imported inside their getters, so a missing or broken engine fails at first use
+# (warmup logs it and the server keeps running) instead of when this module is imported.
 if TYPE_CHECKING:
     from src.audio.stt import SpeculativeStreamingEngine
     from src.audio.tts import KokoroStreamingAdapter, MacOSSystemSpeechAdapter
-    from src.voice import VoiceSessionManager
 
 TTS_BACKEND = os.getenv("LOKI_TTS_BACKEND", "system").strip().lower()
 
@@ -32,8 +33,6 @@ _tts_adapter: Optional[KokoroStreamingAdapter] = None
 _tts_lock = threading.Lock()
 _system_tts_adapter: Optional[MacOSSystemSpeechAdapter] = None
 _system_tts_lock = threading.Lock()
-_voice_manager: Optional[VoiceSessionManager] = None
-_voice_manager_lock = threading.Lock()
 
 
 def get_stt_engine() -> SpeculativeStreamingEngine:
@@ -94,31 +93,3 @@ def get_active_tts_adapter() -> KokoroStreamingAdapter | MacOSSystemSpeechAdapte
     if not sys_adapter.is_loaded:
         sys_adapter.load()
     return sys_adapter
-
-
-def get_voice_manager() -> VoiceSessionManager:
-    global _voice_manager
-    if _voice_manager is None:
-        with _voice_manager_lock:
-            if _voice_manager is None:
-                from src.server.pipeline import run_pipeline
-                from src.voice import VoiceSessionHandles, VoiceSessionManager
-
-                def _handles_factory() -> VoiceSessionHandles:
-                    stt_engine = get_stt_engine()
-                    if not stt_engine.is_loaded:
-                        try:
-                            stt_engine.load()
-                        except Exception as exc:
-                            LOGGER.warning("voice: STT engine load failed — %s", exc)
-                    tts_adapter = get_active_tts_adapter()
-                    return VoiceSessionHandles(
-                        stt_engine=stt_engine,
-                        tts_adapter=tts_adapter,
-                        pipeline_lock=pipeline_lock,
-                        run_pipeline=run_pipeline,
-                    )
-
-                _voice_manager = VoiceSessionManager(handles_factory=_handles_factory)
-                _voice_manager.start_sweeper()
-    return _voice_manager
