@@ -88,7 +88,7 @@ def test_call_llm_reports_usage_from_the_response(monkeypatch):
 
 
 def test_benchmark_goal_list_is_valid():
-    goals = json.loads((Path(__file__).resolve().parent.parent / "scripts" / "benchmark_goals.json").read_text())
+    goals = json.loads((Path(__file__).resolve().parents[2] / "scripts" / "benchmark_goals.json").read_text())
     ids = [g["id"] for g in goals]
     assert len(ids) == len(set(ids))
     assert all(g["goal"].strip() and g["route"].strip() for g in goals)

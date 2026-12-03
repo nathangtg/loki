@@ -1,0 +1,14 @@
+# Only what the tests import, so CI does not build llama-cpp-python or install PyTorch.
+google-crc32c>=1.5.0
+huggingface-hub>=1.13.0
+langchain-core>=1.0.0
+langgraph==1.2.12
+moonshine-voice==0.1.5
+numpy>=1.26
+pillow>=10.0
+pytest>=8.0
+python-dotenv>=1.1.1
+qdrant-client>=1.14.0
+requests>=2.31.0
+ruff>=0.6
+scipy>=1.11
