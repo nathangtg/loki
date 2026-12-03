@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Code defaults for `LOKI_N_CTX` (8192), `LOKI_N_BATCH` (512) and `LOKI_MLOCK` (on) now match `.env.example`. Previously they were 2048, 256 and off, so a server started without a `.env` ran a different configuration from the documented one.
+- `orchestration/README.md` now shows `LOKI_CHAT_FORMAT=auto`; the loader ignores `gemma` and logs a warning, so the embedded template is used either way.
+
 ### Fixed
 
 - `scripts/calibrate.py` and `mapper_tools.py` now share `orchestration/data/calibration.json`, so a saved calibration takes effect. A `calibration.json` left next to the script by an earlier run is not read; run the script again.

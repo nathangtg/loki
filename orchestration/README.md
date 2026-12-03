@@ -15,7 +15,7 @@ LOKI_MODEL_PATH=/path/to/gemma-4-E2B-it-Q4_K_M.gguf
 LOKI_DRAFT_MODEL_PATH=/path/to/gemma-2b-it-Q8_0.gguf  # optional: speculative decoding
 LOKI_N_CTX=8192
 LOKI_N_GPU_LAYERS=-1   # -1 = offload all layers to Metal/GPU
-LOKI_CHAT_FORMAT=gemma
+LOKI_CHAT_FORMAT=auto   # use the chat template embedded in the GGUF
 ```
 
 On macOS, install with Metal acceleration:
@@ -83,7 +83,7 @@ action types), not a reasoning-heavy task — small models often match
 larger ones here at a fraction of the latency. Compare candidates with:
 
 ```bash
-LOKI_MODEL_PATH=/path/to/gemma-4-e4b-Q4_K_M.gguf LOKI_CHAT_FORMAT=gemma \
+LOKI_MODEL_PATH=/path/to/gemma-4-e4b-Q4_K_M.gguf LOKI_CHAT_FORMAT=auto \
     uv run python scripts/benchmark_models.py --label "Gemma-4-E4B"
 
 LOKI_MODEL_PATH=/path/to/qwen2.5-1.5b-instruct-q4.gguf LOKI_CHAT_FORMAT=chatml \
