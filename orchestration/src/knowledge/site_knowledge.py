@@ -159,7 +159,7 @@ class SiteKnowledge:
     def _get_vector_store(self) -> Any:
         if self._vs is None:
             try:
-                from src.graph.vector_store import VectorStore
+                from src.knowledge.vector_store import VectorStore
                 self._vs = VectorStore()
             except Exception as exc:
                 LOGGER.debug("VectorStore init failed: %s", exc)

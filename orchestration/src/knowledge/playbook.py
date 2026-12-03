@@ -274,7 +274,7 @@ def replay_login(
 
     bt = None
     if not use_safari:
-        from src.graph.tools import get_browser_tools
+        from src.graph.tool_registry import get_browser_tools
 
         bt = get_browser_tools()
     else:

@@ -106,7 +106,7 @@ def _assemble_prompt(
     if is_native:
         user += "MODE: native desktop app (use open_app, click, type_text, key_combo — NOT navigate or read_page)\n"
         try:
-            from src.graph.app_knowledge import AppKnowledge
+            from src.knowledge.app_knowledge import AppKnowledge
 
             ak = AppKnowledge()
             user += f"\n{ak.format_for_prompt(limit=40)}\n"
@@ -119,7 +119,7 @@ def _assemble_prompt(
     else:
         user += f"GOAL: {goal}\n"
         try:
-            from src.graph.site_knowledge import SiteKnowledge
+            from src.knowledge.site_knowledge import SiteKnowledge
 
             sk = SiteKnowledge()
             known_url = sk.resolve_site_url(goal)

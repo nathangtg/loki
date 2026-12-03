@@ -25,7 +25,7 @@ from src.graph.prompt_utils import (
     narrow_elements_iterative,
     rank_elements,
 )
-from src.graph.vector_store import _DOC_VEC_CACHE, embed_documents
+from src.knowledge.vector_store import _DOC_VEC_CACHE, embed_documents
 from src.memory import SessionMemory
 from src.skills import all_skills, ensure_builtin_skills_loaded, find_skill_by_name
 from src.skills.sdef_parser import (
@@ -151,7 +151,7 @@ class TestPipelineComponents(unittest.TestCase):
             "shortcuts_raw": "New Note -> Cmd+N",
         }
         apps = "INSTALLED APPS:\n" + "\n".join(f"  - App {i}" for i in range(40))
-        with mock.patch("src.graph.app_knowledge.AppKnowledge.format_for_prompt", return_value=apps):
+        with mock.patch("src.knowledge.app_knowledge.AppKnowledge.format_for_prompt", return_value=apps):
             p1 = _assemble_prompt(state, "Open Notes", True, "  (none)", '[00] button "New"', set())
             p2 = _assemble_prompt(
                 state, "Click New", True, "  1. open_app Notes -> OK", '[00] button "New"', set()

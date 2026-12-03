@@ -63,7 +63,7 @@ def benchmark_element_grounding(num_elements: int = 60, runs: int = 3) -> dict[s
         narrow_elements_iterative,
         rank_elements,
     )
-    from src.graph.vector_store import embed_document, embed_query
+    from src.knowledge.vector_store import embed_document, embed_query
 
     synthetic_elements = [
         f"[{i:02d}] <button id='btn_{i}' class='nav-btn' aria-label='Action Item {i}'> Open Section {i}"
@@ -282,7 +282,7 @@ def benchmark_skill_suite_live() -> dict[str, Any]:
 
     from src.tools.macui_tools import GetAppShortcutsTool
     import numpy as np
-    from src.graph.vector_store import _DOC_VEC_CACHE, embed_documents
+    from src.knowledge.vector_store import _DOC_VEC_CACHE, embed_documents
 
     sc_tool = GetAppShortcutsTool()
     t_sc0 = time.perf_counter()

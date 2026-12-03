@@ -5,7 +5,7 @@ import json
 import pytest
 
 import src.graph.nodes.route as route_mod
-from src.graph import _after_reflect, _after_route, _after_skill
+from src.graph.builder import _after_reflect, _after_route, _after_skill
 from src.skills.calendar_skill import match_calendar_goal
 
 
@@ -180,7 +180,7 @@ def test_after_reflect_routes_through_route_node():
 
 
 def test_graph_wires_route_node_into_the_loop():
-    from src.graph import build_loki_graph
+    from src.graph.builder import build_loki_graph
 
     graph = build_loki_graph()
     nodes = set(graph.get_graph().nodes.keys())
@@ -232,7 +232,7 @@ def test_site_knowledge_masks_password_and_act_resolves_placeholder(
     monkeypatch: pytest.MonkeyPatch,
 ):
     import src.graph.nodes.act as act_mod
-    import src.graph.site_knowledge as sk_mod
+    import src.knowledge.site_knowledge as sk_mod
 
     sk = sk_mod.SiteKnowledge()
     monkeypatch.setattr(
