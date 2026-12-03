@@ -29,7 +29,9 @@ make lint
 make build    # only needed if you changed interface/
 ```
 
-Some tests exercise the Moonshine and Kokoro runtimes and need the models from `make models`.
+Tests live in `orchestration/tests/`, in subdirectories that mirror `orchestration/src/` (`graph/`, `skills/`, `audio/`, `tools/`, `voice/`). Tests that need macOS, model files or a package that is missing (`llama_cpp`, `spacy`, `mlx_audio`) skip themselves, so the suite also runs on Linux.
+
+GitHub Actions runs Ruff and the tests on Linux for every pull request, using the small dependency set in `orchestration/requirements-ci.txt`. If you add a test that imports a new package, add it to that file. The Swift build and the model-dependent tests are not covered by CI, so run `make build` and `make test` on a Mac when you change them.
 
 ## Conventions
 
