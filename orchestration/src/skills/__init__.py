@@ -9,6 +9,7 @@ from src.skills.registry import (
     discover_skill_for_app,
     describe_all_skills,
     ensure_builtin_skills_loaded,
+    iter_goal_matches,
 )
 
 __all__ = [
@@ -21,4 +22,5 @@ __all__ = [
     "discover_skill_for_app",
     "describe_all_skills",
     "ensure_builtin_skills_loaded",
+    "iter_goal_matches",
 ]

@@ -276,6 +276,9 @@ _mail_skill = Skill(
     name="mail",
     description="Send, read, search, and summarize email via Apple Mail's AppleScript dictionary",
     app_names={"mail", "apple mail", "mail.app", "email", "emails", "inbox"},
+    matcher=extract_mail_intent_from_goal,
+    match_order=20,
+    match_reason="Direct email action via Mail skill",
 )
 _mail_skill.add_intent(
     SkillIntent(
