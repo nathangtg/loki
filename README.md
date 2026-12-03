@@ -70,6 +70,8 @@ Speech input uses [Moonshine](https://github.com/usefulsensors/moonshine) stream
 | `orchestration/` | Python server: graph, skills, tools, audio. HTTP API on `127.0.0.1:9820`. |
 | `interface/loki-macos/` | Swift/SwiftUI menu bar app. |
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the request flow, a map of the Python modules, the HTTP API and how to add a skill.
+
 ## Requirements
 
 - macOS 13 or later; Apple Silicon recommended

@@ -11,6 +11,14 @@ from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills
 
 LOGGER = logging.getLogger(__name__)
 
+_CONTEXT_FINDINGS = 3
+_FINDING_SOURCE_CHARS = 80
+_CONTEXT_CHARS = 400
+_ROUTE_NUM_PREDICT = 256
+_LOG_STEP_CHARS = 40
+_REPORTED_RESULT_CHARS = 120
+_MESSAGE_STEP_CHARS = 60
+
 
 def _candidate_skills(step_text: str, installed_apps: list[str] | None = None) -> list:
     step_lower = step_text.lower()
@@ -31,10 +39,10 @@ def _candidate_skills(step_text: str, installed_apps: list[str] | None = None) -
 
 def _format_step_context(state: LokiState) -> str:
     parts: list[str] = []
-    for f in (state.get("findings") or [])[-3:]:
+    for f in (state.get("findings") or [])[-_CONTEXT_FINDINGS:]:
         kind = f.get("type", "finding")
-        src = str(f.get("query_or_url", ""))[:80]
-        content = str(f.get("content", ""))[:400]
+        src = str(f.get("query_or_url", ""))[:_FINDING_SOURCE_CHARS]
+        content = str(f.get("content", ""))[:_CONTEXT_CHARS]
         if content:
             parts.append(f"[{kind}] {src}: {content}")
     history = state.get("history") or []
@@ -42,7 +50,7 @@ def _format_step_context(state: LokiState) -> str:
         last = history[-1]
         last_res = str(last.get("result", "")).strip()
         if last_res and "Error" not in last_res:
-            parts.append(f"[previous_step_result] {last.get('action', '')}: {last_res[:400]}")
+            parts.append(f"[previous_step_result] {last.get('action', '')}: {last_res[:_CONTEXT_CHARS]}")
     return "\n".join(parts)
 
 
@@ -76,7 +84,7 @@ def route_node(state: LokiState) -> dict[str, Any]:
             raw = call_llm(
                 STEP_ROUTE_SYSTEM,
                 prompt,
-                num_predict=256,
+                num_predict=_ROUTE_NUM_PREDICT,
                 temperature=0.0,
                 grammar=grammar_for_skill_candidates(candidates),
             )
@@ -101,7 +109,7 @@ def route_node(state: LokiState) -> dict[str, Any]:
         result_msg = skill.execute(intent_name, params)
         LOGGER.info(
             "route_node: step '%s' dispatched to %s.%s → %s",
-            step_text[:40], skill_name, intent_name, result_msg,
+            step_text[:_LOG_STEP_CHARS], skill_name, intent_name, result_msg,
         )
     except Exception as exc:
         LOGGER.warning(
@@ -112,14 +120,14 @@ def route_node(state: LokiState) -> dict[str, Any]:
     on_step = state.get("on_step")
     if on_step:
         try:
-            on_step(intent_name, skill_name, result_msg[:120])
+            on_step(intent_name, skill_name, result_msg[:_REPORTED_RESULT_CHARS])
         except Exception:
             pass
 
     on_message = state.get("on_message")
     if on_message:
         try:
-            on_message("step", f"{step_text[:60]} (via {skill_name})")
+            on_message("step", f"{step_text[:_MESSAGE_STEP_CHARS]} (via {skill_name})")
         except Exception:
             pass
 

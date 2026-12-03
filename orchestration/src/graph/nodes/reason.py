@@ -5,7 +5,14 @@ from collections import Counter
 from typing import Any
 from urllib.parse import urlparse
 
-from src.graph.config import MAX_TURNS, PROMPT_COMPRESSION_ENABLED, TERSE_SYSTEM_ENABLED, LokiState
+from src.graph.config import (
+    MAX_TURNS,
+    PROMPT_COMPRESSION_ENABLED,
+    TERSE_SYSTEM_ENABLED,
+    Finding,
+    HistoryEntry,
+    LokiState,
+)
 from src.graph.grammars import extract_element_indices, grammar_for_step
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompt_utils import (
@@ -24,27 +31,40 @@ _MAX_ELEMENTS = 25
 _RANK_TOP_K = 10
 _ITERATIVE_THRESHOLD = 40
 
+_APP_LIST_LIMIT = 40
+_HISTORY_WINDOW = 4
+_HISTORY_RESULT_CHARS = 80
+_HISTORY_TARGET_CHARS = 40
+_LOOP_WINDOW = 8
+_LOOP_REPEATS = 3
+_FINDINGS_WINDOW = 3
+_FINDING_HEAD_CHARS = 80
+_FINDING_CONTENT_CHARS = 900
+_PAGE_TEXT_READ_CHARS = 1500
+_PAGE_TEXT_PROMPT_CHARS = 500
+_ACTION_NUM_PREDICT = 512
 
-def _build_history_summary(history: list[dict]) -> tuple[str, set[str]]:
+
+def _build_history_summary(history: list[HistoryEntry]) -> tuple[str, set[str]]:
     history_lines = []
-    for i, h in enumerate(history[-4:]):
-        res_short = str(h.get("result", ""))[:80]
-        history_lines.append(f"  {i+1}. {h.get('action')} {h.get('target', '')[:40]} → {res_short}")
+    for i, h in enumerate(history[-_HISTORY_WINDOW:]):
+        res_short = str(h.get("result", ""))[:_HISTORY_RESULT_CHARS]
+        history_lines.append(f"  {i+1}. {h.get('action')} {h.get('target', '')[:_HISTORY_TARGET_CHARS]} → {res_short}")
     history_block = "\n".join(history_lines) if history_lines else "  (none)"
 
     failed_targets: set[str] = set()
-    if len(history) >= 3:
+    if len(history) >= _LOOP_REPEATS:
         target_counts = Counter(
-            (h.get("action"), h.get("target", "")) for h in history[-8:]
+            (h.get("action"), h.get("target", "")) for h in history[-_LOOP_WINDOW:]
         )
         for (act, tgt), count in target_counts.items():
-            if count >= 3 and tgt:
+            if count >= _LOOP_REPEATS and tgt:
                 failed_targets.add(tgt)
 
-        last3 = [(h.get("action"), h.get("target", "")) for h in history[-3:]]
-        if last3[0] == last3[1] == last3[2] and last3[0][1]:
-            LOGGER.warning("Loop detected: %s repeated 3x", last3[0])
-            failed_targets.add(last3[0][1])
+        recent = [(h.get("action"), h.get("target", "")) for h in history[-_LOOP_REPEATS:]]
+        if len(set(recent)) == 1 and recent[0][1]:
+            LOGGER.warning("Loop detected: %s repeated %dx", recent[0], _LOOP_REPEATS)
+            failed_targets.add(recent[0][1])
 
     return history_block, failed_targets
 
@@ -80,16 +100,117 @@ def _prepare_element_list(
     return "\n".join(compress_elements(capped))
 
 
-def _format_findings(findings: list[dict]) -> str:
+def _format_findings(findings: list[Finding]) -> str:
     if not findings:
         return ""
     parts: list[str] = []
-    for f in findings[-3:]:
+    for f in findings[-_FINDINGS_WINDOW:]:
         kind = f.get("type", "read")
-        head = str(f.get("query_or_url", ""))[:80]
-        content = str(f.get("content", ""))[:900]
+        head = str(f.get("query_or_url", ""))[:_FINDING_HEAD_CHARS]
+        content = str(f.get("content", ""))[:_FINDING_CONTENT_CHARS]
         parts.append(f"[{kind}] {head}\n{content}")
     return "\n\n".join(parts)
+
+
+def _native_context(state: LokiState, goal: str) -> str:
+    text = "MODE: native desktop app (use open_app, click, type_text, key_combo — NOT navigate or read_page)\n"
+    try:
+        text += f"\n{AppKnowledge().format_for_prompt(limit=_APP_LIST_LIMIT)}\n"
+    except Exception:
+        pass
+    text += f"\nGOAL: {goal}\n"
+    shortcuts = state.get("shortcuts_raw", "")
+    if shortcuts:
+        text += f"\nKEYBOARD SHORTCUTS:\n{shortcuts}\n"
+    return text
+
+
+def _web_context(goal: str, cur_url: str, elements: str) -> str:
+    text = f"GOAL: {goal}\n"
+    try:
+        sk = SiteKnowledge()
+        known_url = sk.resolve_site_url(goal)
+        if known_url and urlparse(known_url).netloc != urlparse(cur_url or "").netloc:
+            text += f"\nTARGET URL: {known_url}\n"
+
+        cred_ctx = sk.get_credential_context(cur_url, elements)
+        if cred_ctx:
+            text += f"\n{cred_ctx}\n"
+            LOGGER.info("reason: injected credentials for %s", cur_url[:40])
+    except Exception as exc:
+        LOGGER.debug("Site knowledge lookup failed: %s", exc)
+    return text
+
+
+def _research_section(state: LokiState) -> str:
+    text = ""
+    findings_block = _format_findings(state.get("findings", []))
+    if findings_block:
+        text += f"\nRESEARCH FINDINGS:\n{findings_block}\n"
+    user_answer = state.get("user_answer", "")
+    if user_answer:
+        text += f"\nUSER ANSWER: {user_answer}\n"
+    return text
+
+
+def _progress_section(
+    state: LokiState, current_step: str, is_native: bool, history_block: str, cur_url: str
+) -> str:
+    text = ""
+    if current_step:
+        text += f"\nCURRENT STEP: {current_step}\n"
+    text += f"\nACTIONS SO FAR:\n{history_block}\n"
+    if not is_native:
+        text += f"\nURL: {cur_url}\n"
+        text += f"Title: {state.get('page_title', '(none)')}\n"
+    return text
+
+
+def _page_text_section(state: LokiState, current_step: str, elements: str) -> str:
+    page_text = state.get("page_text", "")
+    step_lower = current_step.lower() if current_step else ""
+    skip_page_text = "click" in step_lower and "navigate" not in step_lower and bool(elements.strip())
+    if not page_text.strip() or skip_page_text:
+        return ""
+    text_for_prompt = page_text[:_PAGE_TEXT_READ_CHARS]
+    if PROMPT_COMPRESSION_ENABLED:
+        text_for_prompt = compress_page_text(text_for_prompt)
+    return f"\nPAGE TEXT:\n{text_for_prompt[:_PAGE_TEXT_PROMPT_CHARS]}\n"
+
+
+def _screen_section(state: LokiState, elements: str, failed_targets: set[str]) -> str:
+    text = ""
+    if elements.strip():
+        text += f"\nINTERACTIVE ELEMENTS:\n{elements}\n"
+    ui_delta = state.get("ui_delta_summary", "")
+    if ui_delta:
+        text += f"\nUI DELTA: {ui_delta}\n"
+    if failed_targets:
+        avoid_list = ", ".join(sorted(failed_targets))
+        text += f"\nWARNING: You already tried {avoid_list} multiple times without progress. DO NOT click those again. Pick a DIFFERENT element.\n"
+    return text
+
+
+def _last_action_hint(state: LokiState) -> str:
+    history = state.get("history", [])
+    if not history:
+        return ""
+    last_entry = history[-1]
+    if last_entry.get("action") == "type_text" and "pressed return" not in str(last_entry.get("result", "")).lower():
+        return (
+            '\nIMPORTANT: You JUST typed text in the previous turn. '
+            'If it was a search or form input, press return now with {"action":"key_combo","combo":"return"}.\n'
+        )
+    if (
+        last_entry.get("action") == "open_app"
+        and "error" not in str(last_entry.get("result", "")).lower()
+        and len(state.get("plan") or []) <= 1
+    ):
+        return (
+            '\nIMPORTANT: You ALREADY opened the app in ACTIONS SO FAR and the goal is complete. '
+            'Do NOT call open_app again — output {"action":"done","summary":"Opened application."}.\n'
+        )
+    return ""
 
 
 def _assemble_prompt(
@@ -101,90 +222,19 @@ def _assemble_prompt(
     failed_targets: set[str],
 ) -> str:
     cur_url = state.get("current_url", "")
-    page_text = state.get("page_text", "")
     goal = state.get("goal", "")
-
-    user = ""
-    if is_native:
-        user += "MODE: native desktop app (use open_app, click, type_text, key_combo — NOT navigate or read_page)\n"
-        try:
-            ak = AppKnowledge()
-            user += f"\n{ak.format_for_prompt(limit=40)}\n"
-        except Exception:
-            pass
-        user += f"\nGOAL: {goal}\n"
-        shortcuts = state.get("shortcuts_raw", "")
-        if shortcuts:
-            user += f"\nKEYBOARD SHORTCUTS:\n{shortcuts}\n"
-    else:
-        user += f"GOAL: {goal}\n"
-        try:
-            sk = SiteKnowledge()
-            known_url = sk.resolve_site_url(goal)
-            if known_url and urlparse(known_url).netloc != urlparse(cur_url or "").netloc:
-                user += f"\nTARGET URL: {known_url}\n"
-
-            cred_ctx = sk.get_credential_context(cur_url, elements)
-            if cred_ctx:
-                user += f"\n{cred_ctx}\n"
-                LOGGER.info("reason: injected credentials for %s", cur_url[:40])
-        except Exception as exc:
-            LOGGER.debug("Site knowledge lookup failed: %s", exc)
-
-    findings_block = _format_findings(state.get("findings", []))
-    if findings_block:
-        user += f"\nRESEARCH FINDINGS:\n{findings_block}\n"
-
-    user_answer = state.get("user_answer", "")
-    if user_answer:
-        user += f"\nUSER ANSWER: {user_answer}\n"
-
-    if current_step:
-        user += f"\nCURRENT STEP: {current_step}\n"
-    user += f"\nACTIONS SO FAR:\n{history_block}\n"
-    if not is_native:
-        user += f"\nURL: {cur_url}\n"
-        user += f"Title: {state.get('page_title', '(none)')}\n"
-
-    step_lower = current_step.lower() if current_step else ""
-    skip_page_text = "click" in step_lower and "navigate" not in step_lower and bool(elements.strip())
-    if page_text.strip() and not skip_page_text:
-        text_for_prompt = page_text[:1500]
-        if PROMPT_COMPRESSION_ENABLED:
-            text_for_prompt = compress_page_text(text_for_prompt)
-        user += f"\nPAGE TEXT:\n{text_for_prompt[:500]}\n"
-
-    if elements.strip():
-        user += f"\nINTERACTIVE ELEMENTS:\n{elements}\n"
-
-    ui_delta = state.get("ui_delta_summary", "")
-    if ui_delta:
-        user += f"\nUI DELTA: {ui_delta}\n"
-
-    if failed_targets:
-        avoid_list = ", ".join(sorted(failed_targets))
-        user += f"\nWARNING: You already tried {avoid_list} multiple times without progress. DO NOT click those again. Pick a DIFFERENT element.\n"
-
-    history = state.get("history", [])
-    if history:
-        last_entry = history[-1]
-        if last_entry.get("action") == "type_text" and "pressed return" not in str(last_entry.get("result", "")).lower():
-            user += (
-                '\nIMPORTANT: You JUST typed text in the previous turn. '
-                'If it was a search or form input, press return now with {"action":"key_combo","combo":"return"}.\n'
-            )
-        elif (
-            last_entry.get("action") == "open_app"
-            and "error" not in str(last_entry.get("result", "")).lower()
-            and len(state.get("plan") or []) <= 1
-        ):
-            user += (
-                '\nIMPORTANT: You ALREADY opened the app in ACTIONS SO FAR and the goal is complete. '
-                'Do NOT call open_app again — output {"action":"done","summary":"Opened application."}.\n'
-            )
-
-    user += "\nNext JSON action:"
-    return user
+    context = _native_context(state, goal) if is_native else _web_context(goal, cur_url, elements)
+    return "".join(
+        [
+            context,
+            _research_section(state),
+            _progress_section(state, current_step, is_native, history_block, cur_url),
+            _page_text_section(state, current_step, elements),
+            _screen_section(state, elements, failed_targets),
+            _last_action_hint(state),
+            "\nNext JSON action:",
+        ]
+    )
 
 
 def reason_node(state: LokiState) -> dict[str, Any]:
@@ -236,7 +286,7 @@ def reason_node(state: LokiState) -> dict[str, Any]:
         raw = call_llm(
             system_prompt,
             user,
-            num_predict=512,
+            num_predict=_ACTION_NUM_PREDICT,
             images=images,
             temperature=0.0,
             grammar=grammar,

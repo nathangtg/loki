@@ -282,6 +282,102 @@ class ScreenMapperTool(BaseTool):
         return "\n".join(lines)
 
 
+_INPUT_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
+_TOP_BAR_MAX_Y = 100
+_MIN_OVERLAP_CHARS = 3
+_AVAILABLE_LABELS_SHOWN = 30
+
+
+def _split_label_matches(elements: list[dict[str, Any]], label: str) -> tuple[list[dict], list[dict]]:
+    label_lower = label.lower()
+    exact_matches, substring_matches = [], []
+    for el in elements:
+        txt = el.get("text", "").strip()
+        if not txt:
+            continue
+        txt_lower = txt.lower()
+        if txt_lower == label_lower:
+            exact_matches.append(el)
+        elif label_lower in txt_lower:
+            substring_matches.append(el)
+
+    if not exact_matches and substring_matches:
+        substring_matches.sort(
+            key=lambda e: (
+                len(e.get("text", "")) - len(label),
+                -e.get("confidence", 0),
+            ),
+        )
+    return exact_matches, substring_matches
+
+
+def _prefer_content_candidates(candidates: list[dict], elements: list[dict]) -> list[dict]:
+    if not candidates:
+        return candidates
+
+    content = [
+        e for e in candidates
+        if e.get("role", "") not in _INPUT_ROLES and e.get("center_y", 0) > _TOP_BAR_MAX_Y
+    ]
+    if content:
+        return content
+
+    if len(candidates) == 1 and candidates[0].get("center_y", 0) < _TOP_BAR_MAX_Y:
+        top_el = candidates[0]
+        top_txt = top_el.get("text", "").strip().lower()
+        for el in elements:
+            if el is top_el:
+                continue
+            el_txt = el.get("text", "").strip().lower()
+            if (
+                el.get("center_y", 0) > _TOP_BAR_MAX_Y
+                and len(el_txt) >= _MIN_OVERLAP_CHARS
+                and (el_txt in top_txt or top_txt in el_txt)
+            ):
+                return [el]
+    return candidates
+
+
+def _substring_click_x(target: dict[str, Any], label: str, default_x: int) -> int:
+    full_text = target.get("text", "")
+    label_lower = label.lower()
+    if not full_text or label_lower not in full_text.lower():
+        return default_x
+
+    idx = full_text.lower().index(label_lower)
+    char_w = target.get("width", 0) / len(full_text)
+    start_x = target.get("box_x", default_x) + idx * char_w
+    end_x = start_x + len(label) * char_w
+    return int((start_x + end_x) / 2)
+
+
+def _apply_calibration(x: int, y: int) -> tuple[int, int]:
+    try:
+        if CALIBRATION_PATH.exists():
+            cal = json.loads(CALIBRATION_PATH.read_text())
+            return x + int(cal.get("offset_x", 0)), y + int(cal.get("offset_y", 0))
+    except Exception:
+        pass
+    return x, y
+
+
+def _click_with_retries(pyautogui: Any, x: int, y: int, target: dict[str, Any]) -> str:
+    for attempt in range(1, MAX_CLICK_RETRIES + 1):
+        try:
+            pyautogui.click(x, y)
+            result = (
+                f"Clicked '{target['text']}' at ({x}, {y}). "
+                f"Confidence: {target.get('confidence', 'N/A')}"
+            )
+            _memory.record_action("native", "ClickByLabelTool", str(target.get("text", "")), result)
+            return result
+        except Exception as exc:
+            if attempt == MAX_CLICK_RETRIES:
+                return f"Error after {MAX_CLICK_RETRIES} attempts: {exc}"
+            time.sleep(CLICK_RETRY_DELAY)
+    return "Error: click failed."
+
+
 class ClickByLabelTool(BaseTool):
     name: str = "ClickByLabelTool"
     description: str = (
@@ -314,7 +410,7 @@ class ClickByLabelTool(BaseTool):
         scored.sort(
             key=lambda t: (
                 -t[0],
-                0 if t[1].get("center_y", 0) > 100 else 1,
+                0 if t[1].get("center_y", 0) > _TOP_BAR_MAX_Y else 1,
             ),
         )
         best_score, best_el = scored[0]
@@ -343,82 +439,21 @@ class ClickByLabelTool(BaseTool):
                 "Call ScreenMapperTool first."
             )
 
-        label_lower = label.lower()
-        exact_matches, substring_matches = [], []
-
-        for el in elements:
-            txt = el.get("text", "").strip()
-            if not txt:
-                continue
-            txt_lower = txt.lower()
-            if txt_lower == label_lower:
-                exact_matches.append(el)
-            elif label_lower in txt_lower:
-                substring_matches.append(el)
-
-        if not exact_matches and substring_matches:
-            substring_matches.sort(
-                key=lambda e: (
-                    len(e.get("text", "")) - len(label),
-                    -e.get("confidence", 0),
-                ),
-            )
-
-        input_roles = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"}
-        candidates = exact_matches or substring_matches
-
-        if candidates:
-            content = [
-                e for e in candidates
-                if e.get("role", "") not in input_roles and e.get("center_y", 0) > 100
-            ]
-            if content:
-                candidates = content
-            elif len(candidates) == 1 and candidates[0].get("center_y", 0) < 100:
-                top_el = candidates[0]
-                top_txt = top_el.get("text", "").strip().lower()
-                for el in elements:
-                    if el is top_el:
-                        continue
-                    el_txt = el.get("text", "").strip().lower()
-                    if (
-                        el.get("center_y", 0) > 100
-                        and len(el_txt) >= 3
-                        and (el_txt in top_txt or top_txt in el_txt)
-                    ):
-                        candidates = [el]
-                        break
+        exact_matches, substring_matches = _split_label_matches(elements, label)
+        candidates = _prefer_content_candidates(exact_matches or substring_matches, elements)
 
         target = candidates[0] if candidates else self._semantic_match(label, elements)
         if target is None:
-            available = [e.get("text", "") for e in elements[:30]]
+            available = [e.get("text", "") for e in elements[:_AVAILABLE_LABELS_SHOWN]]
             return (
                 f"No element matching '{label}' found in the screen map. "
-                f"Available labels (first 30): {available}"
+                f"Available labels (first {_AVAILABLE_LABELS_SHOWN}): {available}"
             )
 
-        click_x = target["center_x"]
-        click_y = target["center_y"]
-
-        full_text = target.get("text", "")
-        if not exact_matches and full_text and label_lower in full_text.lower():
-            idx = full_text.lower().index(label_lower)
-            full_len = len(full_text)
-            if full_len > 0:
-                box_x = target.get("box_x", click_x)
-                box_w = target.get("width", 0)
-                char_w = box_w / full_len
-                substr_start_x = box_x + idx * char_w
-                substr_end_x = substr_start_x + len(label) * char_w
-                click_x = int((substr_start_x + substr_end_x) / 2)
-
-        try:
-            if CALIBRATION_PATH.exists():
-                cal = json.loads(CALIBRATION_PATH.read_text())
-                click_x += int(cal.get("offset_x", 0))
-                click_y += int(cal.get("offset_y", 0))
-        except Exception:
-            pass
+        click_x, click_y = target["center_x"], target["center_y"]
+        if not exact_matches:
+            click_x = _substring_click_x(target, label, click_x)
+        click_x, click_y = _apply_calibration(click_x, click_y)
 
         try:
             x, y = validate_coordinates(click_x, click_y)
@@ -430,23 +465,7 @@ class ClickByLabelTool(BaseTool):
         except ImportError:
             return "Error: pyautogui is not installed."
 
-        for attempt in range(1, MAX_CLICK_RETRIES + 1):
-            try:
-                pyautogui.click(x, y)
-                result = (
-                    f"Clicked '{target['text']}' at ({x}, {y}). "
-                    f"Confidence: {target.get('confidence', 'N/A')}"
-                )
-                _memory.record_action(
-                    "native", "ClickByLabelTool", str(target.get("text", "")), result
-                )
-                return result
-            except Exception as exc:
-                if attempt == MAX_CLICK_RETRIES:
-                    return f"Error after {MAX_CLICK_RETRIES} attempts: {exc}"
-                time.sleep(CLICK_RETRY_DELAY)
-
-        return "Error: click failed."
+        return _click_with_retries(pyautogui, x, y, target)
 
 
 ScreenMapTool = ScreenMapperTool
