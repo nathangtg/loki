@@ -11,6 +11,7 @@ from .ax_locator import (
     snapshot,
 )
 from .constants import (
+    CALIBRATION_PATH,
     CLICK_RETRY_DELAY,
     MAX_CLICK_RETRIES,
     MIN_ACCESSIBILITY_ELEMENTS,
@@ -36,6 +37,7 @@ from .platform_helpers import capture_screen
 from .window_capture import CaptureResult, capture_focused_window, downscale_to_logical
 
 __all__ = [
+    "CALIBRATION_PATH",
     "AXNode",
     "CLICK_RETRY_DELAY",
     "CaptureResult",
