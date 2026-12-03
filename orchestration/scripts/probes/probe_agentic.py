@@ -9,7 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-_root = Path(__file__).resolve().parent.parent
+_root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_root))
 load_dotenv(_root / ".env", override=False)
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
