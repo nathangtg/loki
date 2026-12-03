@@ -7,7 +7,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from src.graph.config import LokiState
+from src.graph.config import Action, HistoryEntry, LokiState
 from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.safari import read_safari_front_document
 from src.tools.utils.ax_locator import activate_app, wait_for_safari_ready
@@ -83,7 +83,7 @@ def _ensure_app_focused(state: LokiState) -> None:
         activate_app(app_name)
 
 
-def _human_label(action: str, decision: dict[str, Any], screen_elements: str = "") -> str:
+def _human_label(action: str, decision: Action, screen_elements: str = "") -> str:
     if action == "navigate":
         url = decision.get("url", "")
         domain = urllib.parse.urlparse(url).netloc or url
@@ -127,7 +127,7 @@ def _human_label(action: str, decision: dict[str, Any], screen_elements: str = "
 
 
 def _handle_navigate(
-    decision: dict[str, Any],
+    decision: Action,
     state: LokiState,
     updates: dict[str, Any],
     bt: dict[str, Any] | None = None,
@@ -142,7 +142,7 @@ def _handle_navigate(
 
 
 def _handle_click(
-    decision: dict[str, Any],
+    decision: Action,
     state: LokiState,
     updates: dict[str, Any],
     bt: dict[str, Any] | None = None,
@@ -210,7 +210,7 @@ def _append_finding(state: LokiState, updates: dict[str, Any], kind: str, source
     updates["findings"] = findings
 
 
-def _handle_web_search(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
+def _handle_web_search(decision: Action, state: LokiState, updates: dict[str, Any]) -> str:
     query = decision.get("query", "")
 
     result = WebSearchTool()._run(query)
@@ -218,7 +218,7 @@ def _handle_web_search(decision: dict[str, Any], state: LokiState, updates: dict
     return result
 
 
-def _handle_read_url(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
+def _handle_read_url(decision: Action, state: LokiState, updates: dict[str, Any]) -> str:
     url = decision.get("url", "")
 
     result = FetchPageContentTool()._run(url)
@@ -231,7 +231,7 @@ def _handle_read_url(decision: dict[str, Any], state: LokiState, updates: dict[s
 
 
 def _handle_type_text(
-    decision: dict[str, Any],
+    decision: Action,
     state: LokiState,
     bt: dict[str, Any] | None = None,
     nt: dict[str, Any] | None = None,
@@ -300,7 +300,7 @@ def _generate_content(state: LokiState, description: str) -> str:
     return agent.generate(description)
 
 
-def _handle_type_content(decision: dict[str, Any], state: LokiState, nt: dict[str, Any]) -> str:
+def _handle_type_content(decision: Action, state: LokiState, nt: dict[str, Any]) -> str:
     desc = decision.get("description", "")
     text = _generate_content(state, desc)
     LOGGER.info("Generated content (%d chars): %s…", len(text), text[:80])
@@ -354,7 +354,7 @@ def _write_file(title: str, text: str) -> str:
 
 
 def _handle_write_content(
-    decision: dict[str, Any], state: LokiState, nt: dict[str, Any]
+    decision: Action, state: LokiState, nt: dict[str, Any]
 ) -> str:
     destination = (decision.get("destination") or "").strip().lower()
     description = decision.get("description", "")
@@ -389,7 +389,7 @@ def _handle_write_content(
     return nt["type"]._run(text)
 
 
-def _handle_key_combo(decision: dict[str, Any], state: LokiState, nt: dict[str, Any]) -> str:
+def _handle_key_combo(decision: Action, state: LokiState, nt: dict[str, Any]) -> str:
     combo = decision.get("combo", "")
     if not state.get("current_url"):
         _ensure_app_focused(state)
@@ -398,7 +398,7 @@ def _handle_key_combo(decision: dict[str, Any], state: LokiState, nt: dict[str, 
     return result
 
 
-def _handle_open_app(decision: dict[str, Any], state: LokiState, updates: dict[str, Any], nt: dict[str, Any]) -> str:
+def _handle_open_app(decision: Action, state: LokiState, updates: dict[str, Any], nt: dict[str, Any]) -> str:
     name = decision.get("name", "")
 
     apps = state.get("installed_apps") or nt["find_apps"]._run("").strip().splitlines()
@@ -434,11 +434,11 @@ def _handle_open_app(decision: dict[str, Any], state: LokiState, updates: dict[s
     return result
 
 
-def _handle_scroll(decision: dict[str, Any], state: LokiState, nt: dict[str, Any]) -> str:
+def _handle_scroll(decision: Action, state: LokiState, nt: dict[str, Any]) -> str:
     return nt["scroll"]._run(decision.get("direction", "down"))
 
 
-def _handle_ask_user(decision: dict[str, Any], state: LokiState, updates: dict[str, Any]) -> str:
+def _handle_ask_user(decision: Action, state: LokiState, updates: dict[str, Any]) -> str:
     question = decision.get("question", "I need more information to proceed.")
     ask_fn = state.get("ask_user")
     if ask_fn:
@@ -452,7 +452,7 @@ def _handle_ask_user(decision: dict[str, Any], state: LokiState, updates: dict[s
 
 def _dispatch(
     action: str,
-    decision: dict[str, Any],
+    decision: Action,
     state: LokiState,
     updates: dict[str, Any],
     bt: dict[str, Any],
@@ -491,7 +491,7 @@ def _dispatch(
     return f"Unknown action: {action}", False
 
 
-def _is_secret_entry(action: str, decision: dict[str, Any], result: Any) -> bool:
+def _is_secret_entry(action: str, decision: Action, result: Any) -> bool:
     return action == "type_text" and (
         decision.get("text", "").strip() == _PASSWORD_PLACEHOLDER
         or "password" in str(decision.get("selector", "")).lower()
@@ -499,7 +499,7 @@ def _is_secret_entry(action: str, decision: dict[str, Any], result: Any) -> bool
     )
 
 
-def _target_label(decision: dict[str, Any], safe_text: str) -> str:
+def _target_label(decision: Action, safe_text: str) -> str:
     return (
         decision.get("url")
         or decision.get("target")
@@ -513,11 +513,11 @@ def _target_label(decision: dict[str, Any], safe_text: str) -> str:
     )
 
 
-def _history_entry(action: str, decision: dict[str, Any], result: Any) -> tuple[dict[str, Any], str]:
+def _history_entry(action: str, decision: Action, result: Any) -> tuple[HistoryEntry, str]:
     raw_text = decision.get("text", "")
     safe_text = _PASSWORD_PLACEHOLDER if _is_secret_entry(action, decision, result) else raw_text
     target = _target_label(decision, safe_text)
-    entry = {"action": action, "target": target, "result": str(result)[:_RECORDED_RESULT_CHARS]}
+    entry: HistoryEntry = {"action": action, "target": target, "result": str(result)[:_RECORDED_RESULT_CHARS]}
     if decision.get("url"):
         entry["url"] = decision["url"]
     if decision.get("selector"):

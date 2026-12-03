@@ -5,7 +5,7 @@ import platform
 import re
 import subprocess
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -106,7 +106,7 @@ _NAVIGATE_GOAL_PATTERN = re.compile(
 )
 
 
-def humanize_goal_completion(goal: str, history: list[dict[str, Any]] | None = None) -> str:
+def humanize_goal_completion(goal: str, history: Sequence[Mapping[str, Any]] | None = None) -> str:
     if history:
         opened_apps = [
             str(h.get("target", "")).strip()
