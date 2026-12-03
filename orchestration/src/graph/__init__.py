@@ -5,6 +5,7 @@ from typing import Any, Callable, Literal
 
 from langgraph.graph import StateGraph, START, END
 
+from src.graph import telemetry
 from src.graph.config import LokiState
 from src.graph.nodes import (
     plan_node,
@@ -62,14 +63,14 @@ def build_loki_graph():
 
     g = StateGraph(LokiState)
 
-    g.add_node("plan", plan_node)
-    g.add_node("skill", skill_node)
-    g.add_node("route", route_node)
-    g.add_node("observe", observe_node)
-    g.add_node("reason", reason_node)
-    g.add_node("act", act_node)
-    g.add_node("reflect", reflect_node)
-    g.add_node("finish", finish_node)
+    g.add_node("plan", telemetry.timed_node("plan", plan_node))
+    g.add_node("skill", telemetry.timed_node("skill", skill_node))
+    g.add_node("route", telemetry.timed_node("route", route_node))
+    g.add_node("observe", telemetry.timed_node("observe", observe_node))
+    g.add_node("reason", telemetry.timed_node("reason", reason_node))
+    g.add_node("act", telemetry.timed_node("act", act_node))
+    g.add_node("reflect", telemetry.timed_node("reflect", reflect_node))
+    g.add_node("finish", telemetry.timed_node("finish", finish_node))
 
     g.add_edge(START, "plan")
     g.add_conditional_edges("plan", _after_plan)
@@ -91,6 +92,16 @@ def run_graph(
     on_message: Callable[..., Any] | None = None,
     ask_user: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
+    with telemetry.run(goal):
+        return _run_graph(goal, on_step, on_message, ask_user)
+
+
+def _run_graph(
+    goal: str,
+    on_step: Callable[..., Any] | None,
+    on_message: Callable[..., Any] | None,
+    ask_user: Callable[..., Any] | None,
+) -> dict[str, Any]:
     from src.graph.playbook import (
         _extract_domain,
         extract_credentials_from_goal,
@@ -107,7 +118,8 @@ def run_graph(
 
     native_macro = get_native_macro(goal)
     if native_macro:
-        ok_macro, macro_hist, macro_msg = replay_native_macro(native_macro, on_step=on_step)
+        with telemetry.stage("macro_replay"):
+            ok_macro, macro_hist, macro_msg = replay_native_macro(native_macro, on_step=on_step)
         if ok_macro:
             LOGGER.info("Replayed native AXPath macro for goal '%s' in 0 LLM turns", goal[:60])
             return {
@@ -154,7 +166,8 @@ def run_graph(
                     creds["password"] = extracted["password"]
             if creds.get("username") and creds.get("password"):
                 LOGGER.info("Replaying playbook for %s (%d login steps)", domain, len(playbook["login"]))
-                replay_history = replay_login(playbook, creds, on_step=on_step)
+                with telemetry.stage("login_replay"):
+                    replay_history = replay_login(playbook, creds, on_step=on_step)
 
                 if replay_history and "Error" not in replay_history[-1].get("result", ""):
                     memory.logged_in[domain] = "confirmed"

@@ -5,8 +5,10 @@ import json
 import logging
 import os
 import threading
+import time
 from typing import Optional
 
+from src.graph import telemetry
 from src.graph.config import (
     LLM_BACKEND,
     MODEL_PATH,
@@ -251,13 +253,16 @@ def call_llm(
 
     if LLM_BACKEND == "mlx" and not images:
         try:
-            return _call_llm_mlx(
+            started = time.perf_counter()
+            text = _call_llm_mlx(
                 chat_messages=chat_messages,
                 num_predict=num_predict,
                 temperature=temperature,
                 json_format=json_format,
                 grammar=grammar,
             )
+            telemetry.record_llm(time.perf_counter() - started)
+            return text
         except Exception as exc:
             LOGGER.error("llm: MLX generation failed: %s", exc)
             raise
@@ -273,7 +278,9 @@ def call_llm(
         call_kwargs["grammar"] = grammar
 
     try:
+        started = time.perf_counter()
         response = llm.create_chat_completion(**call_kwargs)
+        telemetry.record_llm(time.perf_counter() - started, response.get("usage"))
         content = response["choices"][0]["message"]["content"].strip()
         if not content:
             LOGGER.warning(

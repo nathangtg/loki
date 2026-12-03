@@ -1,0 +1,37 @@
+[
+  {
+    "id": "apps_list",
+    "route": "deterministic, no LLM",
+    "goal": "What apps do I have installed?"
+  },
+  {
+    "id": "chat",
+    "route": "plan only, one LLM call",
+    "goal": "Tell me a short joke."
+  },
+  {
+    "id": "calendar_read",
+    "route": "skill, read-only",
+    "goal": "What's on my calendar today?"
+  },
+  {
+    "id": "mail_unread",
+    "route": "skill, read-only",
+    "goal": "How many unread emails do I have?"
+  },
+  {
+    "id": "safari_status",
+    "route": "skill, read-only",
+    "goal": "What is open on my Safari right now?"
+  },
+  {
+    "id": "open_app",
+    "route": "plan, observe, reason loop; opens Calculator",
+    "goal": "Open Calculator"
+  },
+  {
+    "id": "open_and_search",
+    "route": "multi-step loop; opens Safari and runs a search",
+    "goal": "Open Safari and search for the weather in Kuala Lumpur"
+  }
+]

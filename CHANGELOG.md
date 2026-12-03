@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Per-stage and per-LLM-call timing in the server log, and `scripts/benchmark_pipeline.py` with a goal list for measuring latency and memory per pipeline stage.
+
 ### Changed
 
 - Code defaults for `LOKI_N_CTX` (8192), `LOKI_N_BATCH` (512) and `LOKI_MLOCK` (on) now match `.env.example`. Previously they were 2048, 256 and off, so a server started without a `.env` ran a different configuration from the documented one.
