@@ -116,4 +116,7 @@ def test_extract_spotify_query_from_noisy_transcripts():
     assert f("play starlight by musonsportify") is None
     assert f("play Spotify") is None
     assert f("play on Spotify") is None
+    assert f("play in Spotify") is None
+    assert f("play with Spotify") is None
+    assert f("play using Spotify") is None
     assert f("open Spotify") is None
