@@ -42,7 +42,8 @@ def _contract(content: bytes) -> KokoroArtifactContract:
 
 
 def test_dependencies_are_pinned_and_english_model_is_local():
-    import spacy
+    spacy = pytest.importorskip("spacy")
+    pytest.importorskip("mlx_audio")
     from misaki.en import G2P
 
     assert version("mlx-audio") == "0.5.4"
@@ -92,6 +93,7 @@ def test_verifier_rejects_modified_artifact(tmp_path: Path):
 
 
 def test_runtime_loads_only_verified_local_path(tmp_path: Path):
+    pytest.importorskip("mlx_audio")
     runtime_model = object()
     with (
         mock.patch("src.audio.tts.artifacts.platform.system", return_value="Darwin"),

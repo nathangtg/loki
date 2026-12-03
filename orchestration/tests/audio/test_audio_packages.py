@@ -5,7 +5,7 @@ from src.audio.tts import TTSError
 
 
 def test_audio_implementations_are_grouped_by_subsystem():
-    audio_root = Path(__file__).parents[1] / "src" / "audio"
+    audio_root = Path(__file__).parents[2] / "src" / "audio"
     superseded = {
         "errors.py",
         "normalization.py",
