@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `scripts/calibrate.py` and `mapper_tools.py` now share `orchestration/data/calibration.json`, so a saved calibration takes effect. A `calibration.json` left next to the script by an earlier run is not read; run the script again.
+
 ## [0.1.0] - 2026-11-09
 
 First public release.
