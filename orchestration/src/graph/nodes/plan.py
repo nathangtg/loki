@@ -8,6 +8,7 @@ from src.graph.config import LokiState
 from src.graph.grammars import AUTOMATION_STEPS_GRAMMAR, PLAN_GRAMMAR, load_grammar
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import AUTOMATION_PLAN_SYSTEM, PLAN_SYSTEM
+from src.skills import iter_goal_matches
 
 LOGGER = logging.getLogger(__name__)
 
@@ -323,9 +324,6 @@ def plan_node(state: LokiState) -> dict[str, Any]:
 
     try:
         from src.graph.nodes.skill import _extract_direct_web_search_query, _is_safari_status_query
-        from src.skills.calendar_skill import extract_calendar_event_from_goal
-        from src.skills.mail_skill import extract_mail_intent_from_goal
-        from src.skills.spotify_skill import extract_spotify_intent_from_goal
 
         installed_apps = state.get("installed_apps", [])
 
@@ -338,15 +336,10 @@ def plan_node(state: LokiState) -> dict[str, Any]:
         elif _is_safari_status_query(goal):
             LOGGER.info("plan: Safari status question detected — fast-tracking to skill_node")
             return _fast_track_plan(goal, "Describe open Safari tabs via Safari skill")
-        elif extract_calendar_event_from_goal(goal):
-            LOGGER.info("plan: direct calendar event creation detected — fast-tracking to skill_node")
-            return _fast_track_plan(goal, "Direct calendar event creation via Calendar skill")
-        elif extract_mail_intent_from_goal(goal):
-            LOGGER.info("plan: direct Mail request detected — fast-tracking to skill_node")
-            return _fast_track_plan(goal, "Direct email action via Mail skill")
-        elif extract_spotify_intent_from_goal(goal):
-            LOGGER.info("plan: direct Spotify request detected — fast-tracking to skill_node")
-            return _fast_track_plan(goal, "Direct playback action via Spotify skill")
+        elif (skill_match := next(iter_goal_matches(goal), None)) is not None:
+            skill = skill_match[0]
+            LOGGER.info("plan: direct %s request detected — fast-tracking to skill_node", skill.name)
+            return _fast_track_plan(goal, skill.match_reason or f"Direct request via {skill.name} skill")
         elif _looks_like_automation(goal, installed_apps):
             LOGGER.info("plan: heuristic detected automation intent — bypassing chat routing")
             user_prompt = _build_plan_prompt(state, goal)

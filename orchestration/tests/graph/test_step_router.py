@@ -6,6 +6,7 @@ import pytest
 
 import src.graph.nodes.route as route_mod
 from src.graph import _after_reflect, _after_route, _after_skill
+from src.skills.calendar_skill import match_calendar_goal
 
 
 class _FakeSkill:
@@ -194,6 +195,8 @@ def test_route_node_uses_deterministic_calendar_fast_path_without_llm(
     class _FakeCalendarSkill:
         name = "calendar"
         app_names = {"calendar"}
+        matcher = staticmethod(match_calendar_goal)
+        match_order = 10
 
         def __init__(self):
             self.calls: list = []

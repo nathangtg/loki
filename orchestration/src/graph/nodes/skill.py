@@ -8,7 +8,7 @@ from src.graph.config import LokiState
 from src.graph.grammars import grammar_for_skill_candidates
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import SKILL_ROUTE_SYSTEM
-from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills_loaded
+from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills_loaded, iter_goal_matches
 from src.skills.registry import find_skill_by_name
 
 LOGGER = logging.getLogger(__name__)
@@ -179,38 +179,10 @@ def skill_node(state: LokiState) -> dict[str, Any]:
         if res:
             return res
 
-    try:
-        from src.skills.calendar_skill import extract_calendar_event_from_goal
-
-        cal_params = extract_calendar_event_from_goal(goal)
-        if cal_params:
-            res = _execute_and_record(state, "calendar", "create_event", cal_params)
-            if res:
-                return res
-    except Exception as exc:
-        LOGGER.warning("skill_node: fast-path calendar failed: %s", exc)
-
-    try:
-        from src.skills.mail_skill import extract_mail_intent_from_goal
-
-        mail_match = extract_mail_intent_from_goal(goal)
-        if mail_match:
-            res = _execute_and_record(state, "mail", mail_match[0], mail_match[1])
-            if res:
-                return res
-    except Exception as exc:
-        LOGGER.warning("skill_node: fast-path mail failed: %s", exc)
-
-    try:
-        from src.skills.spotify_skill import extract_spotify_intent_from_goal
-
-        sp_match = extract_spotify_intent_from_goal(goal)
-        if sp_match:
-            res = _execute_and_record(state, "spotify", sp_match[0], sp_match[1])
-            if res:
-                return res
-    except Exception as exc:
-        LOGGER.warning("skill_node: fast-path spotify failed: %s", exc)
+    for skill, intent_name, params in iter_goal_matches(goal):
+        res = _execute_and_record(state, skill.name, intent_name, params)
+        if res:
+            return res
 
     candidates = _matched_hardcoded_skills(goal, state.get("plan"))
     if not candidates:
