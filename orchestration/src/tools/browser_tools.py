@@ -17,7 +17,7 @@ CDP_URL = f"http://127.0.0.1:{CDP_PORT}"
 EDGE_PATH = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
 
 
-class _BrowserConnection:
+class BrowserConnection:
 
     _playwright: Any = None
     _browser: Any = None
@@ -175,7 +175,7 @@ class BrowserNavigateTool(BaseTool):
                     url = f"https://www.google.com/search?q={clean_query.replace(' ', '+')}"
 
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
             page.goto(url, wait_until="domcontentloaded", timeout=30000)
             result = f"Navigated to: {page.url} — Title: {page.title()}"
             _memory.record_action(
@@ -211,7 +211,7 @@ class BrowserClickTool(BaseTool):
         if not selector:
             return "Error: no selector provided."
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
 
             idx = self._parse_index(selector)
             if idx is not None:
@@ -401,7 +401,7 @@ class BrowserTypeTool(BaseTool):
             return "Error: no input provided."
 
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
 
             if "|||" in raw:
                 parts = raw.split("|||", 1)
@@ -557,7 +557,7 @@ class BrowserPressKeyTool(BaseTool):
         if not key:
             return "Error: no key specified."
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
             page.keyboard.press(key)
             result = f"Pressed: {key}"
             _memory.record_action("browser", "BrowserPressKeyTool", key, result)
@@ -581,7 +581,7 @@ class BrowserGetTextTool(BaseTool):
     def _run(self, input: Any) -> str:
         selector = str(input).strip()
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
             if not selector or selector.lower() == "page":
                 text = page.inner_text("body", timeout=5000)
                 if len(text) > 3000:
@@ -610,7 +610,7 @@ class BrowserGetElementsTool(BaseTool):
             scope = "body"
 
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
             elements = page.evaluate(
                 """(scope) => {
                 const root = document.querySelector(scope) || document.body;
@@ -755,7 +755,7 @@ class BrowserWaitTool(BaseTool):
             pass
 
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
             page.wait_for_selector(raw, timeout=15000)
             return f"Element '{raw}' appeared."
         except Exception as exc:
@@ -779,7 +779,7 @@ class BrowserScreenshotTool(BaseTool):
         path.parent.mkdir(parents=True, exist_ok=True)
 
         try:
-            page = _BrowserConnection.get_page()
+            page = BrowserConnection.get_page()
             page.screenshot(path=str(path), full_page=False)
             return f"Screenshot saved: {path}"
         except Exception as exc:

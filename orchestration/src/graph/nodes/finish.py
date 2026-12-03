@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from src.graph.answers import goal_needs_spoken_answer, synthesize_answer_or_complete
 from src.graph.config import LokiState
 
 LOGGER = logging.getLogger(__name__)
@@ -32,18 +33,14 @@ def _is_generic_completion_text(text: str) -> bool:
 
 def finish_node(state: LokiState) -> dict[str, Any]:
     from src.audio.tts.system import humanize_goal_completion
-    from src.graph.nodes.reflect import (
-        _goal_needs_spoken_answer,
-        _synthesize_answer_or_complete,
-    )
 
     history = state.get("history", [])
     goal = (state.get("goal") or "").strip()
     existing = (state.get("result") or "").strip()
     if existing and (not goal or not _is_generic_completion_text(existing)):
         msg = existing
-    elif _goal_needs_spoken_answer(goal):
-        msg = _synthesize_answer_or_complete(state, history)
+    elif goal_needs_spoken_answer(goal):
+        msg = synthesize_answer_or_complete(state, history)
     else:
         msg = humanize_goal_completion(goal, history=history)
 

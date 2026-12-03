@@ -6,7 +6,7 @@ import pytest
 
 import src.graph.nodes.act as act_mod
 import src.tools.research_tools as research_mod
-from src.agents.ContentAgent import ContentAgent
+from src.agents.content_agent import ContentAgent
 
 
 class _RecordingTool:
@@ -148,7 +148,7 @@ class _FakeSkill:
 def fake_generation(monkeypatch: pytest.MonkeyPatch):
     import importlib
 
-    content_mod = importlib.import_module("src.agents.ContentAgent")
+    content_mod = importlib.import_module("src.agents.content_agent")
 
     class _FakeAgent:
         def generate(self, description):

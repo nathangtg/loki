@@ -141,7 +141,7 @@ class ClickCoordinatesTool(BaseTool):
         return "Error: click failed for unknown reason."
 
 
-def _get_ax_elements() -> list[dict[str, Any]]:
+def get_ax_elements() -> list[dict[str, Any]]:
     if platform.system() != "Darwin":
         return []
 
@@ -223,7 +223,7 @@ class ScreenMapperTool(BaseTool):
 
         source = "ocr"
         elements: list[dict[str, Any]] = []
-        ax_elements = _get_ax_elements()
+        ax_elements = get_ax_elements()
 
         if ax_elements and len(ax_elements) >= 8:
             elements = ax_elements

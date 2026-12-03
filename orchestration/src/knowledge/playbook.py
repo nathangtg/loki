@@ -47,7 +47,7 @@ def _save_playbooks(data: dict[str, Any]) -> None:
         LOGGER.warning("Failed to save playbooks: %s", exc)
 
 
-def _extract_domain(url: str) -> str:
+def extract_domain(url: str) -> str:
     try:
         parsed = urlparse(url)
         return parsed.netloc or ""
@@ -67,7 +67,7 @@ def _infer_target_domain(goal: str) -> str:
         goal_lower = goal.lower()
         for name, url in sites.items():
             if name.lower() in goal_lower:
-                return _extract_domain(url)
+                return extract_domain(url)
     except Exception:
         pass
     return ""
@@ -221,7 +221,7 @@ def replay_native_macro(
         AXLocatorSetValueTool,
         OpenMacApplicationTool,
     )
-    from src.agents.StepAgent import KeyComboTool, TypeTextTool
+    from src.agents.step_agent import KeyComboTool, TypeTextTool
 
     history: list[dict[str, Any]] = []
     for step in steps:
@@ -281,7 +281,7 @@ def replay_login(
         from src.skills.web_search_skill import open_in_safari
         from src.tools.macui_tools import AXLocatorClickTool, AXLocatorSetValueTool
         from src.tools.utils.ax_locator import wait_for_safari_ready
-        from src.agents.StepAgent import KeyComboTool
+        from src.agents.step_agent import KeyComboTool
 
     history = []
 
