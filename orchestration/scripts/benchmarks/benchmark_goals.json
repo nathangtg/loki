@@ -33,5 +33,20 @@
     "id": "open_and_search",
     "route": "multi-step loop; opens Safari and runs a search",
     "goal": "Open Safari and search for the weather in Kuala Lumpur"
+  },
+  {
+    "id": "calendar_free_slot",
+    "route": "skill, read-only LLM or matcher",
+    "goal": "Check my Calendar for a free 30 minute slot tomorrow"
+  },
+  {
+    "id": "finder_spotlight",
+    "route": "skill, read-only Spotlight search",
+    "goal": "Search Spotlight for budget"
+  },
+  {
+    "id": "system_volume_read",
+    "route": "skill, read-only system query",
+    "goal": "What is my Mac's current volume?"
   }
 ]

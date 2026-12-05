@@ -32,6 +32,7 @@ from src.graph.grammars import GENERIC_JSON_OBJECT_GRAMMAR, load_grammar
 LOGGER = logging.getLogger(__name__)
 
 _llm_instance = None
+_mm_llm_instance = None
 _llm_lock = threading.Lock()
 _mlx_instance: Optional[tuple] = None
 _mlx_prompt_cache: Optional[dict] = None
@@ -124,6 +125,31 @@ def _apply_chat_format(kwargs: dict) -> None:
         kwargs["chat_format"] = CHAT_FORMAT
 
 
+def _build_base_llama_kwargs() -> dict:
+    if not MODEL_PATH:
+        raise RuntimeError(
+            "LOKI_MODEL_PATH is not set. Point it at a local GGUF file, "
+            "e.g. LOKI_MODEL_PATH=/path/to/gemma-4-E2B-it-Q4_K_M.gguf"
+        )
+
+    kwargs: dict = dict(
+        model_path=MODEL_PATH,
+        n_ctx=N_CTX,
+        n_gpu_layers=N_GPU_LAYERS,
+        n_batch=N_BATCH,
+        use_mmap=True,
+        use_mlock=USE_MLOCK,
+        flash_attn=True,
+        type_k=KV_CACHE_TYPE,
+        type_v=KV_CACHE_TYPE,
+        logits_all=False,
+        verbose=False,
+    )
+    if LORA_ADAPTER_PATH:
+        kwargs["lora_path"] = LORA_ADAPTER_PATH
+    return kwargs
+
+
 def _get_llm():
     global _llm_instance
     if _llm_instance is not None:
@@ -133,98 +159,117 @@ def _get_llm():
         if _llm_instance is not None:
             return _llm_instance
 
-        if not MODEL_PATH:
-            raise RuntimeError(
-                "LOKI_MODEL_PATH is not set. Point it at a local GGUF file, "
-                "e.g. LOKI_MODEL_PATH=/path/to/gemma-4-E2B-it-Q4_K_M.gguf"
-            )
-
         from llama_cpp import Llama
 
-        kwargs: dict = dict(
-            model_path=MODEL_PATH,
-            n_ctx=N_CTX,
-            n_gpu_layers=N_GPU_LAYERS,
-            n_batch=N_BATCH,
-            use_mmap=True,
-            use_mlock=USE_MLOCK,
-            flash_attn=True,
-            type_k=KV_CACHE_TYPE,
-            type_v=KV_CACHE_TYPE,
-            logits_all=False,
-            verbose=False,
-        )
-        if LORA_ADAPTER_PATH:
-            kwargs["lora_path"] = LORA_ADAPTER_PATH
+        kwargs = _build_base_llama_kwargs()
+        _apply_chat_format(kwargs)
 
-        if MMPROJ_PATH and os.path.isfile(MMPROJ_PATH):
+        if SPECULATIVE_MODE == "draft_model" and DRAFT_MODEL_PATH:
             try:
-                from llama_cpp.llama_chat_format import Gemma4ChatHandler
+                from llama_cpp import LlamaDraftModel
 
-                kwargs["chat_handler"] = Gemma4ChatHandler(
-                    clip_model_path=MMPROJ_PATH,
-                    verbose=False,
-                )
-                LOGGER.info("llm: Gemma4ChatHandler loaded with mmproj %s", MMPROJ_PATH)
+                kwargs["draft_model"] = LlamaDraftModel(model_path=DRAFT_MODEL_PATH)
+                LOGGER.info("llm: speculative decoding enabled with draft model %s", DRAFT_MODEL_PATH)
             except Exception as exc:
-                LOGGER.warning(
-                    "llm: Gemma4ChatHandler failed, falling back to chat_format=%s: %s",
-                    CHAT_FORMAT, exc,
+                LOGGER.warning("llm: failed to load draft model, continuing without speculative decoding: %s", exc)
+        elif SPECULATIVE_MODE == "prompt_lookup":
+            try:
+                from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
+
+                kwargs["draft_model"] = LlamaPromptLookupDecoding(
+                    max_ngram_size=PROMPT_LOOKUP_NGRAM,
+                    num_pred_tokens=PROMPT_LOOKUP_NUM_PRED,
                 )
-                _apply_chat_format(kwargs)
-        else:
-            _apply_chat_format(kwargs)
+                LOGGER.info(
+                    "llm: self-speculative decoding enabled (prompt-lookup, ngram=%d, num_pred=%d)",
+                    PROMPT_LOOKUP_NGRAM, PROMPT_LOOKUP_NUM_PRED,
+                )
+            except Exception as exc:
+                LOGGER.warning("llm: prompt-lookup decoding unavailable, continuing without speculative decoding: %s", exc)
 
-        if "chat_handler" not in kwargs:
-            if SPECULATIVE_MODE == "draft_model" and DRAFT_MODEL_PATH:
-                try:
-                    from llama_cpp import LlamaDraftModel
-
-                    kwargs["draft_model"] = LlamaDraftModel(model_path=DRAFT_MODEL_PATH)
-                    LOGGER.info("llm: speculative decoding enabled with draft model %s", DRAFT_MODEL_PATH)
-                except Exception as exc:
-                    LOGGER.warning("llm: failed to load draft model, continuing without speculative decoding: %s", exc)
-            elif SPECULATIVE_MODE == "prompt_lookup":
-                try:
-                    from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
-
-                    kwargs["draft_model"] = LlamaPromptLookupDecoding(
-                        max_ngram_size=PROMPT_LOOKUP_NGRAM,
-                        num_pred_tokens=PROMPT_LOOKUP_NUM_PRED,
-                    )
-                    LOGGER.info(
-                        "llm: self-speculative decoding enabled (prompt-lookup, ngram=%d, num_pred=%d)",
-                        PROMPT_LOOKUP_NGRAM, PROMPT_LOOKUP_NUM_PRED,
-                    )
-                except Exception as exc:
-                    LOGGER.warning("llm: prompt-lookup decoding unavailable, continuing without speculative decoding: %s", exc)
-
-            if "draft_model" in kwargs:
-                kwargs["logits_all"] = True
-        else:
-            LOGGER.info("llm: speculative decoding skipped (incompatible with multimodal handler)")
+        if "draft_model" in kwargs:
+            kwargs["logits_all"] = True
 
         LOGGER.info(
-            "llm: loading GGUF model %s (n_ctx=%d, n_gpu_layers=%d)",
+            "llm: loading text GGUF model %s (n_ctx=%d, n_gpu_layers=%d)",
             MODEL_PATH, N_CTX, N_GPU_LAYERS,
         )
         _llm_instance = Llama(**kwargs)
-        if PROMPT_CACHE_MB > 0 and "chat_handler" not in kwargs:
+        if PROMPT_CACHE_MB > 0:
             from llama_cpp.llama_cache import LlamaRAMCache
 
             _llm_instance.set_cache(LlamaRAMCache(capacity_bytes=PROMPT_CACHE_MB << 20))
-        LOGGER.info("llm: model loaded and resident in-process")
+            LOGGER.info("llm: LlamaRAMCache enabled (%d MB)", PROMPT_CACHE_MB)
+        LOGGER.info("llm: text model loaded and resident in-process")
 
     return _llm_instance
 
 
+def _get_mm_llm():
+    global _mm_llm_instance
+    if _mm_llm_instance is not None:
+        return _mm_llm_instance
+
+    if not (MMPROJ_PATH and os.path.isfile(MMPROJ_PATH)):
+        return _get_llm()
+
+    with _llm_lock:
+        if _mm_llm_instance is not None:
+            return _mm_llm_instance
+
+        from llama_cpp import Llama
+        from llama_cpp.llama_chat_format import Gemma4ChatHandler
+
+        kwargs = _build_base_llama_kwargs()
+        kwargs["chat_handler"] = Gemma4ChatHandler(
+            clip_model_path=MMPROJ_PATH,
+            verbose=False,
+        )
+        LOGGER.info("llm: loading multimodal GGUF handler with mmproj %s", MMPROJ_PATH)
+        _mm_llm_instance = Llama(**kwargs)
+
+    return _mm_llm_instance
+
+
 def reset_kv_cache() -> None:
-    global _llm_instance
-    if _llm_instance is not None:
-        try:
-            _llm_instance.reset()
-        except Exception as exc:
-            LOGGER.debug("llm: reset_kv_cache failed (non-fatal): %s", exc)
+    for inst in (_llm_instance, _mm_llm_instance):
+        if inst is not None:
+            try:
+                inst.reset()
+            except Exception as exc:
+                LOGGER.debug("llm: reset_kv_cache failed (non-fatal): %s", exc)
+
+
+def _reset_llama_perf(llm_obj: object) -> None:
+    ctx_wrapper = getattr(llm_obj, "_ctx", None)
+    ctx_ptr = getattr(ctx_wrapper, "ctx", None) if ctx_wrapper is not None else None
+    if ctx_ptr is None:
+        return
+    try:
+        import llama_cpp
+
+        llama_cpp.llama_perf_context_reset(ctx_ptr)
+    except Exception:
+        pass
+
+
+def _read_llama_perf(llm_obj: object) -> Optional[dict]:
+    ctx_wrapper = getattr(llm_obj, "_ctx", None)
+    ctx_ptr = getattr(ctx_wrapper, "ctx", None) if ctx_wrapper is not None else None
+    if ctx_ptr is None:
+        return None
+    try:
+        import llama_cpp
+
+        data = llama_cpp.llama_perf_context(ctx_ptr)
+        return {
+            "prefill_ms": float(data.t_p_eval_ms),
+            "decode_ms": float(data.t_eval_ms),
+            "evaluated_prompt_tokens": int(data.n_p_eval),
+            "reused_tokens": int(data.n_reused),
+        }
+    except Exception:
+        return None
 
 
 def call_llm(
@@ -266,7 +311,7 @@ def call_llm(
             LOGGER.error("llm: MLX generation failed: %s", exc)
             raise
 
-    llm = _get_llm()
+    llm = _get_mm_llm() if (images and MMPROJ_PATH) else _get_llm()
 
     call_kwargs: dict = dict(
         messages=chat_messages,
@@ -277,9 +322,14 @@ def call_llm(
         call_kwargs["grammar"] = grammar
 
     try:
+        _reset_llama_perf(llm)
         started = time.perf_counter()
         response = llm.create_chat_completion(**call_kwargs)
-        telemetry.record_llm(time.perf_counter() - started, response.get("usage"))
+        telemetry.record_llm(
+            time.perf_counter() - started,
+            response.get("usage"),
+            perf=_read_llama_perf(llm),
+        )
         content = response["choices"][0]["message"]["content"].strip()
         if not content:
             LOGGER.warning(
@@ -318,7 +368,7 @@ def call_llm_audio(
 
     LOGGER.info("llm: transcribing audio %s (%s, %d b64 chars)", wav_path, audio_format, len(audio_b64))
 
-    llm = _get_llm()
+    llm = _get_mm_llm()
     response = llm.create_chat_completion(
         messages=[
             {"role": "system", "content": prompt},
@@ -380,7 +430,7 @@ def call_llm_vision(
 
     LOGGER.info("llm: vision analysis of %s (%d b64 chars)", img_path, len(img_b64))
 
-    llm = _get_llm()
+    llm = _get_mm_llm()
     response = llm.create_chat_completion(
         messages=[
             {"role": "system", "content": system},

@@ -112,12 +112,14 @@ def _format_findings(findings: list[Finding]) -> str:
     return "\n\n".join(parts)
 
 
-def _native_context(state: LokiState, goal: str) -> str:
+def _native_context(state: LokiState, goal: str, current_step: str = "") -> str:
     text = "MODE: native desktop app (use open_app, click, type_text, key_combo — NOT navigate or read_page)\n"
-    try:
-        text += f"\n{AppKnowledge().format_for_prompt(limit=_APP_LIST_LIMIT)}\n"
-    except Exception:
-        pass
+    app_already_open = bool(state.get("_opened_app_name")) and "open" not in (current_step or "").lower()
+    if not app_already_open:
+        try:
+            text += f"\n{AppKnowledge().format_for_prompt(limit=_APP_LIST_LIMIT)}\n"
+        except Exception:
+            pass
     text += f"\nGOAL: {goal}\n"
     shortcuts = state.get("shortcuts_raw", "")
     if shortcuts:
@@ -223,7 +225,11 @@ def _assemble_prompt(
 ) -> str:
     cur_url = state.get("current_url", "")
     goal = state.get("goal", "")
-    context = _native_context(state, goal) if is_native else _web_context(goal, cur_url, elements)
+    context = (
+        _native_context(state, goal, current_step=current_step)
+        if is_native
+        else _web_context(goal, cur_url, elements)
+    )
     return "".join(
         [
             context,

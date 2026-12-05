@@ -178,48 +178,8 @@ def narrow_elements_iterative(
     group_size: int = 15,
     use_fast_gate: bool = True,
 ) -> list[str]:
-    if len(elements) <= group_size:
-        return rank_elements(elements, current_step, goal, top_k=top_k, use_fast_gate=use_fast_gate)
-
-    query_text = f"{current_step} {goal}".strip()
-    if not query_text:
-        return elements[:top_k]
-
-    if use_fast_gate:
-        lex_scores, has_exact_hit = compute_lexical_role_scores(elements, current_step, goal)
-        if has_exact_hit:
-            ranked_lex = sorted(range(len(elements)), key=lambda i: lex_scores[i], reverse=True)
-            return [elements[i] for i in ranked_lex[:top_k]]
-
-    groups = [elements[i : i + group_size] for i in range(0, len(elements), group_size)]
-
-    try:
-        import numpy as np
-
-        query_vec = np.asarray(embed_query(query_text), dtype=np.float32)
-        query_norm = float(np.linalg.norm(query_vec)) or 1.0
-
-        group_texts = [
-            " | ".join(_element_display_text(el) for el in group)
-            for group in groups
-        ]
-        group_vecs = np.asarray(embed_documents(group_texts), dtype=np.float32)
-        group_norms = np.linalg.norm(group_vecs, axis=1)
-        group_norms = np.where(group_norms == 0, 1.0, group_norms)
-
-        scores = (group_vecs @ query_vec) / (group_norms * query_norm)
-        best_idx = int(np.argmax(scores))
-        best_score = float(scores[best_idx])
-        best_group = groups[best_idx]
-
-        LOGGER.debug(
-            "narrow_elements_iterative: coarse pass selected group of %d/%d elements (score=%.3f)",
-            len(best_group), len(elements), best_score,
-        )
-        return rank_elements(best_group, current_step, goal, top_k=top_k)
-    except Exception as exc:
-        LOGGER.debug("narrow_elements_iterative: coarse pass failed, falling back to flat rank: %s", exc)
-        return rank_elements(elements, current_step, goal, top_k=top_k)
+    del group_size  # Kept for signature compatibility; flat ranking uses per-element _DOC_VEC_CACHE + RRF.
+    return rank_elements(elements, current_step, goal, top_k=top_k, use_fast_gate=use_fast_gate)
 
 
 def _element_display_text(line: str) -> str:
