@@ -52,9 +52,15 @@ def load_grammar(grammar_text: str):
         return None
 
 
+def get_grammar_text(grammar: object) -> str:
+    if isinstance(grammar, str):
+        return grammar
+    return _GRAMMAR_TEXT_BY_ID.get(id(grammar), "")
+
+
 def deterministic_json_prefix(grammar: object) -> str:
     """Return the longest guaranteed JSON opening literal for a GBNF grammar or compiled object."""
-    grammar_text = grammar if isinstance(grammar, str) else _GRAMMAR_TEXT_BY_ID.get(id(grammar), "")
+    grammar_text = get_grammar_text(grammar)
     if not grammar_text:
         return ""
     if 'navigate   ::= "{\\"action\\":\\"navigate\\",\\"url\\":" string "}"' in grammar_text:

@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from src.graph.config import (
     MAX_TURNS,
     PROMPT_COMPRESSION_ENABLED,
+    SPECULATIVE_UI_GATE,
     TERSE_SYSTEM_ENABLED,
     Finding,
     HistoryEntry,
@@ -19,6 +20,7 @@ from src.graph.prompt_utils import (
     compress_elements,
     compress_page_text,
     narrow_elements_iterative,
+    propose_speculative_click,
     rank_elements,
 )
 from src.graph.prompts import REASON_SYSTEM, TERSE_REASON_SYSTEM
@@ -272,6 +274,22 @@ def reason_node(state: LokiState) -> dict[str, Any]:
 
     screenshot_b64 = state.get("screenshot_b64", "")
     images = [screenshot_b64] if screenshot_b64 else None
+
+    last_failed = bool(history) and any(
+        w in str(history[-1].get("result", "")).lower()
+        for w in ("error", "no element", "could not", "failed")
+    )
+    if SPECULATIVE_UI_GATE and not images and not last_failed:
+        spec_action = propose_speculative_click(
+            elements,
+            current_step=current_step,
+            goal=state.get("goal", ""),
+            failed_targets=failed_targets,
+        )
+        if spec_action is not None:
+            LOGGER.info("reason: speculative UI gate hit -> %s (0 LLM calls)", spec_action)
+            return {"next_action": spec_action, "done": False, "turn": turn + 1}
+
     system_prompt = TERSE_REASON_SYSTEM if TERSE_SYSTEM_ENABLED else REASON_SYSTEM
 
     LOGGER.info(

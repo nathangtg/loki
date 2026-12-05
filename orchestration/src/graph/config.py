@@ -21,6 +21,7 @@ from src.inference.config import (  # noqa: F401
     PROMPT_LOOKUP_NGRAM,
     PROMPT_LOOKUP_NUM_PRED,
     SPECULATIVE_MODE,
+    SPECULATIVE_UI_GATE,
     TERSE_SYSTEM_ENABLED,
     USE_MLOCK,
 )
