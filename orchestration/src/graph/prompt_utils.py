@@ -64,6 +64,7 @@ _STOPWORDS = frozenset(
 )
 _TYPING_INTENT_RE = re.compile(r"\b(type|enter|fill|write|input|search|login|log\s+in)\b", re.I)
 _CLICK_INTENT_RE = re.compile(r"\b(click|press|tap|select|open|choose|submit)\b", re.I)
+_NON_SPECULATIVE_CLICK_RE = re.compile(r"\b(navigate|scroll|read_page|read\s+the|open\s+the\s+app)\b", re.I)
 _INPUT_ROLES = frozenset({"textfield", "textarea", "combobox", "input", "searchfield"})
 _ACTION_ROLES = frozenset({"button", "link", "a", "menuitem", "tab", "toolbarbutton", "popUpbutton", "checkbox", "radiobutton"})
 
@@ -117,6 +118,52 @@ def compute_lexical_role_scores(
         scores.append(max(0.0, score))
 
     return scores, has_exact_hit
+
+
+def propose_speculative_click(
+    elements_str: str,
+    current_step: str,
+    goal: str,
+    failed_targets: set[str] | None = None,
+    min_score: float = 0.85,
+    min_margin: float = 0.25,
+) -> dict[str, str] | None:
+    """Propose a 0-LLM-call click action when a unique interactive element matches with high margin."""
+    step = (current_step or "").strip()
+    if not step or not elements_str.strip():
+        return None
+    if _TYPING_INTENT_RE.search(step) or _NON_SPECULATIVE_CLICK_RE.search(step):
+        return None
+    if not _CLICK_INTENT_RE.search(step):
+        return None
+
+    interactable = [
+        ln.strip()
+        for ln in elements_str.splitlines()
+        if ln.strip() and "[static]" not in ln
+    ]
+    if not interactable:
+        return None
+
+    scores, has_exact_hit = compute_lexical_role_scores(interactable, step, goal)
+    if not has_exact_hit or not scores:
+        return None
+
+    ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    top_idx = ranked[0]
+    top_score = scores[top_idx]
+    second_score = scores[ranked[1]] if len(ranked) > 1 else 0.0
+    if top_score < min_score or (len(ranked) > 1 and (top_score - second_score) < min_margin):
+        return None
+
+    m = re.match(r"^\[(\d+)\]", interactable[top_idx])
+    if not m:
+        return None
+    target_tok = f"[{m.group(1)}]"
+    failed = failed_targets or set()
+    if target_tok in failed or m.group(1) in failed:
+        return None
+    return {"action": "click", "target": target_tok}
 
 
 def rank_elements(

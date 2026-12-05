@@ -32,6 +32,7 @@ from src.inference.grammar import (
     deterministic_json_prefix,
     load_grammar,
 )
+from src.inference.mlx_grammar import build_mlx_logits_processor
 
 LOGGER = logging.getLogger(__name__)
 
@@ -177,17 +178,27 @@ def _call_llm_mlx(
     if forced_prefix:
         prompt_str += forced_prefix
 
+    logits_processor = build_mlx_logits_processor(
+        tok,
+        grammar if grammar is not None else (GENERIC_JSON_OBJECT_GRAMMAR if json_format else None),
+        initial_prefix=forced_prefix,
+    )
+
     if _mlx_backend_kind == "mlx_vlm":
         from mlx_vlm import generate as mlx_vlm_generate
 
-        res = mlx_vlm_generate(
-            model,
-            tokenizer,
-            prompt_str,
-            max_tokens=num_predict,
-            temperature=temperature,
-            verbose=False,
-        )
+        vlm_kwargs: dict[str, Any] = {
+            "max_tokens": num_predict,
+            "temperature": temperature,
+            "verbose": False,
+        }
+        if logits_processor is not None:
+            vlm_kwargs["logits_processors"] = [logits_processor]
+        try:
+            res = mlx_vlm_generate(model, tokenizer, prompt_str, **vlm_kwargs)
+        except TypeError:
+            vlm_kwargs.pop("logits_processors", None)
+            res = mlx_vlm_generate(model, tokenizer, prompt_str, **vlm_kwargs)
         raw = getattr(res, "text", res)
     else:
         from mlx_lm import generate as mlx_generate
@@ -196,6 +207,8 @@ def _call_llm_mlx(
             "max_tokens": num_predict,
             "verbose": False,
         }
+        if logits_processor is not None:
+            gen_kwargs["logits_processors"] = [logits_processor]
         cache_obj, suffix_prompt = _prepare_mlx_prompt_cache(model, tok, prompt_str)
         if cache_obj is not None:
             gen_kwargs["prompt_cache"] = cache_obj
@@ -212,6 +225,7 @@ def _call_llm_mlx(
             raw = mlx_generate(model, tok, prompt=effective_prompt, **gen_kwargs)
         except TypeError:
             gen_kwargs.pop("prompt_cache", None)
+            gen_kwargs.pop("logits_processors", None)
             raw = mlx_generate(model, tok, prompt=prompt_str, **gen_kwargs)
 
     text = (forced_prefix + (raw or "")).strip()

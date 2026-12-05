@@ -21,6 +21,7 @@ PROMPT_CACHE_MB = int(os.getenv("LOKI_PROMPT_CACHE_MB", "512"))
 USE_MLOCK = os.getenv("LOKI_MLOCK", "1") in ("1", "true", "True")
 PROMPT_COMPRESSION_ENABLED = os.getenv("LOKI_PROMPT_COMPRESSION", "0") in ("1", "true", "True")
 TERSE_SYSTEM_ENABLED = os.getenv("LOKI_TERSE_SYSTEM", "0") in ("1", "true", "True")
+SPECULATIVE_UI_GATE = os.getenv("LOKI_SPECULATIVE_UI_GATE", "1") in ("1", "true", "True")
 
 EMBED_MODEL = os.getenv("LOKI_EMBED_MODEL", "google/embeddinggemma-300m")
 EMBED_ONNX_PATH = os.getenv("LOKI_EMBED_ONNX_PATH", "").strip()
