@@ -1,0 +1,41 @@
+publiccodeYmlVersion: "1"
+name: "LOKI"
+url: "https://github.com/nathangtg/loki"
+releaseDate: "2026-11-09"
+softwareVersion: "0.1.0"
+logo: "assets/loki.svg"
+platforms:
+  - mac
+categories:
+  - office
+  - knowledge-management
+developmentStatus: "beta"
+softwareType: "standalone/desktop"
+description:
+  en:
+    localisedName: "LOKI — Local Orchestration Kernel Interface"
+    shortDescription: "Local, voice- and text-driven macOS assistant using native accessibility APIs and on-device models."
+    longDescription: >
+      LOKI (Local Orchestration Kernel Interface) is an open-source desktop
+      automation assistant for macOS that runs inference, speech recognition,
+      and speech synthesis entirely on-device. Users describe tasks in natural
+      language by voice or text, and LOKI plans and executes them across
+      browsers and native macOS applications—preferring deterministic
+      AppleScript and Shortcuts skills and falling back to live accessibility
+      tree observation with local language models. Designed with privacy and
+      digital sovereignty in mind, LOKI operates without sending user data to
+      external cloud APIs.
+    features:
+      - "100% on-device LLM inference, speech-to-text, and text-to-speech"
+      - "Deterministic AppleScript and macOS Shortcuts skill routing"
+      - "Accessibility-tree UI automation fallback for native macOS apps"
+      - "Voice and text natural-language task orchestration"
+      - "Local execution with no cloud API dependency"
+legal:
+  license: "Apache-2.0"
+  mainCopyrightOwner: "Nathan Aldyth Prananta Ginting"
+  repoOwner: "Nathan Aldyth Prananta Ginting"
+maintenance:
+  type: "community"
+  contacts:
+    - name: "Nathan Aldyth Prananta Ginting"
