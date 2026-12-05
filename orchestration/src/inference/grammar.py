@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
-from typing import Optional
 
 LOGGER = logging.getLogger(__name__)
 
@@ -23,11 +22,16 @@ number ::= "-"? digits ("." digits)?
 """
 
 
+_GRAMMAR_TEXT_BY_ID: dict[int, str] = {}
+
+
 @lru_cache(maxsize=256)
 def _compile(grammar_text: str):
     from llama_cpp import LlamaGrammar
 
-    return LlamaGrammar.from_string(grammar_text, verbose=False)
+    compiled = LlamaGrammar.from_string(grammar_text, verbose=False)
+    _GRAMMAR_TEXT_BY_ID[id(compiled)] = grammar_text
+    return compiled
 
 
 def grammar_cache_stats() -> dict[str, int]:
@@ -48,9 +52,10 @@ def load_grammar(grammar_text: str):
         return None
 
 
-def deterministic_json_prefix(grammar_text: Optional[str]) -> str:
-    """Return the longest guaranteed JSON opening literal for a GBNF grammar."""
-    if not grammar_text or not isinstance(grammar_text, str):
+def deterministic_json_prefix(grammar: object) -> str:
+    """Return the longest guaranteed JSON opening literal for a GBNF grammar or compiled object."""
+    grammar_text = grammar if isinstance(grammar, str) else _GRAMMAR_TEXT_BY_ID.get(id(grammar), "")
+    if not grammar_text:
         return ""
     if 'navigate   ::= "{\\"action\\":\\"navigate\\",\\"url\\":" string "}"' in grammar_text:
         return '{"action":"navigate","url":"'

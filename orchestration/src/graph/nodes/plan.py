@@ -30,7 +30,7 @@ _WINDOWS_PATTERNS = re.compile(
 )
 
 _OPEN_VERBS = {"open", "launch", "start", "run"}
-_MAX_PLAN_ATTEMPTS = 3
+_MAX_PLAN_ATTEMPTS = 2
 
 _AUTOMATION_VERBS = re.compile(
     r"\b("
@@ -231,11 +231,11 @@ def _normalize_steps(raw_steps: list[Any]) -> list[str]:
     return steps
 
 
-def _generate_plan_or_chat(user_prompt: str) -> tuple[str, list[str], str]:
+def _generate_plan_or_chat(user_prompt: str, max_attempts: int = _MAX_PLAN_ATTEMPTS) -> tuple[str, list[str], str]:
     steps: list[str] = []
     grammar = load_grammar(PLAN_GRAMMAR)
 
-    for attempt in range(_MAX_PLAN_ATTEMPTS):
+    for attempt in range(max_attempts):
         prompt = user_prompt
         if attempt == 1:
             prompt += (
@@ -339,7 +339,7 @@ def plan_node(state: LokiState) -> dict[str, Any]:
             user_prompt = _build_plan_prompt(state, goal)
             mode, steps, reply = "automation", _generate_automation_steps(user_prompt), ""
             if not steps:
-                mode, steps, reply = _generate_plan_or_chat(user_prompt)
+                mode, steps, reply = _generate_plan_or_chat(user_prompt, max_attempts=1)
         else:
             user_prompt = _build_plan_prompt(state, goal)
             mode, steps, reply = _generate_plan_or_chat(user_prompt)

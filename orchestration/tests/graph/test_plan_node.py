@@ -182,7 +182,6 @@ def test_automation_heuristic_falls_back_to_router_if_steps_empty(monkeypatch: p
         [
             json.dumps({"steps": []}),
             json.dumps({"steps": []}),
-            json.dumps({"steps": []}),
             json.dumps({"mode": "automation", "steps": ["Open Calculator", "Wait for it to load"]}),
         ]
     )

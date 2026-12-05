@@ -2,11 +2,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
 import time
+from pathlib import Path
 
-from src.graph.llm import call_llm, extract_json
-from src.graph.prompts import REASON_SYSTEM
-from src.graph.grammars import ACTION_GRAMMAR, load_grammar
+from dotenv import load_dotenv
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+_env_file = Path(__file__).resolve().parents[3] / ".env"
+load_dotenv(_env_file, override=False)
+
+from src.graph.grammars import ACTION_GRAMMAR, load_grammar  # noqa: E402
+from src.graph.prompts import REASON_SYSTEM  # noqa: E402
+from src.inference.llm import call_llm, extract_json  # noqa: E402
 
 _SCENARIOS = [
     (
@@ -64,9 +74,8 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.backend:
-        import os
-        import src.graph.config as cfg
-        import src.graph.llm as llm_mod
+        import src.inference.config as cfg
+        import src.inference.llm as llm_mod
 
         os.environ["LOKI_LLM_BACKEND"] = args.backend
         cfg.LLM_BACKEND = args.backend

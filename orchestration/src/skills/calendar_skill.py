@@ -593,7 +593,17 @@ def _find_free_slot(params: dict) -> str:
     return f"No free slot of {duration_minutes} min found on {date_label}."
 
 
+_TODAY_SCHEDULE_RE = re.compile(
+    r"\b(?:what(?:'s|\s+is)\s+on\s+(?:my\s+)?calendar|check\s+(?:my\s+)?calendar|my\s+schedule|events?)\b.*\btoday\b",
+    re.IGNORECASE,
+)
+
+
 def match_calendar_goal(goal: str) -> tuple[str, dict] | None:
+    if _TODAY_SCHEDULE_RE.search(goal or "") and not any(
+        w in (goal or "").lower() for w in ("free", "slot", "schedule ", "create ", "add ", "book ")
+    ):
+        return ("list_events_today", {})
     params = extract_calendar_event_from_goal(goal)
     return ("create_event", params) if params else None
 
