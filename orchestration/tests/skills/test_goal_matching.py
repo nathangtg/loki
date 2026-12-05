@@ -15,7 +15,7 @@ GOLDEN = [
     ("Schedule a meeting called Project Sync tomorrow at 3pm", ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Project Sync"}], None),
     ("Create an event in Calendar tomorrow from 9am to 10am called Standup", ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Standup"}], ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Standup"}]),
     ("Check my Calendar for a free 30 minute slot tomorrow", None, None),
-    ("What's on my calendar today?", None, None),
+    ("What's on my calendar today?", ["calendar", "list_events_today", {}], ["calendar", "list_events_today", {}]),
     ("Add an event called Dentist on Friday at 2pm", ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Dentist"}], None),
     ("Draft an email to sam@example.com with the subject Friday and the body See you at 3pm", None, None),
     ("How many unread emails do I have?", ["mail", "list_unread", {}], ["mail", "list_unread", {}]),

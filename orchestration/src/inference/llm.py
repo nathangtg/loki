@@ -39,11 +39,12 @@ _llm_instance = None
 _mm_llm_instance = None
 _llm_lock = threading.Lock()
 _mlx_instance: Optional[tuple] = None
+_mlx_backend_kind: str = "mlx_lm"
 _mlx_prompt_cache: Optional[dict] = None
 
 
 def _get_mlx_llm() -> tuple:
-    global _mlx_instance, _mlx_prompt_cache
+    global _mlx_instance, _mlx_backend_kind, _mlx_prompt_cache
     if _mlx_instance is not None:
         return _mlx_instance
 
@@ -57,14 +58,31 @@ def _get_mlx_llm() -> tuple:
                 "LOKI_MLX_MODEL_PATH (or LOKI_MODEL_PATH) is not set for MLX backend."
             )
 
-        from mlx_lm import load as mlx_load
-
         LOGGER.info("llm: loading MLX model %s into Apple Silicon Unified Memory", target_path)
         load_kwargs = {"adapter_path": LORA_ADAPTER_PATH} if LORA_ADAPTER_PATH else {}
-        model, tokenizer = mlx_load(target_path, **load_kwargs)
+        model = None
+        tokenizer = None
+        try:
+            from mlx_lm import load as mlx_load
+
+            model, tokenizer = mlx_load(target_path, **load_kwargs)
+            _mlx_backend_kind = "mlx_lm"
+        except (ValueError, ImportError) as lm_exc:
+            try:
+                from mlx_vlm import load as mlx_vlm_load
+
+                LOGGER.info("llm: mlx_lm unsupported (%s), falling back to mlx_vlm", lm_exc)
+                model, tokenizer = mlx_vlm_load(target_path, **load_kwargs)
+                _mlx_backend_kind = "mlx_vlm"
+            except ImportError:
+                raise RuntimeError(
+                    f"Model {target_path!r} is not supported by mlx_lm ({lm_exc}). "
+                    'Install mlx-vlm>=0.7.11 (`uv add "mlx-vlm>=0.7.11"`).'
+                ) from lm_exc
+
         _mlx_instance = (model, tokenizer)
         prompt_cache_obj = None
-        if PROMPT_CACHE_MB > 0:
+        if PROMPT_CACHE_MB > 0 and _mlx_backend_kind == "mlx_lm":
             try:
                 from mlx_lm.models.cache import make_prompt_cache
 
@@ -72,7 +90,7 @@ def _get_mlx_llm() -> tuple:
             except Exception as exc:
                 LOGGER.debug("llm: MLX prompt cache init skipped: %s", exc)
         _mlx_prompt_cache = {"prefix_tokens": None, "cache": prompt_cache_obj}
-        LOGGER.info("llm: MLX model loaded and resident in-process")
+        LOGGER.info("llm: MLX model loaded via %s and resident in-process", _mlx_backend_kind)
 
     return _mlx_instance
 
@@ -143,12 +161,11 @@ def _call_llm_mlx(
     json_format: bool,
     grammar: Optional[object],
 ) -> str:
-    from mlx_lm import generate as mlx_generate
-
     model, tokenizer = _get_mlx_llm()
+    tok = getattr(tokenizer, "tokenizer", tokenizer)
 
-    if hasattr(tokenizer, "apply_chat_template"):
-        prompt_str = tokenizer.apply_chat_template(
+    if hasattr(tok, "apply_chat_template"):
+        prompt_str = tok.apply_chat_template(
             chat_messages,
             tokenize=False,
             add_generation_prompt=True,
@@ -156,37 +173,52 @@ def _call_llm_mlx(
     else:
         prompt_str = "\n".join(f"{m['role'].upper()}:\n{m['content']}" for m in chat_messages) + "\nASSISTANT:\n"
 
-    forced_prefix = deterministic_json_prefix(grammar) if isinstance(grammar, str) else ("{" if json_format else "")
+    forced_prefix = deterministic_json_prefix(grammar) or ("{" if json_format else "")
     if forced_prefix:
         prompt_str += forced_prefix
 
-    gen_kwargs: dict = {
-        "max_tokens": num_predict,
-        "verbose": False,
-    }
-    cache_obj, suffix_prompt = _prepare_mlx_prompt_cache(model, tokenizer, prompt_str)
-    if cache_obj is not None:
-        gen_kwargs["prompt_cache"] = cache_obj
-    effective_prompt = suffix_prompt if suffix_prompt is not None else prompt_str
+    if _mlx_backend_kind == "mlx_vlm":
+        from mlx_vlm import generate as mlx_vlm_generate
 
-    try:
-        from mlx_lm.sample_utils import make_sampler
+        res = mlx_vlm_generate(
+            model,
+            tokenizer,
+            prompt_str,
+            max_tokens=num_predict,
+            temperature=temperature,
+            verbose=False,
+        )
+        raw = getattr(res, "text", res)
+    else:
+        from mlx_lm import generate as mlx_generate
 
-        gen_kwargs["sampler"] = make_sampler(temp=temperature)
-    except ImportError:
-        gen_kwargs["temp"] = temperature
+        gen_kwargs: dict = {
+            "max_tokens": num_predict,
+            "verbose": False,
+        }
+        cache_obj, suffix_prompt = _prepare_mlx_prompt_cache(model, tok, prompt_str)
+        if cache_obj is not None:
+            gen_kwargs["prompt_cache"] = cache_obj
+        effective_prompt = suffix_prompt if suffix_prompt is not None else prompt_str
 
-    try:
-        raw = mlx_generate(model, tokenizer, prompt=effective_prompt, **gen_kwargs)
-    except TypeError:
-        gen_kwargs.pop("prompt_cache", None)
-        raw = mlx_generate(model, tokenizer, prompt=prompt_str, **gen_kwargs)
+        try:
+            from mlx_lm.sample_utils import make_sampler
+
+            gen_kwargs["sampler"] = make_sampler(temp=temperature)
+        except ImportError:
+            gen_kwargs["temp"] = temperature
+
+        try:
+            raw = mlx_generate(model, tok, prompt=effective_prompt, **gen_kwargs)
+        except TypeError:
+            gen_kwargs.pop("prompt_cache", None)
+            raw = mlx_generate(model, tok, prompt=prompt_str, **gen_kwargs)
 
     text = (forced_prefix + (raw or "")).strip()
     if json_format or grammar is not None:
         parsed = extract_json(text)
         if parsed:
-            return json.dumps(parsed, separators=(",", ":"))
+            text = json.dumps(parsed, separators=(",", ":"))
     return text
 
 
