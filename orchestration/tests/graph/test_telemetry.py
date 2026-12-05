@@ -61,13 +61,27 @@ def test_timed_node_keeps_function_name():
 def test_record_llm_attaches_current_stage_and_tokens():
     with telemetry.run("goal") as trace:
         with telemetry.stage("plan"):
-            telemetry.record_llm(0.5, {"prompt_tokens": 100, "completion_tokens": 25})
+            telemetry.record_llm(
+                0.5,
+                {"prompt_tokens": 100, "completion_tokens": 25},
+                perf={
+                    "prefill_ms": 200.0,
+                    "decode_ms": 250.0,
+                    "evaluated_prompt_tokens": 40,
+                    "reused_tokens": 60,
+                },
+            )
         telemetry.record_llm(0.1)
     first, second = trace.llm_calls
     assert (first.stage, first.prompt_tokens, first.completion_tokens) == ("plan", 100, 25)
     assert first.decode_tokens_per_second == 50.0
+    assert first.engine_decode_tokens_per_second == pytest.approx(100.0)
+    assert first.prefill_tokens_per_second == pytest.approx(200.0)
+    assert first.cache_hit_ratio == pytest.approx(0.6)
+    assert first.reused_tokens == 60
     assert second.stage == "" and second.prompt_tokens is None
     assert second.decode_tokens_per_second is None
+    assert second.cache_hit_ratio is None
 
 
 def test_call_llm_reports_usage_from_the_response(monkeypatch):
