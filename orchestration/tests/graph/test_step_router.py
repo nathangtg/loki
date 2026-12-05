@@ -161,8 +161,8 @@ def test_route_dispatches_final_step_and_finishes(monkeypatch: pytest.MonkeyPatc
     assert out["plan_step"] == 1
 
 
-def test_after_skill_routes_through_route_node():
-    assert _after_skill({}) == "route"
+def test_after_skill_routes_through_plan_node():
+    assert _after_skill({}) == "plan"
     assert _after_skill({"done": True}) == "finish"
 
 

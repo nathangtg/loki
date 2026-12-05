@@ -64,7 +64,7 @@ def test_automation_goal_produces_plan_and_continues_to_skill(monkeypatch: pytes
 
     assert "done" not in result
     assert result["plan"] == ["Open Notes", "Create a new note"]
-    assert _after_plan(result) == "skill"
+    assert _after_plan(result) == "route"
 
 
 def test_empty_chat_reply_retries_then_falls_back_to_automation(monkeypatch: pytest.MonkeyPatch):
