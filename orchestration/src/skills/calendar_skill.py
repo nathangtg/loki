@@ -597,13 +597,25 @@ _TODAY_SCHEDULE_RE = re.compile(
     r"\b(?:what(?:'s|\s+is)\s+on\s+(?:my\s+)?calendar|check\s+(?:my\s+)?calendar|my\s+schedule|events?)\b.*\btoday\b",
     re.IGNORECASE,
 )
+_FREE_SLOT_RE = re.compile(
+    r"\bfree\b.*?\b(?:(\d+)\s*(?:min(?:ute)?s?|hr|hour)s?\s+)?slot\b",
+    re.IGNORECASE,
+)
 
 
 def match_calendar_goal(goal: str) -> tuple[str, dict] | None:
+    low = (goal or "").lower()
     if _TODAY_SCHEDULE_RE.search(goal or "") and not any(
-        w in (goal or "").lower() for w in ("free", "slot", "schedule ", "create ", "add ", "book ")
+        w in low for w in ("free", "slot", "schedule ", "create ", "add ", "book ")
     ):
         return ("list_events_today", {})
+    m_slot = _FREE_SLOT_RE.search(goal or "")
+    if m_slot and ("calendar" in low or "slot" in low):
+        duration = int(m_slot.group(1)) if m_slot.group(1) else 60
+        if m_slot.group(1) and re.search(r"\bhr|hour\b", m_slot.group(0), re.I):
+            duration *= 60
+        target_date = "tomorrow" if "tomorrow" in low or "tmr" in low else "today"
+        return ("find_free_slot", {"date": target_date, "duration_minutes": str(duration)})
     params = extract_calendar_event_from_goal(goal)
     return ("create_event", params) if params else None
 
