@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import logging
 import platform
+import sys
+import time
 from pathlib import Path
+from typing import Any
 
 from .constants import SCREENSHOTS_DIR, VALID_IMAGE_EXTENSIONS
 from src.graph.llm import call_llm_vision
 
 LOGGER = logging.getLogger(__name__)
+_VISION_NS: dict[str, Any] | None = None
 
 
 def latest_screenshot() -> Path | None:
@@ -36,7 +40,73 @@ def get_scale_factor(img_path: Path) -> float:
         return 2.0
 
 
+def _load_apple_vision() -> dict[str, Any] | None:
+    global _VISION_NS
+    if _VISION_NS is not None:
+        return _VISION_NS
+    if sys.platform != "darwin":
+        return None
+    try:
+        import objc
+
+        ns: dict[str, Any] = {}
+        objc.loadBundle("Vision", ns, bundle_path="/System/Library/Frameworks/Vision.framework")
+        objc.registerMetaDataForSelector(
+            b"VNImageRequestHandler",
+            b"performRequests:error:",
+            {"arguments": {3: {"type_modifier": b"o"}}},
+        )
+        _VISION_NS = ns
+        return _VISION_NS
+    except Exception as exc:
+        LOGGER.debug("ocr: Apple Vision framework unavailable: %s", exc)
+        return None
+
+
+def _run_apple_vision_ocr(img_path: Path) -> list[str]:
+    ns = _load_apple_vision()
+    if ns is None:
+        return []
+    try:
+        from Foundation import NSDictionary, NSURL
+
+        t0 = time.perf_counter()
+        request = ns["VNRecognizeTextRequest"].alloc().init()
+        request.setRecognitionLevel_(0)  # 0 = accurate, 1 = fast
+        request.setUsesLanguageCorrection_(True)
+        url = NSURL.fileURLWithPath_(str(img_path))
+        handler = ns["VNImageRequestHandler"].alloc().initWithURL_options_(url, NSDictionary.dictionary())
+        if handler is None:
+            return []
+        ok, err = handler.performRequests_error_([request], None)
+        if not ok:
+            LOGGER.debug("ocr: Apple Vision performRequests failed: %s", err)
+            return []
+        lines: list[str] = []
+        for obs in request.results() or []:
+            candidates = obs.topCandidates_(1)
+            if candidates:
+                text = str(candidates[0].string()).strip()
+                if text:
+                    lines.append(text)
+        if lines:
+            LOGGER.info(
+                "ocr: Apple Vision extracted %d text lines from %s in %.1f ms",
+                len(lines),
+                img_path,
+                (time.perf_counter() - t0) * 1000.0,
+            )
+        return lines
+    except Exception as exc:
+        LOGGER.debug("ocr: Apple Vision OCR failed: %s", exc)
+        return []
+
+
 def run_ocr(img_path: Path) -> list[str]:
+    vision_lines = _run_apple_vision_ocr(img_path)
+    if vision_lines:
+        return vision_lines
+
     try:
         raw = call_llm_vision(
             img_path=str(img_path),

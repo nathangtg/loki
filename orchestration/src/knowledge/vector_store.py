@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import threading
 import uuid
 from collections import OrderedDict
 from pathlib import Path
@@ -11,22 +13,108 @@ LOGGER = logging.getLogger(__name__)
 _QDRANT_PATH = str(Path(__file__).resolve().parent.parent.parent / "data" / "qdrant_data")
 _COLLECTION = "loki_knowledge"
 _EMBED_MODEL = "google/embeddinggemma-300m"
-_EMBED_DIM = 768
+_EMBED_ONNX_PATH = os.getenv("LOKI_EMBED_ONNX_PATH", "").strip()
+_EMBED_DIM = int(os.getenv("LOKI_EMBED_DIM", "256"))
 
 _embedding_model = None
+_embedding_lock = threading.Lock()
 _QUERY_VEC_CACHE: OrderedDict[str, list[float]] = OrderedDict()
 _DOC_VEC_CACHE: OrderedDict[str, Any] = OrderedDict()
 _QUERY_CACHE_MAX = 128
 _DOC_CACHE_MAX = 512
 
 
+class _OnnxEmbeddingBackend:
+    """Lightweight ONNX Runtime embedding backend (no PyTorch dependency)."""
+
+    def __init__(self, model_dir: str) -> None:
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        model_path = Path(model_dir)
+        onnx_file = model_path / "model.onnx"
+        if not onnx_file.is_file():
+            candidates = list(model_path.glob("*.onnx"))
+            if not candidates:
+                raise FileNotFoundError(f"No .onnx file found in {model_dir}")
+            onnx_file = candidates[0]
+
+        tok_file = model_path / "tokenizer.json"
+        if not tok_file.is_file():
+            raise FileNotFoundError(f"tokenizer.json not found in {model_dir}")
+
+        self._tokenizer = Tokenizer.from_file(str(tok_file))
+        self._tokenizer.enable_padding()
+        self._tokenizer.enable_truncation(max_length=512)
+        self._session = ort.InferenceSession(str(onnx_file), providers=["CPUExecutionProvider"])
+        self._input_names = {inp.name for inp in self._session.get_inputs()}
+
+    def _encode_batch(self, texts: list[str]) -> Any:
+        import numpy as np
+
+        encodings = self._tokenizer.encode_batch(texts)
+        input_ids = np.asarray([e.ids for e in encodings], dtype=np.int64)
+        attention_mask = np.asarray([e.attention_mask for e in encodings], dtype=np.int64)
+        feeds: dict[str, Any] = {"input_ids": input_ids}
+        if "attention_mask" in self._input_names:
+            feeds["attention_mask"] = attention_mask
+        if "token_type_ids" in self._input_names:
+            feeds["token_type_ids"] = np.zeros_like(input_ids)
+
+        outputs = self._session.run(None, feeds)
+        # Prefer sentence_embedding (2D) if exported, else mean-pool token_embeddings (3D).
+        arr = np.asarray(outputs[0], dtype=np.float32)
+        if arr.ndim == 3:
+            mask = attention_mask[..., None].astype(np.float32)
+            denom = np.clip(mask.sum(axis=1), a_min=1e-9, a_max=None)
+            arr = (arr * mask).sum(axis=1) / denom
+        return arr
+
+    def encode_query(self, text: str) -> Any:
+        return self._encode_batch([text])[0]
+
+    def encode_document(self, texts: Any, batch_size: int = 32, convert_to_numpy: bool = True) -> Any:
+        import numpy as np
+
+        if isinstance(texts, str):
+            return self._encode_batch([texts])[0]
+        chunks = [self._encode_batch(texts[i : i + batch_size]) for i in range(0, len(texts), batch_size)]
+        return np.concatenate(chunks, axis=0) if chunks else np.empty((0, _EMBED_DIM), dtype=np.float32)
+
+
+def _apply_mrl(vec: Any) -> Any:
+    """Truncate to _EMBED_DIM (Matryoshka Representation Learning) and L2-normalize."""
+    import numpy as np
+
+    arr = np.asarray(vec, dtype=np.float32)
+    if arr.ndim == 1:
+        if arr.shape[0] > _EMBED_DIM:
+            arr = arr[:_EMBED_DIM]
+        norm = float(np.linalg.norm(arr))
+        return arr / norm if norm > 0 else arr
+    if arr.shape[1] > _EMBED_DIM:
+        arr = arr[:, :_EMBED_DIM]
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    norms = np.where(norms == 0, 1.0, norms)
+    return arr / norms
+
+
 def get_embedding_model():
     global _embedding_model
-    if _embedding_model is None:
-        from sentence_transformers import SentenceTransformer
+    if _embedding_model is not None:
+        return _embedding_model
 
-        LOGGER.info("Loading embedding model %s ...", _EMBED_MODEL)
-        _embedding_model = SentenceTransformer(_EMBED_MODEL)
+    with _embedding_lock:
+        if _embedding_model is not None:
+            return _embedding_model
+        if _EMBED_ONNX_PATH:
+            LOGGER.info("Loading ONNX embedding model from %s (dim=%d) ...", _EMBED_ONNX_PATH, _EMBED_DIM)
+            _embedding_model = _OnnxEmbeddingBackend(_EMBED_ONNX_PATH)
+        else:
+            from sentence_transformers import SentenceTransformer
+
+            LOGGER.info("Loading embedding model %s (dim=%d) ...", _EMBED_MODEL, _EMBED_DIM)
+            _embedding_model = SentenceTransformer(_EMBED_MODEL)
         LOGGER.info("Embedding model loaded (dim=%d)", _EMBED_DIM)
     return _embedding_model
 
@@ -37,7 +125,7 @@ def embed_query(text: str, use_cache: bool = True) -> list[float]:
         return _QUERY_VEC_CACHE[text]
 
     model = get_embedding_model()
-    vec: Any = model.encode_query(text)
+    vec: Any = _apply_mrl(model.encode_query(text))
     out = [float(x) for x in (vec.tolist() if hasattr(vec, "tolist") else vec)]
     if use_cache and text:
         _QUERY_VEC_CACHE[text] = out
@@ -53,7 +141,7 @@ def embed_document(text: str, use_cache: bool = True) -> list[float]:
         return [float(x) for x in (cached.tolist() if hasattr(cached, "tolist") else cached)]
 
     model = get_embedding_model()
-    vec: Any = model.encode_document(text)
+    vec: Any = _apply_mrl(model.encode_document(text))
     out = [float(x) for x in (vec.tolist() if hasattr(vec, "tolist") else vec)]
     if use_cache and text:
         import numpy as np
@@ -73,8 +161,8 @@ def embed_documents(texts: list[str], batch_size: int = 32, use_cache: bool = Tr
     if not use_cache:
         model = get_embedding_model()
         if hasattr(model, "encode_document"):
-            return model.encode_document(texts, batch_size=batch_size, convert_to_numpy=True)
-        return model.encode(texts, batch_size=batch_size, convert_to_numpy=True)
+            return _apply_mrl(model.encode_document(texts, batch_size=batch_size, convert_to_numpy=True))
+        return _apply_mrl(model.encode(texts, batch_size=batch_size, convert_to_numpy=True))
 
     missing_texts: list[str] = []
     missing_set: set[str] = set()
@@ -88,12 +176,16 @@ def embed_documents(texts: list[str], batch_size: int = 32, use_cache: bool = Tr
     if missing_texts:
         model = get_embedding_model()
         if hasattr(model, "encode_document"):
-            new_vecs = model.encode_document(
-                missing_texts, batch_size=batch_size, convert_to_numpy=True
+            new_vecs = _apply_mrl(
+                model.encode_document(
+                    missing_texts, batch_size=batch_size, convert_to_numpy=True
+                )
             )
         else:
-            new_vecs = model.encode(
-                missing_texts, batch_size=batch_size, convert_to_numpy=True
+            new_vecs = _apply_mrl(
+                model.encode(
+                    missing_texts, batch_size=batch_size, convert_to_numpy=True
+                )
             )
         new_vecs = np.asarray(new_vecs, dtype=np.float32)
         for t, v in zip(missing_texts, new_vecs):
@@ -149,11 +241,28 @@ class VectorStore:
                 LOGGER.info("VectorStore: created collection '%s'", _COLLECTION)
             else:
                 info = self._client.get_collection(_COLLECTION)
-                LOGGER.info(
-                    "VectorStore: opened collection '%s' (%d points)",
-                    _COLLECTION,
-                    info.points_count,
-                )
+                existing_size = getattr(getattr(getattr(info.config, "params", None), "vectors", None), "size", None)
+                if existing_size is not None and existing_size != _EMBED_DIM:
+                    LOGGER.info(
+                        "VectorStore: recreating '%s' for dim %d -> %d",
+                        _COLLECTION,
+                        existing_size,
+                        _EMBED_DIM,
+                    )
+                    self._client.delete_collection(_COLLECTION)
+                    self._client.create_collection(
+                        collection_name=_COLLECTION,
+                        vectors_config=VectorParams(
+                            size=_EMBED_DIM,
+                            distance=Distance.COSINE,
+                        ),
+                    )
+                else:
+                    LOGGER.info(
+                        "VectorStore: opened collection '%s' (%d points)",
+                        _COLLECTION,
+                        info.points_count,
+                    )
         except Exception as exc:
             LOGGER.warning("VectorStore: Qdrant init failed: %s", exc)
             self._client = None

@@ -33,6 +33,28 @@ def _sh(*cmd: str) -> str:
 
 
 def _current_rss_mb() -> float:
+    if sys.platform == "darwin":
+        try:
+            import ctypes
+            import ctypes.util
+
+            class _TaskBasicInfo(ctypes.Structure):
+                _fields_ = [
+                    ("suspend_count", ctypes.c_int32),
+                    ("virtual_size", ctypes.c_uint64),
+                    ("resident_size", ctypes.c_uint64),
+                    ("user_time", ctypes.c_uint64),
+                    ("system_time", ctypes.c_uint64),
+                    ("policy", ctypes.c_int32),
+                ]
+
+            libc = ctypes.CDLL(ctypes.util.find_library("c"))
+            info = _TaskBasicInfo()
+            count = ctypes.c_uint32(ctypes.sizeof(info) // 4)
+            if libc.task_info(libc.mach_task_self(), 20, ctypes.byref(info), ctypes.byref(count)) == 0:
+                return info.resident_size / (1024 * 1024)
+        except Exception:
+            pass
     kb = _sh("ps", "-o", "rss=", "-p", str(os.getpid()))
     return int(kb) / 1024 if kb.isdigit() else 0.0
 
@@ -83,6 +105,12 @@ def _trace_to_dict(trace: telemetry.RunTrace) -> dict[str, Any]:
                 "seconds": c.seconds,
                 "prompt_tokens": c.prompt_tokens,
                 "completion_tokens": c.completion_tokens,
+                "prefill_ms": c.prefill_ms,
+                "decode_ms": c.decode_ms,
+                "evaluated_prompt_tokens": c.evaluated_prompt_tokens,
+                "reused_tokens": c.reused_tokens,
+                "cache_hit_ratio": c.cache_hit_ratio,
+                "engine_decode_tps": c.engine_decode_tokens_per_second,
             }
             for c in trace.llm_calls
         ],
@@ -98,16 +126,32 @@ def _stat(values: list[float]) -> dict[str, float] | None:
 
 def _summarize_goal(runs: list[dict[str, Any]]) -> dict[str, Any]:
     stage_names = sorted({name for r in runs for name in r["stage_seconds"]})
+    all_calls = [c for r in runs for c in r["llm_calls"]]
     return {
         "runs": len(runs),
         "total": _stat([r["total_seconds"] for r in runs]),
         "stages": {n: _stat([r["stage_seconds"].get(n, 0.0) for r in runs]) for n in stage_names},
         "llm_calls_per_run": _stat([float(len(r["llm_calls"])) for r in runs]),
         "prompt_tokens_per_call": _stat(
-            [float(c["prompt_tokens"]) for r in runs for c in r["llm_calls"] if c["prompt_tokens"] is not None]
+            [float(c["prompt_tokens"]) for c in all_calls if c.get("prompt_tokens") is not None]
+        ),
+        "evaluated_prompt_tokens_per_call": _stat(
+            [float(c["evaluated_prompt_tokens"]) for c in all_calls if c.get("evaluated_prompt_tokens") is not None]
         ),
         "completion_tokens_per_call": _stat(
-            [float(c["completion_tokens"]) for r in runs for c in r["llm_calls"] if c["completion_tokens"] is not None]
+            [float(c["completion_tokens"]) for c in all_calls if c.get("completion_tokens") is not None]
+        ),
+        "prefill_ms_per_call": _stat(
+            [float(c["prefill_ms"]) for c in all_calls if c.get("prefill_ms") is not None]
+        ),
+        "decode_ms_per_call": _stat(
+            [float(c["decode_ms"]) for c in all_calls if c.get("decode_ms") is not None]
+        ),
+        "engine_decode_tps": _stat(
+            [float(c["engine_decode_tps"]) for c in all_calls if c.get("engine_decode_tps") is not None]
+        ),
+        "cache_hit_ratio": _stat(
+            [float(c["cache_hit_ratio"]) * 100.0 for c in all_calls if c.get("cache_hit_ratio") is not None]
         ),
     }
 
@@ -133,12 +177,43 @@ def main() -> int:
     if args.runs < 2:
         parser.error("--runs must be at least 2 (the first run is a warm-up)")
 
-    from src.server.warmup import warmup
+    import importlib
 
+    from src.graph.grammars import grammar_cache_stats
+
+    warmup_mod = importlib.import_module("src.server.warmup")
+
+    rss_initial = _current_rss_mb()
+    warmup_stages: dict[str, dict[str, float]] = {}
     started = time.perf_counter()
-    warmup()
+    for stage_name, fn in (
+        ("stt", warmup_mod._warmup_stt),
+        ("system_tts", warmup_mod._warmup_system_tts),
+        ("llm", warmup_mod._warmup_llm),
+        ("apps", warmup_mod._warmup_apps),
+    ):
+        t_s = time.perf_counter()
+        rss_before = _current_rss_mb()
+        fn()
+        rss_after = _current_rss_mb()
+        warmup_stages[stage_name] = {
+            "seconds": round(time.perf_counter() - t_s, 3),
+            "rss_after_mb": round(rss_after, 1),
+            "rss_delta_mb": round(rss_after - rss_before, 1),
+        }
+    if os.getenv("LOKI_TTS_BACKEND", "system").strip().lower() == "kokoro":
+        t_s = time.perf_counter()
+        rss_before = _current_rss_mb()
+        warmup_mod._warmup_tts()
+        rss_after = _current_rss_mb()
+        warmup_stages["kokoro_tts"] = {
+            "seconds": round(time.perf_counter() - t_s, 3),
+            "rss_after_mb": round(rss_after, 1),
+            "rss_delta_mb": round(rss_after - rss_before, 1),
+        }
     warmup_seconds = time.perf_counter() - started
     rss_after_warmup = _current_rss_mb()
+    grammar_before = grammar_cache_stats()
 
     results: dict[str, Any] = {}
     for item in goals:
@@ -155,26 +230,38 @@ def main() -> int:
         counted = [r for r in runs if not r["warmup_run"]]
         results[item["id"]] = {"goal": item["goal"], "route": item["route"], "summary": _summarize_goal(counted), "raw": runs}
 
+    grammar_after = grammar_cache_stats()
     report = {
         "machine": _machine(),
         "settings": _settings(),
         "warmup_seconds": warmup_seconds,
+        "warmup_stages": warmup_stages,
         "rss_mb": {
+            "initial": rss_initial,
             "after_warmup": rss_after_warmup,
             "after_run": _current_rss_mb(),
             "peak": _peak_rss_mb(),
+        },
+        "grammar_cache_delta": {
+            "hits": grammar_after["hits"] - grammar_before["hits"],
+            "misses": grammar_after["misses"] - grammar_before["misses"],
+            "currsize": grammar_after["currsize"],
         },
         "goals": results,
     }
 
     print("\n=== Summary (median / p95 over counted runs) ===")
-    print(f"warmup: {warmup_seconds:.1f}s | RSS after warmup {rss_after_warmup:.0f} MB, peak {report['rss_mb']['peak']:.0f} MB")
+    print(f"warmup: {warmup_seconds:.1f}s | RSS initial {rss_initial:.0f} MB -> warmup {rss_after_warmup:.0f} MB, peak {report['rss_mb']['peak']:.0f} MB")
+    for sname, sdata in warmup_stages.items():
+        print(f"    warmup.{sname:<12} {sdata['seconds']:.2f}s | +{sdata['rss_delta_mb']:.0f} MB (RSS {sdata['rss_after_mb']:.0f} MB)")
+    print(f"grammar cache delta: hits={report['grammar_cache_delta']['hits']}, misses={report['grammar_cache_delta']['misses']}")
     for gid, data in results.items():
         s = data["summary"]
         print(f"\n{gid}: total {_fmt(s['total'])}, LLM calls/run {_fmt(s['llm_calls_per_run'], '')}")
         for name, stat in s["stages"].items():
             print(f"    {name:<14} {_fmt(stat)}")
-        print(f"    prompt tokens/call {_fmt(s['prompt_tokens_per_call'], '')}, completion tokens/call {_fmt(s['completion_tokens_per_call'], '')}")
+        print(f"    prompt tokens/call {_fmt(s['prompt_tokens_per_call'], '')}, eval tokens/call {_fmt(s['evaluated_prompt_tokens_per_call'], '')}, completion {_fmt(s['completion_tokens_per_call'], '')}")
+        print(f"    prefill {_fmt(s['prefill_ms_per_call'], 'ms')}, decode {_fmt(s['decode_ms_per_call'], 'ms')}, speed {_fmt(s['engine_decode_tps'], ' tok/s')}, cache hit {_fmt(s['cache_hit_ratio'], '%')}")
 
     if args.out:
         args.out.write_text(json.dumps(report, indent=2))

@@ -126,10 +126,10 @@ def _candidate_skills_for(state: LokiState, goal: str) -> list[Any]:
         return candidates
 
     mentioned_app = _mentioned_installed_app(goal, state.get("installed_apps", []))
-    if mentioned_app and is_info_question(goal):
-        # Generated .sdef skills only expose commands that act on an app; they cannot
-        # answer a question, so let the UI loop read the screen and reply instead.
-        LOGGER.info("skill_node: info question — skipping discovered %s skill", mentioned_app)
+    if mentioned_app and (is_info_question(goal) or is_compound_web_goal(goal)):
+        # Generated .sdef skills only expose single-app commands; they cannot answer
+        # questions or drive multi-step web goals, so let plan/UI handle them.
+        LOGGER.info("skill_node: skipping discovered %s skill for question/compound goal", mentioned_app)
     elif mentioned_app:
         discovered = discover_skill_for_app(mentioned_app)
         if discovered:

@@ -147,11 +147,21 @@ def grammar_for_skill_candidates(candidates: Optional[Iterable[object]] = None) 
     return load_grammar(build_skill_route_grammar_text(candidates))
 
 
-@lru_cache(maxsize=32)
+@lru_cache(maxsize=256)
 def _compile(grammar_text: str):
     from llama_cpp import LlamaGrammar
 
     return LlamaGrammar.from_string(grammar_text, verbose=False)
+
+
+def grammar_cache_stats() -> dict[str, int]:
+    info = _compile.cache_info()
+    return {
+        "hits": info.hits,
+        "misses": info.misses,
+        "currsize": info.currsize,
+        "maxsize": info.maxsize or 0,
+    }
 
 
 def load_grammar(grammar_text: str):
@@ -191,7 +201,8 @@ def extract_element_indices(elements_str: str) -> tuple[str, ...]:
 def _constrain_index_grammar(grammar_text: str, valid_indices: tuple[str, ...]) -> str:
     if not valid_indices:
         return grammar_text
-    idx_rule = " | ".join(f'"\\"{idx}\\""' for idx in valid_indices)
+    canonical = sorted(dict.fromkeys(valid_indices))
+    idx_rule = " | ".join(f'"\\"{idx}\\""' for idx in canonical)
     updated = grammar_text.replace(
         'click      ::= "{\\"action\\":\\"click\\",\\"target\\":" string "}"',
         'click      ::= "{\\"action\\":\\"click\\",\\"target\\":" idx-token "}"',

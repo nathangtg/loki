@@ -23,12 +23,35 @@ class LlmCall:
     seconds: float
     prompt_tokens: Optional[int] = None
     completion_tokens: Optional[int] = None
+    prefill_ms: Optional[float] = None
+    decode_ms: Optional[float] = None
+    evaluated_prompt_tokens: Optional[int] = None
+    reused_tokens: Optional[int] = None
 
     @property
     def decode_tokens_per_second(self) -> Optional[float]:
         if not self.completion_tokens or self.seconds <= 0:
             return None
         return self.completion_tokens / self.seconds
+
+    @property
+    def engine_decode_tokens_per_second(self) -> Optional[float]:
+        if not self.completion_tokens or not self.decode_ms or self.decode_ms <= 0:
+            return None
+        return self.completion_tokens / (self.decode_ms / 1000.0)
+
+    @property
+    def prefill_tokens_per_second(self) -> Optional[float]:
+        if not self.evaluated_prompt_tokens or not self.prefill_ms or self.prefill_ms <= 0:
+            return None
+        return self.evaluated_prompt_tokens / (self.prefill_ms / 1000.0)
+
+    @property
+    def cache_hit_ratio(self) -> Optional[float]:
+        if not self.prompt_tokens or self.prompt_tokens <= 0 or self.evaluated_prompt_tokens is None:
+            return None
+        cached = max(0, self.prompt_tokens - self.evaluated_prompt_tokens)
+        return cached / self.prompt_tokens
 
 
 @dataclass
@@ -113,21 +136,33 @@ def timed_node(name: str, fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
     return wrapper
 
 
-def record_llm(seconds: float, usage: Optional[dict[str, Any]] = None) -> None:
+def record_llm(
+    seconds: float,
+    usage: Optional[dict[str, Any]] = None,
+    perf: Optional[dict[str, Any]] = None,
+) -> None:
     usage = usage or {}
+    perf = perf or {}
     call = LlmCall(
         stage=_current_stage.get(),
         seconds=seconds,
         prompt_tokens=usage.get("prompt_tokens"),
         completion_tokens=usage.get("completion_tokens"),
+        prefill_ms=perf.get("prefill_ms"),
+        decode_ms=perf.get("decode_ms"),
+        evaluated_prompt_tokens=perf.get("evaluated_prompt_tokens"),
+        reused_tokens=perf.get("reused_tokens"),
     )
     trace = _active.get()
     if trace is not None:
         trace.llm_calls.append(call)
     LOGGER.info(
-        "telemetry: llm stage=%s seconds=%.3f prompt_tokens=%s completion_tokens=%s",
+        "telemetry: llm stage=%s seconds=%.3f prompt_tokens=%s eval_tokens=%s completion_tokens=%s prefill_ms=%s decode_ms=%s",
         call.stage or "-",
         call.seconds,
         call.prompt_tokens,
+        call.evaluated_prompt_tokens,
         call.completion_tokens,
+        f"{call.prefill_ms:.1f}" if call.prefill_ms is not None else None,
+        f"{call.decode_ms:.1f}" if call.decode_ms is not None else None,
     )

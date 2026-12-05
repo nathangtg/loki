@@ -20,13 +20,13 @@ from src.graph.nodes import (
 _COMPILED_GRAPH = None
 
 
-def _after_plan(state: LokiState) -> Literal["skill", "finish"]:
+def _after_skill(state: LokiState) -> Literal["plan", "finish"]:
     if state.get("done"):
         return "finish"
-    return "skill"
+    return "plan"
 
 
-def _after_skill(state: LokiState) -> Literal["route", "finish"]:
+def _after_plan(state: LokiState) -> Literal["route", "finish"]:
     if state.get("done"):
         return "finish"
     return "route"
@@ -70,9 +70,9 @@ def build_loki_graph():
     g.add_node("reflect", telemetry.timed_node("reflect", reflect_node))
     g.add_node("finish", telemetry.timed_node("finish", finish_node))
 
-    g.add_edge(START, "plan")
-    g.add_conditional_edges("plan", _after_plan)
+    g.add_edge(START, "skill")
     g.add_conditional_edges("skill", _after_skill)
+    g.add_conditional_edges("plan", _after_plan)
     g.add_conditional_edges("route", _after_route)
     g.add_edge("observe", "reason")
     g.add_conditional_edges("reason", _after_reason)

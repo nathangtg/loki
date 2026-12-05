@@ -195,19 +195,24 @@ class SpeculativeStreamSession:
         chosen_text = draft_result.text
         num_lines = draft_result.num_lines
 
-        if trigger_verification and len(self._audio_buffer) > 0 and self.verifier_adapter.transcriber:
+        if trigger_verification and len(self._audio_buffer) > 0:
             try:
-                verifier_res = self.verifier_adapter.transcriber.transcribe_without_streaming(
-                    self._audio_buffer,
-                    sample_rate=SAMPLE_RATE_HZ,
-                )
-                verified_text = " ".join(
-                    line.text.strip() for line in verifier_res.lines if line.text.strip()
-                )
-                if verified_text.strip():
-                    chosen_text = verified_text
-                    num_lines = len(verifier_res.lines)
-                self._verification_triggered = True
+                if not self.verifier_adapter.is_loaded:
+                    self.verifier_adapter.load()
+                if self.verifier_adapter.transcriber:
+                    verifier_res = self.verifier_adapter.transcriber.transcribe_without_streaming(
+                        self._audio_buffer,
+                        sample_rate=SAMPLE_RATE_HZ,
+                    )
+                    verified_text = " ".join(
+                        line.text.strip() for line in verifier_res.lines if line.text.strip()
+                    )
+                    if verified_text.strip():
+                        chosen_text = verified_text
+                        num_lines = len(verifier_res.lines)
+                    self._verification_triggered = True
+                else:
+                    self._verification_triggered = False
             except Exception as e:
                 LOGGER.warning("stt: verifier pass failed, falling back to draft: %s", e)
                 self._verification_triggered = False
@@ -316,15 +321,13 @@ class SpeculativeStreamingEngine:
 
     @property
     def is_loaded(self) -> bool:
-        return self.draft_adapter.is_loaded and self.verifier_adapter.is_loaded
+        return self.draft_adapter.is_loaded
 
     def load(self) -> None:
         with self._lock:
             if not self.draft_adapter.is_loaded:
                 self.draft_adapter.load()
-            if not self.verifier_adapter.is_loaded:
-                self.verifier_adapter.load()
-        LOGGER.info("stt: SpeculativeStreamingEngine dual-tier models loaded")
+        LOGGER.info("stt: SpeculativeStreamingEngine draft model loaded (verifier lazy on demand)")
 
     def unload(self) -> None:
         with self._lock:

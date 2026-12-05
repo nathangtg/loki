@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 
 from src.server.config import LOGGER, TTS_BACKEND
@@ -11,15 +12,17 @@ from src.knowledge.app_knowledge import AppKnowledge
 
 
 def warmup() -> None:
-    _warmup_stt()
-    _warmup_system_tts()
+    tasks = [_warmup_stt, _warmup_system_tts, _warmup_llm, _warmup_apps]
     if os.getenv("LOKI_TTS_BACKEND", TTS_BACKEND).strip().lower() == "kokoro":
-        _warmup_tts()
+        tasks.append(_warmup_tts)
     else:
         LOGGER.info("Warmup: skipping Kokoro MLX TTS (using macOS system speech by default to save Unified Memory)")
-    _warmup_llm()
-    _warmup_vectors()
-    _warmup_apps()
+    LOGGER.info("Warmup: deferring EmbeddingGemma load until first semantic lookup (saves startup time & RAM)")
+
+    with ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="loki-warmup") as pool:
+        futures = [pool.submit(fn) for fn in tasks]
+        for fut in futures:
+            fut.result()
 
 
 def _warmup_stt() -> None:
