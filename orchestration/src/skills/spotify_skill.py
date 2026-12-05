@@ -18,7 +18,15 @@ _PLAY_PREFIX_RE = re.compile(
 )
 _TRAILING_POLITE_RE = re.compile(r"(?:\s+for\s+me)?(?:\s+please)?$", re.IGNORECASE)
 _TRAILING_SPOTIFY_RE = re.compile(r"(?:^|\s+)(?:(?:on|in|with|using)\s+)?spotify$", re.IGNORECASE)
-_GENERIC_QUERIES = {"music", "some music", "a song", "something", "spotify", "on spotify", "in spotify"}
+_GENERIC_QUERIES = {
+    "music",
+    "some music",
+    "a song",
+    "something",
+    "spotify",
+    "on spotify",
+    "in spotify",
+}
 
 
 def extract_spotify_intent_from_goal(goal: str) -> tuple[str, dict] | None:
@@ -28,7 +36,9 @@ def extract_spotify_intent_from_goal(goal: str) -> tuple[str, dict] | None:
         return None
     if re.match(r"^(?:open|launch|start)\s+spotify$", lower):
         return None
-    if any(p in lower for p in ("pause spotify", "pause playback", "pause the music", "stop the music")):
+    if any(
+        p in lower for p in ("pause spotify", "pause playback", "pause the music", "stop the music")
+    ):
         return "pause", {}
     if any(p in lower for p in ("resume spotify", "resume playback", "unpause spotify")):
         return "play", {}
@@ -36,7 +46,10 @@ def extract_spotify_intent_from_goal(goal: str) -> tuple[str, dict] | None:
         return "next_track", {}
     if any(p in lower for p in ("previous track", "previous song", "last song")):
         return "previous_track", {}
-    if any(p in lower for p in ("what's playing", "what is playing", "currently playing", "now playing")):
+    if any(
+        p in lower
+        for p in ("what's playing", "what is playing", "currently playing", "now playing")
+    ):
         return "now_playing", {}
     m_play = _PLAY_PREFIX_RE.match(clean)
     if m_play:
@@ -66,7 +79,9 @@ def _play_track_applescript(uri: str, context_uri: str | None = None) -> None:
     escaped_uri = escape_as_string(uri)
     if context_uri:
         escaped_ctx = escape_as_string(context_uri)
-        script = f'tell application "Spotify" to play track "{escaped_uri}" in context "{escaped_ctx}"'
+        script = (
+            f'tell application "Spotify" to play track "{escaped_uri}" in context "{escaped_ctx}"'
+        )
     else:
         script = f'tell application "Spotify" to play track "{escaped_uri}"'
     run_applescript(script)
@@ -86,10 +101,6 @@ _HONEST_FAILURE = "I searched Spotify for {query} but could not start playback a
 
 
 def _search_and_play_in_spotify_ui(query: str) -> str:
-    """Drive Spotify's quick search by keyboard (Cmd+K, type, Shift+Enter) and verify playback.
-
-    Keystroke automation requires Accessibility permission for the process running the backend.
-    """
     failure = _HONEST_FAILURE.format(query=query)
     _activate_spotify()
     time.sleep(1.0)
