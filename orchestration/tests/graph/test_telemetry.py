@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from src.graph import llm, telemetry
+from src.inference import llm, telemetry
 
 
 def test_percentile_interpolates_and_handles_single_value():
