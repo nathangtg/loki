@@ -62,8 +62,8 @@ def _search_notes(params: dict) -> str:
             end repeat
         end repeat
         set output to ""
-        repeat with item in results
-            set output to output & item & "~~~"
+        repeat with theEntry in results
+            set output to output & theEntry & "~~~"
         end repeat
         return output
     end tell

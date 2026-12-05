@@ -62,6 +62,9 @@ def route_node(state: LokiState) -> dict[str, Any]:
     if not plan or plan_step >= len(plan):
         return {"step_routed": False}
 
+    if state.get("_route_attempted_step") == plan_step:
+        return {"step_routed": False}
+
     step_text = str(plan[plan_step])
 
     candidates = _candidate_skills(step_text, state.get("installed_apps"))
@@ -98,12 +101,12 @@ def route_node(state: LokiState) -> dict[str, Any]:
         params = decision.get("params", {}) or {}
 
         if skill_name in ("none", "", None) or intent_name in ("none", "", None):
-            return {"step_routed": False}
+            return {"step_routed": False, "_route_attempted_step": plan_step}
 
         skill = next((s for s in candidates if s.name == skill_name), None)
         if skill is None:
             LOGGER.warning("route_node: unknown skill '%s'", skill_name)
-            return {"step_routed": False}
+            return {"step_routed": False, "_route_attempted_step": plan_step}
 
     try:
         result_msg = skill.execute(intent_name, params)
@@ -115,7 +118,7 @@ def route_node(state: LokiState) -> dict[str, Any]:
         LOGGER.warning(
             "route_node: execution failed (%s.%s): %s", skill_name, intent_name, exc
         )
-        return {"step_routed": False}
+        return {"step_routed": False, "_route_attempted_step": plan_step}
 
     on_step = state.get("on_step")
     if on_step:

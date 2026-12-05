@@ -14,7 +14,7 @@ from src.skills.registry import iter_goal_matches
 GOLDEN = [
     ("Schedule a meeting called Project Sync tomorrow at 3pm", ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Project Sync"}], None),
     ("Create an event in Calendar tomorrow from 9am to 10am called Standup", ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Standup"}], ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Standup"}]),
-    ("Check my Calendar for a free 30 minute slot tomorrow", None, None),
+    ("Check my Calendar for a free 30 minute slot tomorrow", ["calendar", "find_free_slot", {"date": "tomorrow", "duration_minutes": "30"}], ["calendar", "find_free_slot", {"date": "tomorrow", "duration_minutes": "30"}]),
     ("What's on my calendar today?", ["calendar", "list_events_today", {}], ["calendar", "list_events_today", {}]),
     ("Add an event called Dentist on Friday at 2pm", ["calendar", "create_event", {"end_datetime": "<dt>", "start_datetime": "<dt>", "title": "Dentist"}], None),
     ("Draft an email to sam@example.com with the subject Friday and the body See you at 3pm", None, None),

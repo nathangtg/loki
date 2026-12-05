@@ -71,7 +71,7 @@ def test_route_falls_back_when_llm_says_none(monkeypatch: pytest.MonkeyPatch):
 
     out = route_mod.route_node(_state(plan_step=1))
 
-    assert out == {"step_routed": False}
+    assert out == {"step_routed": False, "_route_attempted_step": 1}
 
 
 def test_route_falls_back_when_llm_call_fails(monkeypatch: pytest.MonkeyPatch):
@@ -97,7 +97,7 @@ def test_route_falls_back_when_skill_execute_raises(monkeypatch: pytest.MonkeyPa
 
     out = route_mod.route_node(_state(plan_step=1))
 
-    assert out == {"step_routed": False}
+    assert out == {"step_routed": False, "_route_attempted_step": 1}
 
 
 def test_route_falls_back_on_unknown_skill_name(monkeypatch: pytest.MonkeyPatch):
@@ -106,7 +106,7 @@ def test_route_falls_back_on_unknown_skill_name(monkeypatch: pytest.MonkeyPatch)
 
     out = route_mod.route_node(_state(plan_step=1))
 
-    assert out == {"step_routed": False}
+    assert out == {"step_routed": False, "_route_attempted_step": 1}
 
 
 def test_route_dispatches_middle_step_and_advances(monkeypatch: pytest.MonkeyPatch):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Any
 
@@ -13,6 +14,7 @@ from src.tools.utils.ocr import latest_screenshot, run_ocr
 from src.tools.utils.window_capture import capture_focused_window
 
 LOGGER = logging.getLogger(__name__)
+OCR_FALLBACK_ENABLED = os.getenv("LOKI_OCR_FALLBACK", "0") in ("1", "true", "True")
 
 _MIN_NATIVE_ELEMENTS = 8
 _PAGE_TEXT_LINES = 30
@@ -232,7 +234,8 @@ def _observe_native(target_app: str = "") -> tuple[str, str, str, dict[str, Any]
     if osa_res:
         return osa_res[0], "", osa_res[1], {}, {}
 
-    elements_str, locator_map = _append_ocr_fallback(elements_str, locator_map)
+    if OCR_FALLBACK_ENABLED:
+        elements_str, locator_map = _append_ocr_fallback(elements_str, locator_map)
     return elements_str, ax_tree, page_text, locator_map, coords_map
 
 
