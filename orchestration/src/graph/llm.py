@@ -6,28 +6,32 @@ import logging
 import os
 import threading
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from src.graph import telemetry
 from src.graph.config import (
+    CHAT_FORMAT,
+    DRAFT_MODEL_PATH,
+    KV_CACHE_TYPE,
     LLM_BACKEND,
-    MODEL_PATH,
+    LORA_ADAPTER_PATH,
     MLX_MODEL_PATH,
     MMPROJ_PATH,
-    DRAFT_MODEL_PATH,
-    LORA_ADAPTER_PATH,
-    SPECULATIVE_MODE,
-    PROMPT_LOOKUP_NGRAM,
-    PROMPT_LOOKUP_NUM_PRED,
+    MODEL_PATH,
+    N_BATCH,
     N_CTX,
     N_GPU_LAYERS,
-    N_BATCH,
-    KV_CACHE_TYPE,
-    CHAT_FORMAT,
-    USE_MLOCK,
     PROMPT_CACHE_MB,
+    PROMPT_LOOKUP_NGRAM,
+    PROMPT_LOOKUP_NUM_PRED,
+    SPECULATIVE_MODE,
+    USE_MLOCK,
 )
-from src.graph.grammars import GENERIC_JSON_OBJECT_GRAMMAR, load_grammar
+from src.graph.grammars import (
+    GENERIC_JSON_OBJECT_GRAMMAR,
+    deterministic_json_prefix,
+    load_grammar,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +77,66 @@ def _get_mlx_llm() -> tuple:
     return _mlx_instance
 
 
+def _common_prefix_len(a: list[int], b: list[int]) -> int:
+    limit = min(len(a), len(b))
+    i = 0
+    while i < limit and a[i] == b[i]:
+        i += 1
+    return i
+
+
+def _prepare_mlx_prompt_cache(
+    model: Any, tokenizer: Any, prompt_str: str
+) -> tuple[Any, Optional[str]]:
+    global _mlx_prompt_cache
+    if not _mlx_prompt_cache or _mlx_prompt_cache.get("cache") is None:
+        return None, None
+    if not hasattr(tokenizer, "encode"):
+        return None, None
+
+    prompt_tokens = list(tokenizer.encode(prompt_str))
+    prev_tokens: list[int] = _mlx_prompt_cache.get("prefix_tokens") or []
+    cache_obj = _mlx_prompt_cache["cache"]
+
+    if not prev_tokens:
+        _mlx_prompt_cache["prefix_tokens"] = prompt_tokens
+        return cache_obj, None
+
+    lcp = _common_prefix_len(prev_tokens, prompt_tokens)
+    if lcp == 0:
+        try:
+            from mlx_lm.models.cache import make_prompt_cache
+
+            cache_obj = make_prompt_cache(model)
+            _mlx_prompt_cache["cache"] = cache_obj
+            _mlx_prompt_cache["prefix_tokens"] = prompt_tokens
+            return cache_obj, None
+        except Exception:
+            return None, None
+
+    if lcp < len(prev_tokens):
+        drop = len(prev_tokens) - lcp
+        try:
+            from mlx_lm.models.cache import trim_prompt_cache
+
+            trim_prompt_cache(cache_obj, drop)
+        except Exception:
+            try:
+                from mlx_lm.models.cache import make_prompt_cache
+
+                cache_obj = make_prompt_cache(model)
+                _mlx_prompt_cache["cache"] = cache_obj
+                _mlx_prompt_cache["prefix_tokens"] = prompt_tokens
+                return cache_obj, None
+            except Exception:
+                return None, None
+
+    _mlx_prompt_cache["prefix_tokens"] = prompt_tokens
+    if lcp < len(prompt_tokens) and hasattr(tokenizer, "decode"):
+        return cache_obj, tokenizer.decode(prompt_tokens[lcp:])
+    return cache_obj, None
+
+
 def _call_llm_mlx(
     chat_messages: list[dict],
     num_predict: int,
@@ -91,14 +155,28 @@ def _call_llm_mlx(
             add_generation_prompt=True,
         )
     else:
-        prompt_str = "\n".join(f"{m['role'].upper()}:\n{m['content']}" for m in chat_messages) + "\nASSISTANT:\n"
+        prompt_str = (
+            "\n".join(f"{m['role'].upper()}:\n{m['content']}" for m in chat_messages)
+            + "\nASSISTANT:\n"
+        )
+
+    forced_prefix = (
+        deterministic_json_prefix(grammar)
+        if isinstance(grammar, str)
+        else ("{" if json_format else "")
+    )
+    if forced_prefix:
+        prompt_str += forced_prefix
 
     gen_kwargs: dict = {
         "max_tokens": num_predict,
         "verbose": False,
     }
-    if _mlx_prompt_cache and _mlx_prompt_cache.get("cache") is not None:
-        gen_kwargs["prompt_cache"] = _mlx_prompt_cache["cache"]
+    cache_obj, suffix_prompt = _prepare_mlx_prompt_cache(model, tokenizer, prompt_str)
+    if cache_obj is not None:
+        gen_kwargs["prompt_cache"] = cache_obj
+    effective_prompt = suffix_prompt if suffix_prompt is not None else prompt_str
+
     try:
         from mlx_lm.sample_utils import make_sampler
 
@@ -107,11 +185,17 @@ def _call_llm_mlx(
         gen_kwargs["temp"] = temperature
 
     try:
-        raw = mlx_generate(model, tokenizer, prompt=prompt_str, **gen_kwargs)
+        raw = mlx_generate(model, tokenizer, prompt=effective_prompt, **gen_kwargs)
     except TypeError:
         gen_kwargs.pop("prompt_cache", None)
         raw = mlx_generate(model, tokenizer, prompt=prompt_str, **gen_kwargs)
-    return (raw or "").strip()
+
+    text = (forced_prefix + (raw or "")).strip()
+    if json_format or grammar is not None:
+        parsed = extract_json(text)
+        if parsed:
+            return json.dumps(parsed, separators=(",", ":"))
+    return text
 
 
 def _apply_chat_format(kwargs: dict) -> None:
@@ -169,9 +253,14 @@ def _get_llm():
                 from llama_cpp import LlamaDraftModel
 
                 kwargs["draft_model"] = LlamaDraftModel(model_path=DRAFT_MODEL_PATH)
-                LOGGER.info("llm: speculative decoding enabled with draft model %s", DRAFT_MODEL_PATH)
+                LOGGER.info(
+                    "llm: speculative decoding enabled with draft model %s", DRAFT_MODEL_PATH
+                )
             except Exception as exc:
-                LOGGER.warning("llm: failed to load draft model, continuing without speculative decoding: %s", exc)
+                LOGGER.warning(
+                    "llm: failed to load draft model, continuing without speculative decoding: %s",
+                    exc,
+                )
         elif SPECULATIVE_MODE == "prompt_lookup":
             try:
                 from llama_cpp.llama_speculative import LlamaPromptLookupDecoding
@@ -182,17 +271,23 @@ def _get_llm():
                 )
                 LOGGER.info(
                     "llm: self-speculative decoding enabled (prompt-lookup, ngram=%d, num_pred=%d)",
-                    PROMPT_LOOKUP_NGRAM, PROMPT_LOOKUP_NUM_PRED,
+                    PROMPT_LOOKUP_NGRAM,
+                    PROMPT_LOOKUP_NUM_PRED,
                 )
             except Exception as exc:
-                LOGGER.warning("llm: prompt-lookup decoding unavailable, continuing without speculative decoding: %s", exc)
+                LOGGER.warning(
+                    "llm: prompt-lookup decoding unavailable, continuing without speculative decoding: %s",
+                    exc,
+                )
 
         if "draft_model" in kwargs:
             kwargs["logits_all"] = True
 
         LOGGER.info(
             "llm: loading text GGUF model %s (n_ctx=%d, n_gpu_layers=%d)",
-            MODEL_PATH, N_CTX, N_GPU_LAYERS,
+            MODEL_PATH,
+            N_CTX,
+            N_GPU_LAYERS,
         )
         _llm_instance = Llama(**kwargs)
         if PROMPT_CACHE_MB > 0:
@@ -290,10 +385,14 @@ def call_llm(
     if grammar is None and json_format:
         grammar = load_grammar(GENERIC_JSON_OBJECT_GRAMMAR)
 
-    chat_messages = messages if messages is not None else [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
+    chat_messages = (
+        messages
+        if messages is not None
+        else [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+    )
 
     if LLM_BACKEND == "mlx" and not images:
         try:
@@ -366,7 +465,9 @@ def call_llm_audio(
     with open(wav_path, "rb") as f:
         audio_b64 = base64.b64encode(f.read()).decode("ascii")
 
-    LOGGER.info("llm: transcribing audio %s (%s, %d b64 chars)", wav_path, audio_format, len(audio_b64))
+    LOGGER.info(
+        "llm: transcribing audio %s (%s, %d b64 chars)", wav_path, audio_format, len(audio_b64)
+    )
 
     llm = _get_mm_llm()
     response = llm.create_chat_completion(
