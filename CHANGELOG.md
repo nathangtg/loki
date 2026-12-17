@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- (2026-12-17) Deterministic `SafetyGate` (`orchestration/src/graph/safety_gate.py`) blocking macOS session shortcuts (`Control+Cmd+Q`, `Cmd+Shift+Q`, `Cmd+Option+Esc`) and destructive shell payloads, and requiring user confirmation for close/quit shortcuts (`Cmd+Q`/`Cmd+W`), multi-line typing, risky click targets, and destructive `AXSheet`/`AXDialog` actions.
+- (2026-12-17) Native Quartz `CGEventPoster` (`orchestration/src/tools/utils/cgevent_poster.py`) with `LOKI_EVENT_TAG` stamping, **Background** mode (`AX` + `CGEventPostToPid` with WindowServer fields 91/92, Unicode typing, and verified `AXSelectedTextRange` `Cmd+A`), **Drive** mode (HID events with front-to-back window-occlusion checking), `HeldState` release on abort, and Carbon `UCKeyTranslate` keyboard-layout-aware shortcut resolution.
+- (2026-12-17) Global Double-Esc emergency kill switch and human-takeover `InputArbiter` (`KillSwitchTap`, `KillSwitchDetector`, `InputArbiter`) wired to `POST /cancel` on the orchestration server.
+- (2026-12-17) macOS 14+ `ScreenCaptureKit` service (`ScreenCaptureService`, `FrameGeometry`, `FrameGate`, `FrameHistory`, `SecureFieldRedactor`) with fail-closed password-field blackout, `POST /screen/frame` in-memory `ScreenFrameBuffer`, and optional `LOKI_VISION_FALLBACK=1` observation attachment.
+- (2026-12-17) Native macOS SwiftUI overhaul: Liquid Glass orb (`BubbleView`/`BubbleRenderer`), interactive menu-bar popover (`MenuBarPopoverView`), live `On-Device` / `Offline • Local` network badge (`NetworkStatusMonitor`), one-click `Background`/`Drive` mode switcher, interactive `SafetyConfirmPill` (Allow/Cancel), first-run permissions & server health onboarding (`OnboardingView`), click-through target highlight overlay (`ActionOverlayController`), and `LokiOrbChecks` core safety/geometry checks.
+- (2026-12-17) Instant `set_wifi` skill intent in `system_control_skill.py` (`"Turn off Wi-Fi"` / `"Turn on Wi-Fi"` via `networksetup`), `make app-stable` persistent local code-signing identity (`local-identity.sh`), `make quickstart` one-command setup, and `scripts/make_demo_gif.sh` for generating offline demo GIFs.
 - (2026-12-06) `orchestration/scripts/demo_research_notes.py` with 5 autonomous search, read, and Apple Notes demo workflows, plus `orchestration/scripts/demo_autonomous.py` and benchmarking scripts (`baseline_cloud_vlm.py`, `baseline_rpa.py`, `benchmark_models.py`, `evaluate_thesis_ablation.py`).
 - (2026-12-06) `publiccode.yml` metadata descriptor for EU and public-code catalog discoverability.
 - (2026-12-05) Adaptive UI-action speculative cascade from STT to GUI control.
@@ -19,6 +25,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- (2026-12-17) Hardened Accessibility observation and execution (`ax_locator.py`, `observe.py`, `macui_tools.py`): per-app `AXUIElementSetMessagingTimeout` (0.12s), `AXSecureTextField` value masking, transient-layer prioritization (`AXMenu`, `AXPopover`, `AXSheet`, `AXDialog`), pre-action `verify_ax_node_fresh` staleness checks, and `AXSelectedText` insertion with 200ms settling poll.
+- (2026-12-17) Refined SwiftUI design system (`LokiDesign.swift`, `ExpandedCardView.swift`, `BubbleView.swift`) to a neutral monochrome Liquid Glass aesthetic, removing purple/blue gradients.
+- (2026-12-17) Overhauled `README.md` with local-first positioning, comparison table, native macOS latency benchmarks, and `make quickstart` instructions.
 - (2026-12-05) Separated and modularized the inference engine (`llama.cpp` / `mlx`) and optimized inference configuration.
 - (2026-12-05) Disabled OCR fallback in the observation pipeline.
 - (2026-12-03) Refactored runner, knowledge modules (`src/knowledge`), skill intent matchers, agent module naming, and node/prompt helpers for readability and cycle-free imports.
@@ -29,6 +38,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- (2026-12-17) Fixed `window_capture.py` `downscale_to_logical` scaling on mixed-DPI multi-display and non-fullscreen windows, and added `redact_secure_fields` password blackout.
+- (2026-12-17) Fixed `make interface` and `make dev` failing with `multiple executable products available` by targeting `swift run LokiOrb` explicitly.
+- (2026-12-17) Fixed expanded chat open/close transition glitches by resizing `FloatingOrbPanel` synchronously before expanding and removing `.matchedGeometryEffect` across window resizes.
+- (2026-12-17) Fixed Linux CI test compatibility in `test_pipeline_components.py` and `test_reason_finish.py` after `_format_locator_elements` and `CGEventPoster` updates.
 - (2026-12-05) Calendar capability handling for error `21171` from AppleScript/AXScript, plus Ruff lint and MLX constraint fixes.
 - (2026-12-03) Spotify generic query handling.
 - (2026-12-03) `scripts/calibrate.py` and `mapper_tools.py` now share `orchestration/data/calibration.json`, so a saved calibration takes effect. A `calibration.json` left next to the script by an earlier run is not read; run the script again.
