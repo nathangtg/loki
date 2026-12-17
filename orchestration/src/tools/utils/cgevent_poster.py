@@ -149,7 +149,89 @@ def find_blocking_window(
     )
 
 
-def resolve_key_combo(combo: str) -> tuple[int | None, int]:
+def _carbon_keycode_for_char(ch: str) -> int | None:
+    """Resolve a single ASCII character to its virtual keycode on the active macOS keyboard layout
+    via Carbon's TISCopyCurrentKeyboardLayoutInputSource + UCKeyTranslate.
+
+    Falls back to None when off macOS or if Carbon APIs are unavailable.
+    """
+    if platform.system() != "Darwin" or len(ch) != 1:
+        return None
+    try:
+        import ctypes
+        import ctypes.util
+
+        carbon_path = ctypes.util.find_library("Carbon")
+        cf_path = ctypes.util.find_library("CoreFoundation")
+        if not carbon_path or not cf_path:
+            return None
+
+        carbon = ctypes.CDLL(carbon_path)
+        cf = ctypes.CDLL(cf_path)
+
+        carbon.TISCopyCurrentKeyboardLayoutInputSource.restype = ctypes.c_void_p
+        carbon.TISGetInputSourceProperty.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        carbon.TISGetInputSourceProperty.restype = ctypes.c_void_p
+        cf.CFDataGetBytePtr.argtypes = [ctypes.c_void_p]
+        cf.CFDataGetBytePtr.restype = ctypes.c_void_p
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        source = carbon.TISCopyCurrentKeyboardLayoutInputSource()
+        if not source:
+            return None
+        try:
+            key_ptr = ctypes.c_void_p.in_dll(carbon, "kTISPropertyUnicodeKeyLayoutData")
+            layout_data = carbon.TISGetInputSourceProperty(source, key_ptr)
+            if not layout_data:
+                return None
+            layout_ptr = cf.CFDataGetBytePtr(layout_data)
+            if not layout_ptr:
+                return None
+
+            carbon.LMGetKbdType.restype = ctypes.c_uint32
+            kbd_type = carbon.LMGetKbdType()
+            carbon.UCKeyTranslate.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_uint16,
+                ctypes.c_uint16,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_uint32),
+                ctypes.c_size_t,
+                ctypes.POINTER(ctypes.c_size_t),
+                ctypes.POINTER(ctypes.c_uint16),
+            ]
+            carbon.UCKeyTranslate.restype = ctypes.c_int32
+
+            target = ch.lower()
+            chars_buf = (ctypes.c_uint16 * 4)()
+            for code in range(128):
+                dead_state = ctypes.c_uint32(0)
+                actual_len = ctypes.c_size_t(0)
+                status = carbon.UCKeyTranslate(
+                    layout_ptr,
+                    code,
+                    0,  # kUCKeyActionDown
+                    0,  # no modifiers
+                    kbd_type,
+                    1,  # kUCKeyTranslateNoDeadKeysBit
+                    ctypes.byref(dead_state),
+                    4,
+                    ctypes.byref(actual_len),
+                    chars_buf,
+                )
+                if status == 0 and actual_len.value == 1:
+                    if chr(chars_buf[0]).lower() == target:
+                        return code
+            return None
+        finally:
+            cf.CFRelease(source)
+    except Exception:
+        return None
+
+
+def resolve_key_combo(combo: str, *, use_layout: bool = True) -> tuple[int | None, int]:
     """Parse a combo string like 'cmd+shift+t' into (virtual_keycode, flags_mask)."""
     parts = [p.strip().lower() for p in re.split(r"[+\s]+", combo or "") if p.strip()]
     flags = 0
@@ -157,9 +239,62 @@ def resolve_key_combo(combo: str) -> tuple[int | None, int]:
     for part in parts:
         if part in _MOD_FLAGS:
             flags |= _MOD_FLAGS[part]
+        elif len(part) == 1 and use_layout:
+            mapped = _carbon_keycode_for_char(part)
+            keycode = mapped if mapped is not None else _KEY_CODES.get(part)
         elif part in _KEY_CODES:
             keycode = _KEY_CODES[part]
     return keycode, flags
+
+
+def ax_select_all_focused(pid: int) -> tuple[bool, str]:
+    """Verify and perform Cmd+A via AXSelectedTextRange in background mode.
+
+    Background apps often ignore synthetic Cmd+A keystrokes. Setting and reading back
+    AXSelectedTextRange guarantees the full text is selected before a subsequent type.
+    """
+    if platform.system() != "Darwin" or not pid:
+        return False, "unsupported"
+    try:
+        import ApplicationServices as _AS
+        from CoreFoundation import CFRange
+
+        ax_app = _AS.AXUIElementCreateApplication(int(pid))
+        if ax_app is None:
+            return False, "no_app"
+        err, focused = _AS.AXUIElementCopyAttributeValue(ax_app, "AXFocusedUIElement", None)
+        if err != 0 or focused is None:
+            return False, "no_focused_element"
+
+        err_r, role = _AS.AXUIElementCopyAttributeValue(focused, "AXRole", None)
+        err_sr, subrole = _AS.AXUIElementCopyAttributeValue(focused, "AXSubrole", None)
+        if (err_r == 0 and role == "AXSecureTextField") or (err_sr == 0 and subrole == "AXSecureTextField"):
+            return False, "secure_field"
+        if role not in ("AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"):
+            return False, "not_text_field"
+
+        err_v, val = _AS.AXUIElementCopyAttributeValue(focused, "AXValue", None)
+        if err_v != 0 or not isinstance(val, str):
+            return False, "unreadable_value"
+
+        utf16_len = len(val.encode("utf-16-le")) // 2
+        desired = CFRange(0, utf16_len)
+        ax_range = _AS.AXValueCreate(_AS.kAXValueCFRangeType, desired)
+        if ax_range is None:
+            return False, "range_create_failed"
+        set_err = _AS.AXUIElementSetAttributeValue(focused, "AXSelectedTextRange", ax_range)
+        if set_err != 0:
+            return False, "range_not_settable"
+
+        err_chk, live_range_val = _AS.AXUIElementCopyAttributeValue(focused, "AXSelectedTextRange", None)
+        if err_chk != 0 or live_range_val is None:
+            return False, "selection_unverified"
+        ok_extract, live_range = _AS.AXValueGetValue(live_range_val, _AS.kAXValueCFRangeType, None)
+        if not ok_extract or live_range.location != 0 or live_range.length != utf16_len:
+            return False, "selection_unverified"
+        return True, "ax-select-all"
+    except Exception as exc:
+        return False, str(exc)
 
 
 def list_on_screen_windows() -> list[WindowEntry]:
@@ -356,6 +491,13 @@ class CGEventPoster:
             return PostResult(False, "none", error=f"Unsupported key combo: {combo!r}")
 
         active_mode = mode or execution_mode()
+        if active_mode == "background" and target_pid:
+            parts = {p.strip().lower() for p in re.split(r"[+\s]+", combo or "") if p.strip()}
+            if parts in ({"cmd", "a"}, {"command", "a"}):
+                ok_sel, via_sel = ax_select_all_focused(target_pid)
+                if ok_sel:
+                    return PostResult(True, via_sel, message=f"Selected all via {via_sel}")
+
         try:
             import Quartz
 
