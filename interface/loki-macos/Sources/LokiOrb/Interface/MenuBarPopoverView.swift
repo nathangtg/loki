@@ -1,13 +1,17 @@
 import AppKit
 import SwiftUI
 
+private final class PopoverDraft: ObservableObject {
+    @Published var text: String = ""
+}
+
 /// Native menu-bar popover (left-click on the LOKI menu-bar icon):
 /// Quick ask field, Background/Drive mode switch, live step timeline, and safety controls.
 struct MenuBarPopoverView: View {
     @ObservedObject var controller: LokiController
     let onClose: () -> Void
 
-    @State private var draft: String = ""
+    @StateObject private var draft = PopoverDraft()
 
     private var recentSteps: [ChatMessage] {
         Array(controller.messages.filter { $0.role == .activity }.suffix(4))
@@ -44,7 +48,7 @@ struct MenuBarPopoverView: View {
 
             // Quick ask input + voice button
             HStack(spacing: 8) {
-                TextField("Ask Loki anything… (⌘⇧Space)", text: $draft)
+                TextField("Ask Loki anything… (⌘⇧Space)", text: $draft.text)
                     .textFieldStyle(.plain)
                     .font(LokiDesign.Typography.body)
                     .padding(.horizontal, 10)
@@ -170,9 +174,9 @@ struct MenuBarPopoverView: View {
     }
 
     private func sendDraft() {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        draft = ""
+        draft.text = ""
         controller.submitCommand(trimmed)
     }
 }
