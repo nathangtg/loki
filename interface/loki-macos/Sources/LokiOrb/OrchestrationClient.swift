@@ -151,4 +151,30 @@ final class OrchestrationClient {
         req.timeoutInterval = 2
         session.dataTask(with: req).resume()
     }
+
+    func uploadScreenFrame(_ frame: CapturedScreenFrame) async {
+        var req = URLRequest(url: baseURL.appendingPathComponent("screen/frame"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 3
+        let payload: [String: Any] = [
+            "seq": frame.seq,
+            "ts": frame.ts,
+            "width": frame.width,
+            "height": frame.height,
+            "changed_rect": frame.changedRect,
+            "display": [
+                "id": frame.display.id,
+                "x": frame.display.x,
+                "y": frame.display.y,
+                "width_pt": frame.display.widthPt,
+                "height_pt": frame.display.heightPt,
+                "scale": frame.display.scale,
+            ],
+            "jpeg_b64": frame.jpeg.base64EncodedString(),
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        req.httpBody = body
+        _ = try? await session.data(for: req)
+    }
 }

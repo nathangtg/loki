@@ -36,6 +36,10 @@ if BUILD_NUMBER="$(git -C "$PKG_DIR" rev-list --count HEAD 2>/dev/null)" && [ -n
 fi
 
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
-codesign --force --deep --sign "$IDENTITY" "$APP"
+if [ -n "${CODESIGN_KEYCHAIN:-}" ]; then
+    codesign --force --deep --keychain "$CODESIGN_KEYCHAIN" --sign "$IDENTITY" "$APP"
+else
+    codesign --force --deep --sign "$IDENTITY" "$APP"
+fi
 
 echo "$APP"

@@ -21,6 +21,7 @@ from src.server.config import (
     job_done_events,
 )
 from src.server.pipeline import run_pipeline_async, stop_system_speech
+from src.server.screen_buffer import get_screen_buffer
 from src.tools.utils.cgevent_poster import get_poster
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
@@ -129,6 +130,8 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._respond(200, {"status": "ok"})
         if path == "/cancel":
             return self._handle_cancel()
+        if path == "/screen/frame":
+            return self._handle_screen_frame()
         if path.startswith("/reply/"):
             return self._handle_reply()
         if path == "/voice/session":
@@ -195,6 +198,24 @@ class LokiHandler(BaseHTTPRequestHandler):
                     ask_ev.set()
         LOGGER.info("Cancel requested via HTTP (signalled %d active job(s))", cancelled)
         self._respond(200, {"status": "ok", "cancelled": cancelled})
+
+    def _handle_screen_frame(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 8 * 1024 * 1024:
+                self._respond(400, {"status": "error", "message": "Invalid frame payload size"})
+                return
+            body = json.loads(self.rfile.read(length))
+        except Exception:
+            self._respond(400, {"status": "error", "message": "Invalid JSON"})
+            return
+
+        if not isinstance(body, dict) or not body.get("jpeg_b64"):
+            self._respond(400, {"status": "error", "message": "Missing jpeg_b64"})
+            return
+
+        frame = get_screen_buffer().push(body)
+        self._respond(200, {"status": "ok", "seq": frame.seq})
 
     def _handle_assist_audio(self):
         content_type = self.headers.get("Content-Type", "")
