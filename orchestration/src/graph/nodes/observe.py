@@ -12,10 +12,11 @@ from src.tools.utils.safari import read_safari_front_document, read_safari_front
 from src.tools.utils.chromium_cdp import get_cdp_ax_elements, get_osascript_elements, get_chromium_app_info
 from src.tools.utils.constants import SCREENSHOTS_DIR
 from src.tools.utils.ocr import latest_screenshot, run_ocr
-from src.tools.utils.window_capture import capture_focused_window
+from src.tools.utils.window_capture import capture_focused_window, get_latest_frame_b64
 
 LOGGER = logging.getLogger(__name__)
 OCR_FALLBACK_ENABLED = os.getenv("LOKI_OCR_FALLBACK", "0") in ("1", "true", "True")
+VISION_FALLBACK_ENABLED = os.getenv("LOKI_VISION_FALLBACK", "0") in ("1", "true", "True")
 
 _MIN_NATIVE_ELEMENTS = 8
 _PAGE_TEXT_LINES = 30
@@ -102,6 +103,14 @@ def observe_node(state: LokiState) -> dict[str, Any]:
         updates["_element_coords_map"] = coords_map
     if snapshots_map:
         updates["_element_snapshots"] = snapshots_map
+
+    if VISION_FALLBACK_ENABLED:
+        no_ui_delta = updates.get("ui_delta_summary", "").startswith("0 structural")
+        sparse_ax = len(locator_map) < _MIN_NATIVE_ELEMENTS
+        if sparse_ax or no_ui_delta:
+            frame_b64 = get_latest_frame_b64(max_age_s=5.0)
+            if frame_b64:
+                updates["screenshot_b64"] = frame_b64
     return updates
 
 
