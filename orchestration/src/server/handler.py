@@ -16,6 +16,7 @@ from src.server.config import (
     get_stt_engine,
     jobs,
     jobs_lock,
+    job_cancel_events,
     job_events,
     job_done_events,
 )
@@ -91,8 +92,10 @@ def _stt_metrics_payload(metrics: Any) -> dict[str, Any]:
 
 def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: dict[str, Any], label: str) -> str:
     job_id = str(uuid.uuid4())
+    cancel_ev = threading.Event()
     with jobs_lock:
         job_done_events[job_id] = threading.Event()
+        job_cancel_events[job_id] = cancel_ev
         jobs[job_id] = {
             "status": "running",
             "result": None,
@@ -123,6 +126,8 @@ class LokiHandler(BaseHTTPRequestHandler):
         if path == "/tts/stop":
             stop_system_speech()
             return self._respond(200, {"status": "ok"})
+        if path == "/cancel":
+            return self._handle_cancel()
         if path.startswith("/reply/"):
             return self._handle_reply()
         if path == "/voice/session":
@@ -171,6 +176,23 @@ class LokiHandler(BaseHTTPRequestHandler):
         job_id = _start_job(command, [], {"client_handles_tts": _client_wants_tts(self.headers)}, "job")
 
         self._respond(202, {"status": "accepted", "job_id": job_id})
+
+    def _handle_cancel(self):
+        stop_system_speech()
+        cancelled = 0
+        with jobs_lock:
+            for job_id, ev in list(job_cancel_events.items()):
+                if not ev.is_set():
+                    ev.set()
+                    cancelled += 1
+                ask_ev = job_events.get(job_id)
+                if ask_ev is not None:
+                    job = jobs.get(job_id)
+                    if job is not None:
+                        job["answer"] = ""
+                    ask_ev.set()
+        LOGGER.info("Cancel requested via HTTP (signalled %d active job(s))", cancelled)
+        self._respond(200, {"status": "ok", "cancelled": cancelled})
 
     def _handle_assist_audio(self):
         content_type = self.headers.get("Content-Type", "")

@@ -27,9 +27,10 @@ def run_graph(
     on_step: Callable[..., Any] | None = None,
     on_message: Callable[..., Any] | None = None,
     ask_user: Callable[..., Any] | None = None,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     with telemetry.run(goal):
-        return _run(goal, on_step, on_message, ask_user)
+        return _run(goal, on_step, on_message, ask_user, cancel_event)
 
 
 def _run(
@@ -37,9 +38,13 @@ def _run(
     on_step: Callable[..., Any] | None,
     on_message: Callable[..., Any] | None,
     ask_user: Callable[..., Any] | None,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     memory = SessionMemory()
     memory.record_command(goal)
+
+    if cancel_event is not None and cancel_event.is_set():
+        return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
 
     macro_message = _replay_known_macro(goal, on_step)
     if macro_message is not None:
@@ -50,13 +55,22 @@ def _run(
     replay_history = _replay_login_if_known(goal, memory, on_step)
 
     final = graph.invoke(
-        _initial_state(goal, on_step, on_message, ask_user, apps, replay_history, memory.get_state_only()),
+        _initial_state(
+            goal,
+            on_step,
+            on_message,
+            ask_user,
+            apps,
+            replay_history,
+            memory.get_state_only(),
+            cancel_event=cancel_event,
+        ),
         config={"recursion_limit": RECURSION_LIMIT},
     )
     _record_outcome(goal, memory, final)
 
     return {
-        "status": "ok",
+        "status": "cancelled" if (cancel_event is not None and cancel_event.is_set()) else "ok",
         "message": final.get("result", ""),
         "turns": final.get("turn", 0),
     }
@@ -128,12 +142,14 @@ def _initial_state(
     installed_apps: list[str],
     history: list[dict[str, Any]],
     session_context: str,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     return {
         "goal": goal,
         "on_step": on_step,
         "on_message": on_message,
         "ask_user": ask_user,
+        "cancel_event": cancel_event,
         "turn": 0,
         "history": history,
         "plan": [],

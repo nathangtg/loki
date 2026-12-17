@@ -6,6 +6,7 @@ from typing import Any, Callable
 from src.server.config import (
     LOGGER,
     get_system_tts_adapter,
+    job_cancel_events,
     job_done_events,
     job_events,
     jobs,
@@ -54,12 +55,14 @@ def run_pipeline(
     on_step: Callable[..., Any] | None = None,
     on_message: Callable[..., Any] | None = None,
     ask_user: Callable[..., Any] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     return run_graph(
         command,
         on_step=on_step,
         on_message=on_message,
         ask_user=ask_user,
+        cancel_event=cancel_event,
     )
 
 
@@ -69,6 +72,7 @@ def run_pipeline_async(
     *,
     speak_response: bool = False,
     client_handles_tts: bool = False,
+    cancel_event: threading.Event | None = None,
 ) -> None:
     def _on_step(action: str, target: str, result: str) -> None:
         with jobs_lock:
@@ -124,12 +128,16 @@ def run_pipeline_async(
         return answer
 
     with pipeline_lock:
+        if cancel_event is None:
+            with jobs_lock:
+                cancel_event = job_cancel_events.get(job_id)
         try:
             result = run_pipeline(
                 command,
                 on_step=_on_step,
                 on_message=_on_message,
                 ask_user=_ask_user,
+                cancel_event=cancel_event,
             )
             if isinstance(result, dict):
                 raw_msg = (result.get("message") or "").strip()
@@ -143,7 +151,7 @@ def run_pipeline_async(
                 done_ev = job_done_events.get(job_id)
                 if done_ev is not None:
                     done_ev.set()
-            if speak_response and not client_handles_tts:
+            if speak_response and not client_handles_tts and not (cancel_event and cancel_event.is_set()):
                 reply_msg = (result or {}).get("message", "") or ""
                 if reply_msg.strip():
                     _speak_system_async(reply_msg, job_id, goal=command)
@@ -155,3 +163,6 @@ def run_pipeline_async(
                 done_ev = job_done_events.get(job_id)
                 if done_ev is not None:
                     done_ev.set()
+        finally:
+            with jobs_lock:
+                job_cancel_events.pop(job_id, None)
