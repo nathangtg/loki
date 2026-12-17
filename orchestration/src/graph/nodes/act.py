@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from src.graph.config import Action, HistoryEntry, LokiState
+from src.graph.safety_gate import evaluate_action, is_affirmative
 from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.safari import read_safari_front_document
-from src.tools.utils.ax_locator import activate_app, wait_for_safari_ready
+from src.tools.utils.ax_locator import activate_app, find_app_pid, wait_for_safari_ready
+from src.tools.utils.cgevent_poster import execution_mode, get_poster
 from src.skills.web_search_skill import open_in_safari
 from src.tools.macui_tools import AXLocatorClickTool, AXLocatorSetValueTool
 from src.tools.research_tools import WebSearchTool, FetchPageContentTool
@@ -77,7 +79,14 @@ def _resolve_element(index_str: str, elements: str) -> str:
     return index_str
 
 
+def _target_pid(state: LokiState) -> int | None:
+    app_name = state.get("_opened_app_name", "")
+    return find_app_pid(app_name) if app_name else None
+
+
 def _ensure_app_focused(state: LokiState) -> None:
+    if execution_mode() == "background":
+        return
     app_name = state.get("_opened_app_name", "")
     if app_name:
         activate_app(app_name)
@@ -166,15 +175,14 @@ def _handle_click(
     coords = _resolve_coords(raw_sel, state)
     if coords is not None:
         cx, cy, label = coords
-        try:
-            import pyautogui
-
-            pyautogui.click(cx, cy)
+        post_res = get_poster().click(cx, cy, target_pid=_target_pid(state))
+        if post_res.ok:
             if (state.get("_opened_app_name") or "").lower() == "safari":
                 wait_for_safari_ready(timeout=1.2)
-            return f"Clicked '{label}' at ({cx},{cy})"
-        except Exception as exc:
-            LOGGER.debug("act: coordinate click fallback failed: %s", exc)
+            return f"Clicked '{label}' at ({cx},{cy}) ({post_res.via})"
+        if post_res.error.startswith("off_target_window"):
+            return f"Error: {post_res.error}"
+        LOGGER.debug("act: Quartz click fallback failed (%s), trying AX label", post_res.error)
 
     res = AXLocatorClickTool()._run(selector)
     if "Error" not in res and "no element found" not in res:
@@ -266,24 +274,30 @@ def _handle_type_text(
         else:
             coords = _resolve_coords(raw_sel, state)
             if coords is not None:
-                try:
-                    import pyautogui
-
-                    pyautogui.click(coords[0], coords[1])
-                    time.sleep(0.2)
-                except Exception:
-                    pass
+                post_res = get_poster().click(coords[0], coords[1], target_pid=_target_pid(state))
+                if post_res.ok:
+                    time.sleep(0.15)
             else:
                 AXLocatorClickTool()._run(target_loc)
                 time.sleep(0.15)
     if not res:
-        res = nt["type"]._run(text)
+        type_tool = nt["type"]
+        pid = _target_pid(state)
+        if hasattr(type_tool, "run_for_pid"):
+            res = type_tool.run_for_pid(text, target_pid=pid)
+        else:
+            res = type_tool._run(text)
     if is_secret and text and text != "{{password}}":
         res = res.replace(text, "••••••••")
     step_and_goal = f"{state.get('goal', '')} {' '.join(state.get('plan', []))}".lower()
     if "Error" not in res and any(w in step_and_goal for w in ("search", "look up", "find", "google")):
         time.sleep(0.15)
-        nt["key_combo"]._run("return")
+        key_tool = nt["key_combo"]
+        pid = _target_pid(state)
+        if hasattr(key_tool, "run_for_pid"):
+            key_tool.run_for_pid("return", target_pid=pid)
+        else:
+            key_tool._run("return")
         res += " and pressed return"
     return res
 
@@ -393,7 +407,12 @@ def _handle_key_combo(decision: Action, state: LokiState, nt: dict[str, Any]) ->
     combo = decision.get("combo", "")
     if not state.get("current_url"):
         _ensure_app_focused(state)
-    result = nt["key_combo"]._run(combo)
+    key_tool = nt["key_combo"]
+    pid = _target_pid(state)
+    if hasattr(key_tool, "run_for_pid"):
+        result = key_tool.run_for_pid(combo, target_pid=pid)
+    else:
+        result = key_tool._run(combo)
     time.sleep(0.3)
     return result
 
@@ -435,7 +454,12 @@ def _handle_open_app(decision: Action, state: LokiState, updates: dict[str, Any]
 
 
 def _handle_scroll(decision: Action, state: LokiState, nt: dict[str, Any]) -> str:
-    return nt["scroll"]._run(decision.get("direction", "down"))
+    scroll_tool = nt["scroll"]
+    direction = decision.get("direction", "down")
+    pid = _target_pid(state)
+    if hasattr(scroll_tool, "run_for_pid"):
+        return scroll_tool.run_for_pid(direction, target_pid=pid)
+    return scroll_tool._run(direction)
 
 
 def _handle_ask_user(decision: Action, state: LokiState, updates: dict[str, Any]) -> str:
@@ -541,7 +565,55 @@ def _record_and_notify(state: LokiState, action: str, target: str, result: Any) 
             pass
 
 
+def _resolve_snapshot(index_str: str, state: LokiState) -> dict[str, Any] | None:
+    idx = index_str.strip().strip("[]")
+    if not idx.isdigit():
+        return None
+    snapshots = state.get("_element_snapshots") or {}
+    key = str(int(idx))
+    snap = snapshots.get(key) or snapshots.get(f"{int(idx):02d}") or snapshots.get(idx)
+    return snap if isinstance(snap, dict) else None
+
+
+def _check_safety_gate(action: str, decision: Action, state: LokiState) -> str | None:
+    raw_sel = str(decision.get("selector") or decision.get("target") or "")
+    resolved_label = _resolve_element(raw_sel, state.get("screen_elements", "")) if action == "click" else ""
+    snapshot = _resolve_snapshot(raw_sel, state) if action == "click" else None
+    verdict = evaluate_action(
+        action,
+        dict(decision),
+        resolved_label=resolved_label,
+        element_snapshot=snapshot,
+    )
+    if verdict.decision == "allow":
+        return None
+    if verdict.decision == "deny":
+        LOGGER.warning("safety_gate denied %s: %s", action, verdict.reason)
+        return f"Blocked by safety gate: {verdict.reason}"
+
+    ask_fn = state.get("ask_user")
+    if ask_fn is None:
+        LOGGER.warning("safety_gate requires confirmation for %s (no interactive ask_user): %s", action, verdict.reason)
+        return f"Blocked by safety gate (confirmation required): {verdict.reason}"
+
+    answer = ask_fn(verdict.prompt or f"Confirm {action}? (yes/no)")
+    if is_affirmative(str(answer or "")):
+        LOGGER.info("safety_gate confirmed by user for %s", action)
+        return None
+
+    LOGGER.info("safety_gate declined by user for %s: %s", action, verdict.reason)
+    return f"Cancelled by user: {verdict.reason}"
+
+
 def act_node(state: LokiState) -> dict[str, Any]:
+    cancel_ev = state.get("cancel_event")
+    if cancel_ev is not None and cancel_ev.is_set():
+        return {
+            "done": True,
+            "error": "Cancelled by user",
+            "result": "Cancelled by user.",
+        }
+
     decision = state.get("next_action", {})
     action = decision.get("action", "done")
     history = list(state.get("history", []))
@@ -550,6 +622,14 @@ def act_node(state: LokiState) -> dict[str, Any]:
 
     LOGGER.info("act: %s", decision)
     updates: dict[str, Any] = {}
+
+    blocked_msg = _check_safety_gate(action, decision, state)
+    if blocked_msg is not None:
+        entry, target = _history_entry(action, decision, blocked_msg)
+        history.append(entry)
+        _record_and_notify(state, action, target, blocked_msg)
+        updates["history"] = history
+        return updates
 
     try:
         result, is_blocked = _dispatch(action, decision, state, updates, bt, nt)

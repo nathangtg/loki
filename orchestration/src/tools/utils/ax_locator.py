@@ -30,8 +30,13 @@ class AXNode:
     _ax_ref: Any = field(default=None, repr=False)
 
     @property
+    def is_secure(self) -> bool:
+        return self.role == "AXSecureTextField" or self.subrole == "AXSecureTextField"
+
+    @property
     def label(self) -> str:
-        return self.title or self.description or self.value or ""
+        val = "" if self.is_secure else self.value
+        return self.title or self.description or val or ""
 
     @property
     def center(self) -> tuple[int, int] | None:
@@ -76,6 +81,38 @@ class AXNode:
             hops += 1
         return ""
 
+    def transient_layer(self) -> tuple[str, str]:
+        """Return (layer_name, dialog_text) if this node sits inside an open menu,
+        popover, sheet, or dialog; otherwise ("", "")."""
+        curr: AXNode | None = self
+        hops = 0
+        layer = ""
+        dialog_node: AXNode | None = None
+        while curr is not None and hops < 16:
+            role = curr.role
+            subrole = curr.subrole
+            if not layer:
+                if role == "AXMenu":
+                    layer = "menu"
+                elif role == "AXPopover":
+                    layer = "popover"
+                elif role == "AXSheet":
+                    layer = "sheet"
+                elif role == "AXDialog" or subrole in _DIALOG_SUBROLES:
+                    layer = "dialog"
+            if dialog_node is None and (role in ("AXSheet", "AXDialog") or subrole in _DIALOG_SUBROLES):
+                dialog_node = curr
+            if role in ("AXWindow", "AXApplication"):
+                break
+            curr = curr.parent
+            hops += 1
+
+        if not layer:
+            return "", ""
+        if dialog_node is None:
+            return layer, ""
+        return layer, _collect_dialog_text(dialog_node)
+
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {
             "locator": self.locator_path,
@@ -85,6 +122,11 @@ class AXNode:
         container = self.container_label()
         if container:
             result["container"] = container
+        layer, dialog_text = self.transient_layer()
+        if layer:
+            result["layer"] = layer
+        if dialog_text:
+            result["dialog_text"] = dialog_text
         if self.identifier:
             result["identifier"] = self.identifier
         if self.center:
@@ -94,6 +136,40 @@ class AXNode:
         result["enabled"] = self.enabled
         result["interactable"] = self.role in _INTERACTABLE_ROLES
         return result
+
+
+_DIALOG_SUBROLES: frozenset[str] = frozenset(
+    {
+        "AXDialog",
+        "AXSystemDialog",
+        "AXApplicationDialog",
+        "AXApplicationAlertDialog",
+    }
+)
+
+
+def _collect_dialog_text(root: AXNode, max_nodes: int = 80, limit: int = 200) -> str:
+    parts: list[str] = []
+    seen_text: set[str] = set()
+    head = (root.title or root.description or "").strip()
+    if head:
+        parts.append(head)
+        seen_text.add(head)
+
+    stack = list(reversed(root.children))
+    visited = 0
+    while stack and visited < max_nodes:
+        node = stack.pop()
+        visited += 1
+        if node.is_secure:
+            continue
+        if node.role == "AXStaticText" and node.value:
+            clean = " ".join(node.value.split())
+            if clean and clean not in seen_text:
+                parts.append(clean)
+                seen_text.add(clean)
+        stack.extend(reversed(node.children))
+    return " ".join(parts)[:limit]
 
 
 _INTERACTABLE_ROLES: frozenset[str] = frozenset(
@@ -350,6 +426,13 @@ def build_locator_tree(
     if ax_app is None:
         return None
 
+    try:
+        set_timeout = getattr(_AS, "AXUIElementSetMessagingTimeout", None)
+        if set_timeout is not None:
+            set_timeout(ax_app, 0.12)
+    except Exception:
+        pass
+
     if pid is not None and int(pid) not in _MANUAL_AX_PIDS:
         enable_manual_accessibility(int(pid))
 
@@ -484,8 +567,10 @@ def _build_node(
         size = _extract_size(element)
         children_raw = ax_attr(element, "AXChildren")
 
-    value_str = str(value) if isinstance(value, str) else ""
     role_str = role if isinstance(role, str) else str(role)
+    subrole_str = subrole if isinstance(subrole, str) else ""
+    is_secure = role_str == "AXSecureTextField" or subrole_str == "AXSecureTextField"
+    value_str = "" if is_secure else (str(value) if isinstance(value, str) else "")
     is_focused = bool(focused) if focused is not None else False
 
     node = AXNode(
@@ -497,7 +582,7 @@ def _build_node(
         role_description=role_desc if isinstance(role_desc, str) else "",
         position=position,
         size=size,
-        subrole=subrole if isinstance(subrole, str) else "",
+        subrole=subrole_str,
         enabled=bool(enabled) if enabled is not None else True,
         focused=is_focused,
         _ax_ref=element,
@@ -669,3 +754,38 @@ def snapshot(pid: int | None = None) -> list[dict[str, Any]]:
     if tree is None:
         return []
     return get_all_locators(tree)
+
+
+def verify_ax_node_fresh(node: AXNode, *, tolerance_pt: float = 2.0) -> str | None:
+    """Re-read live AX attributes of a cached node before acting on it.
+
+    Returns a short staleness reason string if the element disappeared, became
+    disabled, changed role, or moved beyond ``tolerance_pt`` points; else None.
+    """
+    ref = node._ax_ref
+    if ref is None:
+        return None
+    live = ax_attrs_batch(ref, ("AXRole", "AXEnabled", "AXPosition", "AXSize"))
+    live_role = live.get("AXRole")
+    if not live_role:
+        return "element gone"
+    if str(live_role) != node.role:
+        return f"role changed ({node.role} -> {live_role})"
+    live_enabled = live.get("AXEnabled")
+    if live_enabled is not None and not bool(live_enabled):
+        return "element disabled"
+    live_pos = _parse_pos_val(live.get("AXPosition"))
+    live_size = _parse_size_val(live.get("AXSize"))
+    if node.position and live_pos:
+        if (
+            abs(live_pos[0] - node.position[0]) > tolerance_pt
+            or abs(live_pos[1] - node.position[1]) > tolerance_pt
+        ):
+            return "position moved"
+    if node.size and live_size:
+        if (
+            abs(live_size[0] - node.size[0]) > tolerance_pt
+            or abs(live_size[1] - node.size[1]) > tolerance_pt
+        ):
+            return "size changed"
+    return None

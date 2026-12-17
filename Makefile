@@ -11,7 +11,7 @@ LLM_FILES  ?= gemma-4-E2B-it-Q4_K_M.gguf mmproj-BF16.gguf
 UV := uv run --frozen --project $(ORCH_DIR)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup login models llm tts stt embeddings verify test lint build server interface app open-app dev
+.PHONY: help setup login models llm tts stt embeddings verify test lint build server interface app app-stable open-app dev
 
 help:
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -57,6 +57,10 @@ interface: ## Build and run the macOS app (uses PORT)
 
 app: ## Build Loki.app into interface/loki-macos/.build/Loki.app
 	$(INTERFACE_DIR)/scripts/bundle.sh
+
+app-stable: ## Build Loki.app signed with a persistent local identity (keeps TCC permissions across rebuilds)
+	@IDENTITY="$$($(INTERFACE_DIR)/scripts/local-identity.sh)"; \
+	CODESIGN_IDENTITY="$$IDENTITY" CODESIGN_KEYCHAIN="$${LOKI_DEV_KEYCHAIN:-$$HOME/Library/Keychains/loki-dev.keychain-db}" $(INTERFACE_DIR)/scripts/bundle.sh
 
 open-app: app ## Build Loki.app and open it
 	open $(INTERFACE_DIR)/.build/Loki.app

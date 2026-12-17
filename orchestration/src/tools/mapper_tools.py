@@ -125,6 +125,14 @@ class ClickCoordinatesTool(BaseTool):
             except (TypeError, ValueError):
                 return "Error: 'width' and 'height' must be integers."
 
+        if platform.system() == "Darwin":
+            from src.tools.utils.cgevent_poster import get_poster
+
+            post_res = get_poster().click(x, y)
+            if post_res.ok:
+                return f"Clicked at ({x}, {y}) via {post_res.via}."
+            return f"Error clicking at ({x}, {y}): {post_res.error}"
+
         try:
             import pyautogui
         except ImportError:

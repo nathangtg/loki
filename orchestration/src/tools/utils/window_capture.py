@@ -63,39 +63,110 @@ def _get_frontmost_window_info() -> dict[str, Any] | None:
     return None
 
 
-def downscale_to_logical(path: Path) -> float:
+def downscale_to_logical(
+    path: Path,
+    *,
+    window_w: float | None = None,
+    max_edge: int = 1280,
+) -> float:
+    """Downscale a captured window image to logical points (or cap long edge at ``max_edge``).
+
+    Uses the window's own logical width (``window_w``) when provided so mixed-DPI
+    multi-display setups and non-fullscreen windows scale accurately instead of
+    dividing by the main display width.
+    """
     try:
-        import pyautogui
         from PIL import Image
 
-        logical_w, _ = pyautogui.size()
         with Image.open(path) as img:
             physical_w, physical_h = img.size
 
-        if physical_w <= logical_w * 1.5:
+        scale = 1.0
+        if window_w and window_w > 0 and physical_w > window_w * 1.1:
+            scale = physical_w / float(window_w)
+            target_w = max(1, round(physical_w / scale))
+            target_h = max(1, round(physical_h / scale))
+        else:
+            target_w, target_h = physical_w, physical_h
+
+        longest = max(target_w, target_h)
+        if max_edge > 0 and longest > max_edge:
+            k = max_edge / float(longest)
+            target_w = max(1, round(target_w * k))
+            target_h = max(1, round(target_h * k))
+            scale = physical_w / float(target_w)
+
+        if target_w == physical_w and target_h == physical_h:
             return 1.0
 
-        scale = physical_w / logical_w
-        new_w = round(physical_w / scale)
-        new_h = round(physical_h / scale)
-
         with Image.open(path) as img:
-            resized = img.resize((new_w, new_h), Image.LANCZOS)
+            resized = img.resize((target_w, target_h), Image.LANCZOS)
             resized.save(path)
 
         logger.debug(
-            "Downscaled %s from %dx%d → %dx%d (%.1f×)",
+            "Downscaled %s from %dx%d → %dx%d (%.2f×)",
             path.name,
             physical_w,
             physical_h,
-            new_w,
-            new_h,
+            target_w,
+            target_h,
             scale,
         )
         return scale
     except Exception as exc:
         logger.debug("Downscale failed, keeping original: %s", exc)
         return 1.0
+
+
+def redact_secure_fields(
+    path: Path,
+    *,
+    window_x: float,
+    window_y: float,
+    window_w: float,
+    window_h: float,
+    secure_rects: list[tuple[float, float, float, float]],
+    margin_px: int = 2,
+) -> int:
+    """Black out password-field rectangles (Quartz global points) on the saved image."""
+    if not secure_rects or window_w <= 0 or window_h <= 0:
+        return 0
+    try:
+        from PIL import Image, ImageDraw
+
+        with Image.open(path) as img:
+            img_w, img_h = img.size
+            sx = img_w / float(window_w)
+            sy = img_h / float(window_h)
+            draw = ImageDraw.Draw(img)
+            masked = 0
+            for rx, ry, rw, rh in secure_rects:
+                if rw <= 0 or rh <= 0:
+                    continue
+                x0 = max(0, int((rx - window_x) * sx) - margin_px)
+                y0 = max(0, int((ry - window_y) * sy) - margin_px)
+                x1 = min(img_w, int((rx + rw - window_x) * sx) + margin_px)
+                y1 = min(img_h, int((ry + rh - window_y) * sy) + margin_px)
+                if x1 > x0 and y1 > y0:
+                    draw.rectangle([x0, y0, x1, y1], fill="black")
+                    masked += 1
+            if masked:
+                img.save(path)
+            return masked
+    except Exception as exc:
+        logger.debug("redact_secure_fields failed: %s", exc)
+        return 0
+
+
+def get_latest_frame_b64(*, max_age_s: float = 5.0) -> str:
+    """Return the newest redacted ScreenCaptureKit JPEG (base64) pushed by LokiOrb, or ''."""
+    try:
+        from src.server.screen_buffer import get_screen_buffer
+
+        frame = get_screen_buffer().latest(max_age_s=max_age_s)
+        return frame.jpeg_b64 if frame else ""
+    except Exception:
+        return ""
 
 
 def capture_focused_window(path: Path) -> CaptureResult | None:
@@ -120,7 +191,7 @@ def capture_focused_window(path: Path) -> CaptureResult | None:
     if not path.exists():
         return None
 
-    scale = downscale_to_logical(path)
+    scale = downscale_to_logical(path, window_w=float(info["width"]))
 
     return CaptureResult(
         path=path,
@@ -129,5 +200,5 @@ def capture_focused_window(path: Path) -> CaptureResult | None:
         window_w=int(info["width"]),
         window_h=int(info["height"]),
         is_logical=scale > 1.0,
-        scale_factor=1.0,
+        scale_factor=scale,
     )
