@@ -70,7 +70,7 @@ def test_first_match_among_route_candidates(goal, _, expected_route):
 
 def test_matchers_run_in_calendar_mail_spotify_order():
     ordered = [s.name for s in sorted((s for s in all_skills() if s.matcher), key=lambda s: s.match_order)]
-    assert ordered == ["calendar", "mail", "spotify"]
+    assert ordered == ["calendar", "mail", "spotify", "system_control"]
 
 
 def test_a_failing_matcher_is_skipped_with_a_warning(caplog):

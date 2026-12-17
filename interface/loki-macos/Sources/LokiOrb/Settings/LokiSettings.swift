@@ -86,6 +86,7 @@ final class LokiSettings: ObservableObject {
         static let executionMode = "loki.executionMode"
         static let visionFallbackEnabled = "loki.visionFallbackEnabled"
         static let safetyConfirmationsEnabled = "loki.safetyConfirmationsEnabled"
+        static let hasCompletedOnboarding = "loki.hasCompletedOnboarding"
     }
 
     private let defaults: UserDefaults
@@ -146,6 +147,11 @@ final class LokiSettings: ObservableObject {
         didSet { defaults.set(safetyConfirmationsEnabled, forKey: Key.safetyConfirmationsEnabled) }
     }
 
+    /// True once the user has dismissed the first-run permissions & health sheet.
+    @Published var hasCompletedOnboarding: Bool {
+        didSet { defaults.set(hasCompletedOnboarding, forKey: Key.hasCompletedOnboarding) }
+    }
+
     /// Why the wake word could not start or stopped, shown in Settings. Not persisted.
     @Published var wakeWordFailureReason: String?
 
@@ -178,6 +184,7 @@ final class LokiSettings: ObservableObject {
             Key.executionMode: LokiExecutionMode.background.rawValue,
             Key.visionFallbackEnabled: false,
             Key.safetyConfirmationsEnabled: true,
+            Key.hasCompletedOnboarding: false,
         ])
         wakeWordEnabled = defaults.bool(forKey: Key.wakeWordEnabled)
         executionMode =
@@ -185,6 +192,7 @@ final class LokiSettings: ObservableObject {
             ?? .background
         visionFallbackEnabled = defaults.bool(forKey: Key.visionFallbackEnabled)
         safetyConfirmationsEnabled = defaults.bool(forKey: Key.safetyConfirmationsEnabled)
+        hasCompletedOnboarding = defaults.bool(forKey: Key.hasCompletedOnboarding)
         summonOnActiveDisplay = defaults.bool(forKey: Key.summonOnActiveDisplay)
         showBubbleAtLaunch = defaults.bool(forKey: Key.showBubbleAtLaunch)
         playListeningSounds = defaults.bool(forKey: Key.playListeningSounds)

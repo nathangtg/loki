@@ -40,16 +40,25 @@ struct CompactBubbleView: View {
 
     var body: some View {
         let hovering = hover.isOn
-        return VStack(spacing: 4) {
-            if controller.phase == .confirming {
+        return VStack(spacing: 6) {
+            if let q = controller.pendingQuestion, controller.isConfirmationQuestion {
+                SafetyConfirmPill(controller: controller, question: q)
+                    .frame(maxWidth: 260)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if controller.phase == .confirming {
                 StatusCaption(phase: controller.phase, text: controller.statusLine)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 GraceCancelButton(controller: controller)
                     .keyboardShortcut(.cancelAction)
                     .transition(.opacity)
             } else if controller.phase != .idle {
-                StatusCaption(phase: controller.phase, text: controller.statusLine)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                HStack(spacing: 6) {
+                    StatusCaption(phase: controller.phase, text: controller.statusLine)
+                    if controller.isWorking {
+                        EmergencyStopPill(controller: controller)
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             ZStack {

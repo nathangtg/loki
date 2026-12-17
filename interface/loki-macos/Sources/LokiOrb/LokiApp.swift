@@ -38,6 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindowController(
         settings: settings, hotkeys: hotkeys, serverAddress: controller.serverAddress
     )
+    private lazy var onboardingWindow = OnboardingWindowController(
+        settings: settings, serverAddress: controller.serverAddress
+    )
+    private let actionOverlay = ActionOverlayController()
     private var cancellables = Set<AnyCancellable>()
     private var servicesProvider: ServicesProvider?
 
@@ -88,6 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onShowSettings = { [weak self] in
             self?.showSettings()
         }
+        controller.onShowOnboarding = { [weak self] in
+            self?.onboardingWindow.show()
+        }
 
         hotkeys.onToggleVoice = { [weak self] in
             guard let self else { return }
@@ -124,6 +131,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeRenderingVisibility()
         statusItemController = StatusItemController(controller: controller, commands: commands)
         updateRendering()
+        if !settings.hasCompletedOnboarding {
+            onboardingWindow.show()
+        }
     }
 
     // MARK: - Services
