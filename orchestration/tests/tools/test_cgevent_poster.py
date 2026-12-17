@@ -104,3 +104,26 @@ def test_background_mode_skips_activate_app_in_observe_and_act(monkeypatch):
     assert observe_mod._activate_and_get_pid("Notes") == 42
     act_mod._ensure_app_focused({"_opened_app_name": "Notes"})
     assert activated == ["Notes", "Notes"]
+
+
+def test_background_cmd_a_uses_verified_ax_select_all(monkeypatch):
+    called: list[int] = []
+    monkeypatch.setattr("src.tools.utils.cgevent_poster.platform.system", lambda: "Darwin")
+    monkeypatch.setattr(
+        "src.tools.utils.cgevent_poster.ax_select_all_focused",
+        lambda pid: (called.append(pid) or True, "ax-select-all"),
+    )
+    res = CGEventPoster().key_combo("cmd+a", target_pid=777, mode="background")
+    assert res.ok
+    assert res.via == "ax-select-all"
+    assert called == [777]
+
+
+def test_resolve_key_combo_uses_layout_mapper_when_available(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.cgevent_poster._carbon_keycode_for_char",
+        lambda ch: 12 if ch == "a" else None,  # AZERTY 'a' sits at ANSI 'q' (12)
+    )
+    code, flags = resolve_key_combo("cmd+a", use_layout=True)
+    assert code == 12
+    assert flags == 0x00100000

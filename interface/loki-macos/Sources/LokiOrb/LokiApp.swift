@@ -102,7 +102,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.commands.toggleConversation(nil)
         }
         hotkeys.registerHotkeys()
+        killSwitch.agentBusy = { [weak self] in
+            self?.controller.isWorking ?? false
+        }
+        killSwitch.takeoverEnabled = { [weak self] in
+            self?.settings.executionMode == .drive
+        }
         killSwitch.onKillSwitch = { [weak self] in
+            self?.controller.emergencyStop()
+        }
+        killSwitch.onUserTakeover = { [weak self] in
             self?.controller.emergencyStop()
         }
         killSwitch.start()

@@ -49,6 +49,23 @@ enum VoiceOverSpeechPolicy: String, CaseIterable, Identifiable {
     }
 }
 
+/// How LOKI interacts with macOS applications during UI automation.
+enum LokiExecutionMode: String, CaseIterable, Identifiable {
+    /// Uses Accessibility and per-process events so your pointer stays untouched.
+    case background
+    /// Uses real mouse and keyboard events; moving the pointer or typing takes over.
+    case drive
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .background: return "Background (pointer untouched)"
+        case .drive: return "Drive (real mouse & keyboard)"
+        }
+    }
+}
+
 /// User preferences, persisted in `UserDefaults` under a `loki.` key prefix.
 ///
 /// Unbundled (`swift run`) the defaults domain is the executable name (`LokiOrb`); inside a
@@ -66,6 +83,9 @@ final class LokiSettings: ObservableObject {
         static let summonOnActiveDisplay = "loki.summonOnActiveDisplay"
         static let panelPosition = "loki.panelPosition"
         static let wakeWordEnabled = "loki.wakeWordEnabled"
+        static let executionMode = "loki.executionMode"
+        static let visionFallbackEnabled = "loki.visionFallbackEnabled"
+        static let safetyConfirmationsEnabled = "loki.safetyConfirmationsEnabled"
     }
 
     private let defaults: UserDefaults
@@ -111,6 +131,21 @@ final class LokiSettings: ObservableObject {
         didSet { defaults.set(wakeWordEnabled, forKey: Key.wakeWordEnabled) }
     }
 
+    /// Background (AX + per-process events) or Drive (real HID events with human takeover).
+    @Published var executionMode: LokiExecutionMode {
+        didSet { defaults.set(executionMode.rawValue, forKey: Key.executionMode) }
+    }
+
+    /// Stream change-gated, password-redacted ScreenCaptureKit frames while a job is active.
+    @Published var visionFallbackEnabled: Bool {
+        didSet { defaults.set(visionFallbackEnabled, forKey: Key.visionFallbackEnabled) }
+    }
+
+    /// Ask before irreversible actions (sending, deleting, closing windows).
+    @Published var safetyConfirmationsEnabled: Bool {
+        didSet { defaults.set(safetyConfirmationsEnabled, forKey: Key.safetyConfirmationsEnabled) }
+    }
+
     /// Why the wake word could not start or stopped, shown in Settings. Not persisted.
     @Published var wakeWordFailureReason: String?
 
@@ -140,8 +175,16 @@ final class LokiSettings: ObservableObject {
             Key.spokenRepliesWithVoiceOver: VoiceOverSpeechPolicy.letVoiceOverRead.rawValue,
             Key.summonOnActiveDisplay: true,
             Key.wakeWordEnabled: false,
+            Key.executionMode: LokiExecutionMode.background.rawValue,
+            Key.visionFallbackEnabled: false,
+            Key.safetyConfirmationsEnabled: true,
         ])
         wakeWordEnabled = defaults.bool(forKey: Key.wakeWordEnabled)
+        executionMode =
+            defaults.string(forKey: Key.executionMode).flatMap(LokiExecutionMode.init(rawValue:))
+            ?? .background
+        visionFallbackEnabled = defaults.bool(forKey: Key.visionFallbackEnabled)
+        safetyConfirmationsEnabled = defaults.bool(forKey: Key.safetyConfirmationsEnabled)
         summonOnActiveDisplay = defaults.bool(forKey: Key.summonOnActiveDisplay)
         showBubbleAtLaunch = defaults.bool(forKey: Key.showBubbleAtLaunch)
         playListeningSounds = defaults.bool(forKey: Key.playListeningSounds)
