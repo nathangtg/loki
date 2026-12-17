@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from src.graph.nodes.observe import _format_locator_elements
+from src.tools.macui_tools import _did_ax_insert
+from src.tools.utils.ax_locator import AXNode, verify_ax_node_fresh
+
+
+def _make_node(
+    role: str,
+    *,
+    title: str = "",
+    value: str = "",
+    subrole: str = "",
+    position: tuple[int, int] | None = (100, 100),
+    size: tuple[int, int] | None = (80, 24),
+    enabled: bool = True,
+    parent: AXNode | None = None,
+    ax_ref: object | None = None,
+) -> AXNode:
+    node = AXNode(
+        role=role,
+        title=title,
+        description="",
+        value=value,
+        identifier="",
+        role_description="",
+        position=position,
+        size=size,
+        subrole=subrole,
+        enabled=enabled,
+        focused=False,
+        parent=parent,
+        _ax_ref=ax_ref,
+    )
+    if parent is not None:
+        parent.children.append(node)
+    return node
+
+
+def test_secure_field_never_exposes_value_in_label():
+    pw = _make_node("AXTextField", subrole="AXSecureTextField", value="s3cr3t!", title="")
+    assert pw.is_secure is True
+    assert pw.label == ""
+
+
+def test_transient_sheet_dialog_context_skips_secure_fields():
+    win = _make_node("AXWindow", title="Mail")
+    sheet = _make_node("AXSheet", title="Confirm Delete", parent=win)
+    _make_node("AXStaticText", value="Delete 'Report 12'? This cannot be undone.", parent=sheet)
+    _make_node("AXTextField", subrole="AXSecureTextField", value="topsecret", parent=sheet)
+    ok_btn = _make_node("AXButton", title="OK", parent=sheet)
+
+    layer, dialog_text = ok_btn.transient_layer()
+    assert layer == "sheet"
+    assert "Confirm Delete" in dialog_text
+    assert "Delete 'Report 12'?" in dialog_text
+    assert "topsecret" not in dialog_text
+
+
+def test_format_locator_elements_prioritizes_transient_layers_and_builds_snapshots():
+    locators = [
+        {"locator": "AXApp/AXButton[Bg]", "role": "AXButton", "label": "Background", "interactable": True, "center_x": 400, "center_y": 400},
+        {
+            "locator": "AXApp/AXSheet/AXButton[Delete]",
+            "role": "AXButton",
+            "label": "Delete",
+            "interactable": True,
+            "layer": "sheet",
+            "dialog_text": "Delete item?",
+            "center_x": 300,
+            "center_y": 200,
+        },
+    ]
+    formatted, loc_map, coords_map, snapshots = _format_locator_elements(locators)
+    lines = formatted.splitlines()
+    assert lines[0].startswith("[00]")
+    assert "Delete (in open sheet)" in lines[0]
+    assert loc_map["0"] == "AXApp/AXSheet/AXButton[Delete]"
+    assert coords_map["0"] == (300, 200, "Delete")
+    assert snapshots["0"]["layer"] == "sheet"
+    assert snapshots["0"]["dialog_text"] == "Delete item?"
+
+
+def test_verify_ax_node_fresh_detects_role_disabled_and_movement(monkeypatch):
+    node = _make_node("AXButton", title="Save", position=(100, 100), size=(60, 24), ax_ref=object())
+
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator.ax_attrs_batch",
+        lambda ref, attrs: {"AXRole": "AXButton", "AXEnabled": True, "AXPosition": "x:101 y:100", "AXSize": "w:60 h:24"},
+    )
+    assert verify_ax_node_fresh(node) is None
+
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator.ax_attrs_batch",
+        lambda ref, attrs: {"AXRole": "AXButton", "AXEnabled": False, "AXPosition": "x:100 y:100", "AXSize": "w:60 h:24"},
+    )
+    assert verify_ax_node_fresh(node) == "element disabled"
+
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator.ax_attrs_batch",
+        lambda ref, attrs: {"AXRole": "AXButton", "AXEnabled": True, "AXPosition": "x:150 y:100", "AXSize": "w:60 h:24"},
+    )
+    assert verify_ax_node_fresh(node) == "position moved"
+
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator.ax_attrs_batch",
+        lambda ref, attrs: {"AXRole": None},
+    )
+    assert verify_ax_node_fresh(node) == "element gone"
+
+
+def test_did_ax_insert_normalizes_nbsp_and_crlf():
+    assert _did_ax_insert("hello world", "\n", "hello\u00a0world\n") is True
+    assert _did_ax_insert("line1\nline2", "", "line1\r\nline2") is True
+    assert _did_ax_insert("same", "same", "same") is False
+    assert _did_ax_insert("foo", "foo", "foo foo", require_count_increase=True) is True
+    assert _did_ax_insert("foo", "foo", "foo bar", require_count_increase=True) is False

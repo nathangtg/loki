@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from src.graph.config import Action, HistoryEntry, LokiState
+from src.graph.safety_gate import evaluate_action, is_affirmative
 from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.safari import read_safari_front_document
 from src.tools.utils.ax_locator import activate_app, wait_for_safari_ready
@@ -541,7 +542,55 @@ def _record_and_notify(state: LokiState, action: str, target: str, result: Any) 
             pass
 
 
+def _resolve_snapshot(index_str: str, state: LokiState) -> dict[str, Any] | None:
+    idx = index_str.strip().strip("[]")
+    if not idx.isdigit():
+        return None
+    snapshots = state.get("_element_snapshots") or {}
+    key = str(int(idx))
+    snap = snapshots.get(key) or snapshots.get(f"{int(idx):02d}") or snapshots.get(idx)
+    return snap if isinstance(snap, dict) else None
+
+
+def _check_safety_gate(action: str, decision: Action, state: LokiState) -> str | None:
+    raw_sel = str(decision.get("selector") or decision.get("target") or "")
+    resolved_label = _resolve_element(raw_sel, state.get("screen_elements", "")) if action == "click" else ""
+    snapshot = _resolve_snapshot(raw_sel, state) if action == "click" else None
+    verdict = evaluate_action(
+        action,
+        dict(decision),
+        resolved_label=resolved_label,
+        element_snapshot=snapshot,
+    )
+    if verdict.decision == "allow":
+        return None
+    if verdict.decision == "deny":
+        LOGGER.warning("safety_gate denied %s: %s", action, verdict.reason)
+        return f"Blocked by safety gate: {verdict.reason}"
+
+    ask_fn = state.get("ask_user")
+    if ask_fn is None:
+        LOGGER.warning("safety_gate requires confirmation for %s (no interactive ask_user): %s", action, verdict.reason)
+        return f"Blocked by safety gate (confirmation required): {verdict.reason}"
+
+    answer = ask_fn(verdict.prompt or f"Confirm {action}? (yes/no)")
+    if is_affirmative(str(answer or "")):
+        LOGGER.info("safety_gate confirmed by user for %s", action)
+        return None
+
+    LOGGER.info("safety_gate declined by user for %s: %s", action, verdict.reason)
+    return f"Cancelled by user: {verdict.reason}"
+
+
 def act_node(state: LokiState) -> dict[str, Any]:
+    cancel_ev = state.get("cancel_event")
+    if cancel_ev is not None and cancel_ev.is_set():
+        return {
+            "done": True,
+            "error": "Cancelled by user",
+            "result": "Cancelled by user.",
+        }
+
     decision = state.get("next_action", {})
     action = decision.get("action", "done")
     history = list(state.get("history", []))
@@ -550,6 +599,14 @@ def act_node(state: LokiState) -> dict[str, Any]:
 
     LOGGER.info("act: %s", decision)
     updates: dict[str, Any] = {}
+
+    blocked_msg = _check_safety_gate(action, decision, state)
+    if blocked_msg is not None:
+        entry, target = _history_entry(action, decision, blocked_msg)
+        history.append(entry)
+        _record_and_notify(state, action, target, blocked_msg)
+        updates["history"] = history
+        return updates
 
     try:
         result, is_blocked = _dispatch(action, decision, state, updates, bt, nt)

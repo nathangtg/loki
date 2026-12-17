@@ -246,6 +246,15 @@ def _assemble_prompt(
 
 
 def reason_node(state: LokiState) -> dict[str, Any]:
+    cancel_ev = state.get("cancel_event")
+    if cancel_ev is not None and cancel_ev.is_set():
+        return {
+            "next_action": {"action": "fail", "reason": "Cancelled by user"},
+            "done": True,
+            "error": "Cancelled by user",
+            "result": "Cancelled by user.",
+        }
+
     turn = state.get("turn", 0)
     if turn >= MAX_TURNS:
         return {

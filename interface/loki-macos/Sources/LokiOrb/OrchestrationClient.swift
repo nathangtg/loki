@@ -144,4 +144,11 @@ final class OrchestrationClient {
         req.timeoutInterval = 2
         session.dataTask(with: req).resume()
     }
+
+    func cancelActiveJob() {
+        var req = URLRequest(url: baseURL.appendingPathComponent("cancel"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 2
+        session.dataTask(with: req).resume()
+    }
 }

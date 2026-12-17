@@ -67,6 +67,7 @@ class LokiState(TypedDict, total=False):
     on_step: Any
     on_message: Any
     ask_user: Any
+    cancel_event: Any
 
     plan: list[str]
     plan_step: int
@@ -85,6 +86,7 @@ class LokiState(TypedDict, total=False):
     screenshot_b64: str
     _locator_map: dict
     _element_coords_map: dict
+    _element_snapshots: dict
     _prev_locators: list[str]
     ui_delta_summary: str
 
