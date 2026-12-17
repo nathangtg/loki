@@ -21,6 +21,7 @@ from src.server.config import (
     job_done_events,
 )
 from src.server.pipeline import run_pipeline_async, stop_system_speech
+from src.tools.utils.cgevent_poster import get_poster
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
 from src.voice.wav_utils import VOICE_SAMPLE_RATE_HZ, read_wav_as_16k_mono_f32
@@ -179,6 +180,7 @@ class LokiHandler(BaseHTTPRequestHandler):
 
     def _handle_cancel(self):
         stop_system_speech()
+        get_poster().release_all()
         cancelled = 0
         with jobs_lock:
             for job_id, ev in list(job_cancel_events.items()):

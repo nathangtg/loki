@@ -6,7 +6,8 @@ import time
 from typing import Any
 
 from src.graph.config import LokiState
-from src.tools.utils.ax_locator import activate_app, build_locator_tree, get_all_locators
+from src.tools.utils.ax_locator import activate_app, build_locator_tree, find_app_pid, get_all_locators
+from src.tools.utils.cgevent_poster import execution_mode
 from src.tools.utils.safari import read_safari_front_document, read_safari_front_url
 from src.tools.utils.chromium_cdp import get_cdp_ax_elements, get_osascript_elements, get_chromium_app_info
 from src.tools.utils.constants import SCREENSHOTS_DIR
@@ -107,6 +108,11 @@ def observe_node(state: LokiState) -> dict[str, Any]:
 def _activate_and_get_pid(target_app: str) -> int | None:
     if not target_app:
         return None
+    if execution_mode() == "background":
+        pid = find_app_pid(target_app)
+        if pid is not None:
+            LOGGER.info("observe: targeting app '%s' in background (PID %d)", target_app, pid)
+        return pid
     pid = activate_app(target_app, wait_timeout=1.0)
     if pid is not None:
         LOGGER.info("observe: targeting app '%s' (PID %d)", target_app, pid)

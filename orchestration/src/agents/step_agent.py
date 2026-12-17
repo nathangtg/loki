@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import logging
+import platform
 import subprocess
 import time
 from typing import Any
 
 from langchain_core.tools import BaseTool
+from src.tools.utils.cgevent_poster import get_poster
 
 LOGGER = logging.getLogger(__name__)
 
@@ -32,6 +34,9 @@ class TypeTextTool(BaseTool):
     ]
 
     def _run(self, input: Any) -> str:
+        return self.run_for_pid(input, target_pid=None)
+
+    def run_for_pid(self, input: Any, *, target_pid: int | None = None) -> str:
         text = str(input).strip()
         if not text:
             return "Error: nothing to type."
@@ -43,6 +48,12 @@ class TypeTextTool(BaseTool):
                     f"Error: '{text}' looks like a field description, not text to type. "
                     "Focus the target field first, then call TypeTextTool with the value."
                 )
+
+        if platform.system() == "Darwin":
+            post_res = get_poster().type_text(text, target_pid=target_pid)
+            if post_res.ok:
+                return f"Typed: '{text}' ({post_res.via})"
+            LOGGER.debug("TypeTextTool: CGEventPoster failed (%s), falling back to osascript", post_res.error)
 
         try:
             escaped = text.replace("\\", "\\\\").replace('"', '\\"')
@@ -105,9 +116,18 @@ class KeyComboTool(BaseTool):
     }
 
     def _run(self, input: Any) -> str:
+        return self.run_for_pid(input, target_pid=None)
+
+    def run_for_pid(self, input: Any, *, target_pid: int | None = None) -> str:
         combo = str(input).strip().lower()
         if not combo:
             return "Error: no key combo provided."
+
+        if platform.system() == "Darwin":
+            post_res = get_poster().key_combo(combo, target_pid=target_pid)
+            if post_res.ok:
+                return f"Pressed: {combo} ({post_res.via})"
+            LOGGER.debug("KeyComboTool: CGEventPoster failed (%s), falling back to osascript", post_res.error)
 
         parts = [k.strip() for k in combo.split("+")]
         modifiers = []
@@ -163,6 +183,9 @@ class ScrollTool(BaseTool):
     description: str = "Scroll the screen up or down by a given click count."
 
     def _run(self, input: Any) -> str:
+        return self.run_for_pid(input, target_pid=None)
+
+    def run_for_pid(self, input: Any, *, target_pid: int | None = None) -> str:
         parts = str(input).strip().lower().split()
         direction = parts[0] if parts else "down"
         try:
@@ -171,6 +194,12 @@ class ScrollTool(BaseTool):
             clicks = 3
 
         amount = clicks if direction == "up" else -clicks
+        if platform.system() == "Darwin":
+            post_res = get_poster().scroll(amount, target_pid=target_pid)
+            if post_res.ok:
+                return f"Scrolled {direction} {clicks} clicks ({post_res.via})."
+            LOGGER.debug("ScrollTool: CGEventPoster failed (%s), falling back to pyautogui", post_res.error)
+
         try:
             import pyautogui
 
