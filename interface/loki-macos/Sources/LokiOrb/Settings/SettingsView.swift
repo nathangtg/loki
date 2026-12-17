@@ -107,6 +107,24 @@ private struct GeneralSettingsTab: View {
                 .multilineTextAlignment(.leading)
             }
             Section {
+                Picker("Execution mode", selection: $settings.executionMode) {
+                    ForEach(LokiExecutionMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                Toggle("Confirm irreversible actions", isOn: $settings.safetyConfirmationsEnabled)
+                Toggle("Share screen frames on sparse UI (Vision fallback)", isOn: $settings.visionFallbackEnabled)
+            } header: {
+                Text("Automation & Safety")
+            } footer: {
+                Text(
+                    "Press Escape twice within one second to stop Loki immediately in any mode. In Drive mode, moving the pointer or typing also takes over. Password fields are redacted before any screen frame is uploaded."
+                )
+                .font(.callout)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.leading)
+            }
+            Section {
                 Picker("Conversation appearance", selection: $settings.appearance) {
                     ForEach(LokiAppearance.allCases) { appearance in
                         Text(appearance.title).tag(appearance)
