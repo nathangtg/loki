@@ -63,7 +63,7 @@ server: ## Run the orchestration server (PORT=9820)
 	cd $(ORCH_DIR) && uv run --frozen python server.py --port $(PORT)
 
 interface: ## Build and run the macOS app (uses PORT)
-	cd $(INTERFACE_DIR) && LOKI_ORCHESTRATION_BASE=http://$(HOST):$(PORT) swift run
+	cd $(INTERFACE_DIR) && LOKI_ORCHESTRATION_BASE=http://$(HOST):$(PORT) swift run LokiOrb
 
 app: ## Build Loki.app into interface/loki-macos/.build/Loki.app
 	$(INTERFACE_DIR)/scripts/bundle.sh
@@ -87,4 +87,4 @@ dev: ## Start the server, wait for /health, then run the macOS app
 		sleep 1; \
 	done; \
 	curl -sf http://$(HOST):$(PORT)/health >/dev/null || { echo "server not healthy after 120s" >&2; exit 1; }; \
-	cd $(INTERFACE_DIR) && LOKI_ORCHESTRATION_BASE=http://$(HOST):$(PORT) swift run
+	cd $(INTERFACE_DIR) && LOKI_ORCHESTRATION_BASE=http://$(HOST):$(PORT) swift run LokiOrb
