@@ -21,6 +21,7 @@ from src.tools.utils.ax_locator import (
     verify_ax_node_fresh,
 )
 from src.knowledge.app_knowledge import AppKnowledge
+from src.tools.utils.cgevent_poster import execution_mode, get_poster
 
 _memory = SessionMemory()
 
@@ -115,9 +116,10 @@ class OpenMacApplicationTool(BaseTool):
         if not exact_app_name:
             return f"Error opening {input}: {err or 'application not allowed'}"
 
+        cmd = ["open", "-g", "-a", exact_app_name] if execution_mode() == "background" else ["open", "-a", exact_app_name]
         try:
             subprocess.run(
-                ["open", "-a", exact_app_name],
+                cmd,
                 check=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -126,7 +128,8 @@ class OpenMacApplicationTool(BaseTool):
             err_msg = (e.stderr or b"").decode("utf-8", errors="replace")
             return f"Error opening {exact_app_name}: {err_msg or 'unknown error'}"
 
-        activate_app(exact_app_name)
+        if execution_mode() == "drive":
+            activate_app(exact_app_name)
         result = f"Opened {exact_app_name} successfully."
         _memory.record_action(
             "native", "OpenMacApplicationTool", exact_app_name, result
@@ -357,8 +360,6 @@ class AXLocatorClickTool(BaseTool):
     )
 
     def _run(self, input: Any = "") -> str:
-        import pyautogui
-
         target_str = str(input).strip() if input else ""
         if not target_str:
             return "Error: pass a locator path or text label."
@@ -368,8 +369,10 @@ class AXLocatorClickTool(BaseTool):
                 coords_part = target_str[len("coord:") :].strip()
                 cx_str, cy_str = coords_part.split(",", 1)
                 cx, cy = int(float(cx_str)), int(float(cy_str))
-                pyautogui.click(cx, cy)
-                result = f"Clicked coordinate ({cx},{cy}) via visual fallback."
+                post_res = get_poster().click(cx, cy)
+                if not post_res.ok:
+                    return f"Error clicking coordinate '{target_str}': {post_res.error}"
+                result = f"Clicked coordinate ({cx},{cy}) via {post_res.via}."
                 _memory.record_action("native", "AXLocatorClickTool", target_str, result)
                 return result
             except Exception as exc:
@@ -418,9 +421,24 @@ class AXLocatorClickTool(BaseTool):
         if center is None:
             return f"Error: element '{node.label}' has no screen position."
 
-        pyautogui.click(center[0], center[1])
+        node_pid: int | None = None
+        if node._ax_ref is not None:
+            try:
+                import ApplicationServices as _AS
+
+                get_pid = getattr(_AS, "AXUIElementGetPid", None)
+                if get_pid is not None:
+                    err_pid, pid_val = get_pid(node._ax_ref, None)
+                    if err_pid == 0 and pid_val:
+                        node_pid = int(pid_val)
+            except Exception:
+                pass
+
+        post_res = get_poster().click(center[0], center[1], target_pid=node_pid)
+        if not post_res.ok:
+            return f"Error clicking '{node.label}': {post_res.error}"
         result = (
-            f"Clicked '{node.label}' at ({center[0]},{center[1]}). "
+            f"Clicked '{node.label}' at ({center[0]},{center[1]}) via {post_res.via}. "
             f"Locator: {node.locator_path}"
         )
         _memory.record_action("native", "AXLocatorClickTool", node.label, result)
