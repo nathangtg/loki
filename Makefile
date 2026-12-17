@@ -11,13 +11,23 @@ LLM_FILES  ?= gemma-4-E2B-it-Q4_K_M.gguf mmproj-BF16.gguf
 UV := uv run --frozen --project $(ORCH_DIR)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup login models llm tts stt embeddings verify test lint build server interface app app-stable open-app dev
+.PHONY: help setup quickstart login models llm tts stt embeddings verify test lint build server interface app app-stable open-app dev
 
 help:
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 setup: ## Install Python dependencies from uv.lock
 	cd $(ORCH_DIR) && uv sync --frozen
+
+quickstart: setup models ## One-command setup: install deps, download models, and auto-configure .env
+	@if [ ! -f .env ]; then cp .env.example .env; fi
+	@MODEL_ABS="$$(pwd)/$(MODELS_DIR)/gemma-4-E2B-it-Q4_K_M.gguf"; \
+	MMPROJ_ABS="$$(pwd)/$(MODELS_DIR)/mmproj-BF16.gguf"; \
+	python3 -c 'import pathlib, re, sys; p = pathlib.Path(".env"); txt = p.read_text(); \
+	txt = re.sub(r"^#?\s*LOKI_MODEL_PATH=.*$$", f"LOKI_MODEL_PATH={sys.argv[1]}", txt, flags=re.M); \
+	txt = re.sub(r"^#?\s*LOKI_MMPROJ_PATH=.*$$", f"LOKI_MMPROJ_PATH={sys.argv[2]}", txt, flags=re.M); \
+	p.write_text(txt)' "$$MODEL_ABS" "$$MMPROJ_ABS"
+	@echo "Configured .env with local model paths. Run 'make dev' to launch LOKI."
 
 login: ## Log in to Hugging Face (needed for gated models such as EmbeddingGemma)
 	$(UV) hf auth login
