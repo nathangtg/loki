@@ -182,7 +182,15 @@ def _handle_click(
             return f"Clicked '{label}' at ({cx},{cy}) ({post_res.via})"
         if post_res.error.startswith("off_target_window"):
             return f"Error: {post_res.error}"
-        LOGGER.debug("act: Quartz click fallback failed (%s), trying AX label", post_res.error)
+        try:
+            import pyautogui
+
+            pyautogui.click(cx, cy)
+            if (state.get("_opened_app_name") or "").lower() == "safari":
+                wait_for_safari_ready(timeout=1.2)
+            return f"Clicked '{label}' at ({cx},{cy})"
+        except Exception as exc:
+            LOGGER.debug("act: coordinate click fallback failed: %s", exc)
 
     res = AXLocatorClickTool()._run(selector)
     if "Error" not in res and "no element found" not in res:

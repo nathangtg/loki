@@ -135,7 +135,7 @@ class TestPipelineComponents(unittest.TestCase):
                 "interactable": True,
             },
         ]
-        fmt_str, loc_map, _ = _format_locator_elements(locators)
+        fmt_str, loc_map, _, _ = _format_locator_elements(locators)
         self.assertIn("<button @Drafts> Save", fmt_str)
         self.assertIn("<button @Settings> Save", fmt_str)
         self.assertEqual(

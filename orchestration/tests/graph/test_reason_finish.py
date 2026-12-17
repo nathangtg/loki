@@ -131,10 +131,19 @@ def test_act_click_falls_back_to_cached_coords_without_keyerror_click(monkeypatc
     import src.graph.nodes.act as act_mod
     from src.tools.macui_tools import AXLocatorClickTool
 
+    from src.tools.utils.cgevent_poster import PostResult
+
     clicked_coords: list[tuple[int, int]] = []
     monkeypatch.setattr(act_mod, "_ensure_app_focused", lambda _: None)
     monkeypatch.setattr(act_mod.time, "sleep", lambda _: None)
     monkeypatch.setattr(AXLocatorClickTool, "_run", lambda self, inp: "Error: no element found")
+    monkeypatch.setattr(
+        act_mod,
+        "get_poster",
+        lambda: SimpleNamespace(
+            click=lambda x, y, **k: (clicked_coords.append((x, y)) or PostResult(True, "pid-events"))
+        ),
+    )
     monkeypatch.setitem(sys.modules, "pyautogui", SimpleNamespace(click=lambda x, y: clicked_coords.append((x, y))))
 
     res = act_mod._handle_click(
