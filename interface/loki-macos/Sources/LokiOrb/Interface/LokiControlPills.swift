@@ -12,16 +12,24 @@ struct LocalStatusBadge: View {
             Text(isOffline ? "Offline • Local" : "On-Device")
                 .font(.system(size: 10, weight: .semibold))
         }
-        .foregroundColor(isOffline ? LokiDesign.Palette.mint.color : LokiDesign.Palette.cyan.color)
+        .foregroundColor(
+            isOffline
+                ? LokiDesign.Colors.tint(LokiDesign.Palette.mint)
+                : LokiDesign.Colors.textSecondary
+        )
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(
-            (isOffline ? LokiDesign.Palette.mint : LokiDesign.Palette.cyan).color(opacity: 0.14),
+            isOffline
+                ? LokiDesign.Palette.mint.color(opacity: 0.14)
+                : LokiDesign.Colors.surfaceRaised,
             in: Capsule()
         )
         .overlay(
             Capsule().stroke(
-                (isOffline ? LokiDesign.Palette.mint : LokiDesign.Palette.cyan).color(opacity: 0.32),
+                isOffline
+                    ? LokiDesign.Palette.mint.color(opacity: 0.32)
+                    : LokiDesign.Colors.hairline,
                 lineWidth: 0.8
             )
         )
@@ -143,10 +151,10 @@ struct SafetyConfirmPill: View {
                 } label: {
                     Text("Allow")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(LokiDesign.Colors.primaryForeground)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 5)
-                        .background(LokiDesign.Palette.electricBlue.color, in: Capsule())
+                        .background(LokiDesign.Colors.primaryFill, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }

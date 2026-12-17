@@ -111,6 +111,7 @@ final class LokiController: ObservableObject {
 
     private static let maxMessages = 300
 
+    var onWillExpand: ((Bool) -> Void)?
     var onFocusRequest: ((Bool) -> Void)?
     var onResetPosition: (() -> Void)?
     /// Opens the Settings window. Unset until a settings window exists; menus disable Settings then.
@@ -395,8 +396,16 @@ final class LokiController: ObservableObject {
             return
         }
         bubble.kick()
-        withAnimation(LokiDesign.Motion.window(expanding: expanded)) {
+        if expanded {
+            // Resize the NSPanel synchronously before SwiftUI renders the expanded card
+            // so the card never clips or jumps mid-transition.
+            onWillExpand?(true)
+        }
+        withAnimation(.easeOut(duration: 0.14)) {
             isExpanded = expanded
+        }
+        if !expanded {
+            onWillExpand?(false)
         }
         onFocusRequest?(expanded || pendingQuestion != nil)
     }

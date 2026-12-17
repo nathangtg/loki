@@ -1,19 +1,9 @@
 import SwiftUI
 
-/// Draws the Liquid Aurora bubble. Pure function of (style, time, audio level, burst progress):
-/// no stored animation state, so it can be re-targeted or re-sized at any moment.
-///
-/// Layer stack, back to front:
-///  1. Outer halo (radial gradient, no blur pass)
-///  2. Listening / awaiting ripples
-///  3. Deformed body, clipped:
-///       dark base -> three roaming gradient fields + accent field -> internal swirl ->
-///       execution light sweep -> luminous core -> inner rim light -> depth shading -> specular sheen
-///  4. Hairline rim
-///  5. Completion burst ring
+/// Renders the Liquid Glass optical layers on top of the `.ultraThinMaterial` lens in `BubbleView`.
+/// Pure function of (style, time, audio level, burst progress): crisp precision geometry,
+/// translucent caustic tint, curved specular crescent, refractive chromatic rim, and subtle state ripples.
 enum BubbleRenderer {
-
-    private static let outlinePoints = 64
 
     static func draw(
         into context: inout GraphicsContext,
@@ -30,199 +20,216 @@ enum BubbleRenderer {
         let baseRadius = side * style.ratio / 2
 
         let level = min(1, max(0, rawLevel)) * style.audioGain
-        let breathing = style.pulse * sin(t * 1.1) + style.pulseFast * sin(t * 3.8 + 0.6)
+        let breathing = style.pulse * 0.45 * sin(t * 1.1) + style.pulseFast * 0.35 * sin(t * 3.4 + 0.6)
         var burstBump = 0.0
-        if let burst { burstBump = 0.06 * sin(burst * .pi) }
-        let scale = 1 + breathing + level * 0.20 + style.swell + burstBump
-        let radius = min(baseRadius * scale, maxRadius * 0.86)
-        let luminosity = style.brightness * (1 + 0.05 * sin(t * 0.7 + 1.1))
+        if let burst { burstBump = 0.04 * sin(burst * .pi) }
+        let scale = 1 + breathing + level * 0.12 + style.swell * 0.5 + burstBump
+        let radius = min(baseRadius * scale, maxRadius * 0.88)
 
-        let rim = style.color(4)
         let field0 = style.color(0)
         let field1 = style.color(1)
-        let field2 = style.color(2)
         let accent = style.color(3)
+        let rim = style.color(4)
 
-        drawHalo(&context, center: center, radius: radius, outer: maxRadius, style: style, rim: rim, field: field1, level: level)
+        // 1. Subtle ambient caustic halo behind the glass
+        drawAmbientHalo(&context, center: center, radius: radius, outer: maxRadius, style: style, rim: rim, level: level)
 
+        // 2. Crisp concentric glass ripples when listening / confirming
         if style.ripple > 0.01 {
             drawRipples(&context, center: center, radius: radius, outer: maxRadius, style: style, rim: rim, level: level, t: t)
         }
 
-        let body = bodyPath(center: center, radius: radius, energy: style.energy, level: level, t: t)
+        let circleRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        let body = Path(ellipseIn: circleRect)
 
-        // Opaque dark base: the body reads as a dimensional object, not a flat tint.
-        context.fill(body, with: .color(LokiDesign.Palette.abyss.color))
-
+        // 3. Internal Liquid Glass optics (clipped to precision circle)
         context.drawLayer { layer in
             layer.clip(to: body)
 
-            // Soft depth gradient on the base so fields have something to glow against.
+            // Soft translucent glass tint (keeps the underlying desktop visible)
+            let tintAlpha = 0.14 + 0.10 * min(1, style.brightness * 0.5)
             layer.fill(
-                Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
-                with: .radialGradient(
-                    Gradient(colors: [field0.color(opacity: 0.30 * luminosity), .clear]),
-                    center: CGPoint(x: center.x, y: center.y + radius * 0.2),
-                    startRadius: 0,
-                    endRadius: radius * 1.1
+                body,
+                with: .linearGradient(
+                    Gradient(stops: [
+                        .init(color: Color.white.opacity(0.22), location: 0.0),
+                        .init(color: field0.color(opacity: tintAlpha), location: 0.48),
+                        .init(color: field1.color(opacity: tintAlpha * 1.35), location: 1.0),
+                    ]),
+                    startPoint: CGPoint(x: center.x - radius * 0.7, y: center.y - radius),
+                    endPoint: CGPoint(x: center.x + radius * 0.7, y: center.y + radius)
                 )
             )
 
-            layer.blendMode = .screen
-
-            // Gradient fields: Lissajous paths at unrelated frequencies create depth and parallax.
-            let roam = radius * style.flow * 0.55
-            let wobble = radius * 0.12 * style.energy
-            let fields: [(LokiRGB, Double, Double, Double, Double, Double, Double)] = [
-                // color, fx, fy, phase, size, alpha, wobble phase
-                (field0, 0.71, 0.93, 0.0, 1.05, 0.88, 0.4),
-                (field1, 0.97, 0.67, 2.1, 0.92, 0.80, 1.7),
-                (field2, 0.59, 1.13, 4.2, 1.00, 0.84, 2.9),
-                (accent, 1.21, 0.83, 1.3, 0.70, 0.78 * style.accentMix, 3.8),
-            ]
-            for f in fields where f.5 > 0.01 {
-                let cx = center.x + roam * cos(t * f.1 + f.3) + wobble * sin(t * 2.3 + f.6)
-                let cy = center.y + roam * sin(t * f.2 + f.3 * 0.7) + wobble * cos(t * 2.7 + f.6)
-                let r = radius * f.4 * (1 + 0.12 * sin(t * 0.8 + f.3))
-                layer.fill(
-                    Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)),
-                    with: .radialGradient(
-                        Gradient(stops: [
-                            .init(color: f.0.color(opacity: f.5 * luminosity), location: 0),
-                            .init(color: f.0.color(opacity: f.5 * luminosity * 0.35), location: 0.55),
-                            .init(color: f.0.color(opacity: 0), location: 1),
-                        ]),
-                        center: CGPoint(x: cx, y: cy),
-                        startRadius: 0,
-                        endRadius: r
-                    )
-                )
-            }
-
-            // Internal swirl: an off-center conic field with a non-uniform angular velocity.
-            if style.swirl > 0.01 {
-                let swirlCenter = CGPoint(
-                    x: center.x + radius * 0.14 * cos(t * 0.5),
-                    y: center.y + radius * 0.14 * sin(t * 0.63)
-                )
-                let angle = t * 0.55 + 1.2 * sin(t * 0.31)
-                let a = 0.55 * style.swirl * luminosity
-                layer.fill(
-                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
-                    with: .conicGradient(
-                        Gradient(stops: [
-                            .init(color: accent.color(opacity: 0), location: 0.0),
-                            .init(color: accent.color(opacity: a), location: 0.18),
-                            .init(color: field1.color(opacity: 0), location: 0.40),
-                            .init(color: field2.color(opacity: a * 0.8), location: 0.62),
-                            .init(color: field0.color(opacity: 0), location: 0.82),
-                            .init(color: accent.color(opacity: 0), location: 1.0),
-                        ]),
-                        center: swirlCenter,
-                        angle: .radians(angle)
-                    )
-                )
-            }
-
-            // Execution: a focused, directional light sweep.
-            if style.drift > 0.01 {
-                let phase = t * 0.55 - floor(t * 0.55)
-                let travel = radius * (-1.5 + 3.0 * phase)
-                let dir = CGPoint(x: cos(0.45), y: sin(0.45))
-                let mid = CGPoint(x: center.x + dir.x * travel, y: center.y + dir.y * travel)
-                let half = radius * 0.55
-                let edge = sin(phase * .pi)
-                layer.fill(
-                    Path(CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
-                    with: .linearGradient(
-                        Gradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: LokiDesign.Palette.cyan.color(opacity: 0.55 * style.drift * edge), location: 0.5),
-                            .init(color: .clear, location: 1),
-                        ]),
-                        startPoint: CGPoint(x: mid.x - dir.x * half, y: mid.y - dir.y * half),
-                        endPoint: CGPoint(x: mid.x + dir.x * half, y: mid.y + dir.y * half)
-                    )
-                )
-            }
-
-            // Luminous core.
-            let coreRadius = radius * (0.58 + 0.06 * sin(t * 1.7) + 0.12 * level)
-            let coreCenter = CGPoint(
-                x: center.x + radius * 0.05 * style.flow * cos(t * 0.9),
-                y: center.y + radius * 0.05 * style.flow * sin(t * 1.1)
+            // Gentle drifting internal caustic glow (restrained, never muddy)
+            let roam = radius * 0.28 * max(0.25, style.flow)
+            let caustic1 = CGPoint(
+                x: center.x + roam * cos(t * 0.55),
+                y: center.y + roam * sin(t * 0.71)
             )
+            let caustic2 = CGPoint(
+                x: center.x - roam * 0.85 * cos(t * 0.43 + 1.8),
+                y: center.y + roam * 0.85 * sin(t * 0.61 + 1.2)
+            )
+            layer.blendMode = .plusLighter
             layer.fill(
-                Path(ellipseIn: CGRect(x: coreCenter.x - coreRadius, y: coreCenter.y - coreRadius, width: coreRadius * 2, height: coreRadius * 2)),
+                Path(ellipseIn: CGRect(x: caustic1.x - radius * 0.85, y: caustic1.y - radius * 0.85, width: radius * 1.7, height: radius * 1.7)),
                 with: .radialGradient(
                     Gradient(stops: [
-                        .init(color: Color.white.opacity(min(1, style.core * 0.95)), location: 0),
-                        .init(color: accent.color(opacity: style.core * 0.55), location: 0.35),
-                        .init(color: accent.color(opacity: 0), location: 1),
+                        .init(color: field1.color(opacity: 0.28 + 0.16 * level), location: 0.0),
+                        .init(color: field1.color(opacity: 0.0), location: 1.0),
                     ]),
-                    center: coreCenter,
+                    center: caustic1,
                     startRadius: 0,
-                    endRadius: coreRadius
+                    endRadius: radius * 0.85
+                )
+            )
+            layer.fill(
+                Path(ellipseIn: CGRect(x: caustic2.x - radius * 0.75, y: caustic2.y - radius * 0.75, width: radius * 1.5, height: radius * 1.5)),
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: accent.color(opacity: 0.22 * max(0.4, style.accentMix)), location: 0.0),
+                        .init(color: accent.color(opacity: 0.0), location: 1.0),
+                    ]),
+                    center: caustic2,
+                    startRadius: 0,
+                    endRadius: radius * 0.75
+                )
+            )
+
+            // Orbiting refractive sheen during thinking / executing
+            if style.swirl > 0.01 || style.drift > 0.01 {
+                let sweepAlpha = min(0.42, max(style.swirl, style.drift) * 0.36)
+                layer.fill(
+                    body,
+                    with: .conicGradient(
+                        Gradient(stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: Color.white.opacity(sweepAlpha), location: 0.10),
+                            .init(color: rim.color(opacity: sweepAlpha * 0.8), location: 0.22),
+                            .init(color: .clear, location: 0.38),
+                            .init(color: .clear, location: 1.0),
+                        ]),
+                        center: center,
+                        angle: .radians(t * 1.15)
+                    )
+                )
+            }
+
+            // Focused luminous core (reacts cleanly to audio level)
+            let coreR = radius * (0.34 + 0.12 * level + 0.03 * sin(t * 1.4))
+            layer.fill(
+                Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2)),
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: Color.white.opacity(min(0.75, 0.32 + style.core * 0.38 + level * 0.25)), location: 0.0),
+                        .init(color: rim.color(opacity: 0.18 + level * 0.20), location: 0.55),
+                        .init(color: .clear, location: 1.0),
+                    ]),
+                    center: center,
+                    startRadius: 0,
+                    endRadius: coreR
                 )
             )
 
             layer.blendMode = .normal
 
-            // Inner rim light (fresnel-like): the edge catches the state color.
+            // Convex glass Fresnel inner rim (gives real lens thickness)
             layer.fill(
-                Path(ellipseIn: CGRect(x: center.x - radius * 1.2, y: center.y - radius * 1.2, width: radius * 2.4, height: radius * 2.4)),
+                body,
                 with: .radialGradient(
                     Gradient(stops: [
-                        .init(color: rim.color(opacity: 0), location: 0.0),
-                        .init(color: rim.color(opacity: 0), location: 0.78),
-                        .init(color: rim.color(opacity: 0.42 * luminosity), location: 0.93),
-                        .init(color: Color.white.opacity(0.10), location: 1.0),
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .clear, location: 0.74),
+                        .init(color: Color.white.opacity(0.18), location: 0.90),
+                        .init(color: Color.white.opacity(0.48), location: 1.0),
                     ]),
                     center: center,
                     startRadius: 0,
-                    endRadius: radius * 1.2
+                    endRadius: radius
                 )
             )
 
-            // Depth: the lower edge falls into shadow.
+            // Bottom-right subtle depth shadow for 3D curvature
             layer.fill(
-                Path(CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
-                with: .linearGradient(
-                    Gradient(colors: [.clear, Color.black.opacity(0.0), Color.black.opacity(0.38)]),
-                    startPoint: CGPoint(x: center.x, y: center.y - radius),
-                    endPoint: CGPoint(x: center.x, y: center.y + radius)
+                body,
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .clear, location: 0.62),
+                        .init(color: Color.black.opacity(0.24), location: 1.0),
+                    ]),
+                    center: CGPoint(x: center.x - radius * 0.22, y: center.y - radius * 0.22),
+                    startRadius: 0,
+                    endRadius: radius * 1.22
                 )
             )
 
-            // Specular sheen: a soft, slowly drifting highlight in the upper left.
-            let shift = radius * 0.03
-            let sheenCenter = CGPoint(
-                x: center.x - radius * 0.30 + shift * sin(t * 0.4),
-                y: center.y - radius * 0.46 + shift * cos(t * 0.5)
+            // Signature Liquid Glass top-left curved specular meniscus
+            let inset = radius * 0.08
+            let arcRect = circleRect.insetBy(dx: inset, dy: inset)
+            var topArc = Path()
+            topArc.addArc(
+                center: center,
+                radius: arcRect.width / 2,
+                startAngle: .degrees(205),
+                endAngle: .degrees(325),
+                clockwise: false
             )
-            var sheenLayer = layer
-            sheenLayer.translateBy(x: sheenCenter.x, y: sheenCenter.y)
-            sheenLayer.rotate(by: .degrees(-28))
-            let sheenRect = CGRect(x: -radius * 0.50, y: -radius * 0.24, width: radius * 1.0, height: radius * 0.48)
-            sheenLayer.fill(
-                Path(ellipseIn: sheenRect),
+            layer.stroke(
+                topArc,
                 with: .linearGradient(
-                    Gradient(colors: [Color.white.opacity(0.62 * style.sheen), Color.white.opacity(0.0)]),
-                    startPoint: CGPoint(x: 0, y: sheenRect.minY),
-                    endPoint: CGPoint(x: 0, y: sheenRect.maxY)
-                )
+                    Gradient(stops: [
+                        .init(color: Color.white.opacity(0.0), location: 0.0),
+                        .init(color: Color.white.opacity(0.78), location: 0.45),
+                        .init(color: Color.white.opacity(0.0), location: 1.0),
+                    ]),
+                    startPoint: CGPoint(x: arcRect.minX, y: arcRect.midY),
+                    endPoint: CGPoint(x: arcRect.maxX, y: arcRect.minY)
+                ),
+                style: StrokeStyle(lineWidth: max(1.2, radius * 0.075), lineCap: .round)
+            )
+
+            // Opposing bottom-right caustic bounce arc
+            var bottomArc = Path()
+            bottomArc.addArc(
+                center: center,
+                radius: arcRect.width / 2,
+                startAngle: .degrees(25),
+                endAngle: .degrees(120),
+                clockwise: false
+            )
+            layer.stroke(
+                bottomArc,
+                with: .linearGradient(
+                    Gradient(stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: rim.color(opacity: 0.45), location: 0.5),
+                        .init(color: .clear, location: 1.0),
+                    ]),
+                    startPoint: CGPoint(x: arcRect.maxX, y: arcRect.midY),
+                    endPoint: CGPoint(x: arcRect.minX, y: arcRect.maxY)
+                ),
+                style: StrokeStyle(lineWidth: max(0.9, radius * 0.045), lineCap: .round)
             )
         }
 
-        // Hairline rim: bright where the light hits, tinted by state elsewhere.
+        // 4. Razor-sharp Liquid Glass outer bevel rim (chromatic light dispersion)
         context.stroke(
             body,
-            with: .linearGradient(
-                Gradient(colors: [Color.white.opacity(0.42), rim.color(opacity: 0.22), rim.color(opacity: 0.10)]),
-                startPoint: CGPoint(x: center.x - radius, y: center.y - radius),
-                endPoint: CGPoint(x: center.x + radius, y: center.y + radius)
+            with: .conicGradient(
+                Gradient(stops: [
+                    .init(color: Color.white.opacity(0.28), location: 0.0),
+                    .init(color: rim.color(opacity: 0.42), location: 0.18),
+                    .init(color: Color.white.opacity(0.14), location: 0.42),
+                    .init(color: Color.white.opacity(0.75), location: 0.65),
+                    .init(color: Color.white.opacity(0.88), location: 0.78),
+                    .init(color: Color.white.opacity(0.28), location: 1.0),
+                ]),
+                center: center,
+                angle: .degrees(0)
             ),
-            lineWidth: max(0.6, side * 0.006)
+            lineWidth: max(1.0, side * 0.014)
         )
 
         if let burst {
@@ -230,26 +237,30 @@ enum BubbleRenderer {
         }
     }
 
-    // MARK: - Layers
+    // MARK: - Ambient Halo, Ripples & Burst
 
-    private static func drawHalo(
+    private static func drawAmbientHalo(
         _ context: inout GraphicsContext,
-        center: CGPoint, radius: Double, outer: Double,
-        style: BubbleStyle, rim: LokiRGB, field: LokiRGB, level: Double
+        center: CGPoint,
+        radius: Double,
+        outer: Double,
+        style: BubbleStyle,
+        rim: LokiRGB,
+        level: Double
     ) {
-        let g = style.glow * (1 + 0.5 * level)
+        let g = min(0.55, style.glow * 0.45 * (1 + 0.5 * level))
+        guard g > 0.01 else { return }
         let rect = CGRect(x: center.x - outer, y: center.y - outer, width: outer * 2, height: outer * 2)
         context.fill(
             Path(ellipseIn: rect),
             with: .radialGradient(
                 Gradient(stops: [
-                    .init(color: rim.color(opacity: min(0.9, g * 0.62)), location: 0),
-                    .init(color: rim.color(opacity: min(0.6, g * 0.30)), location: 0.22),
-                    .init(color: field.color(opacity: min(0.4, g * 0.10)), location: 0.58),
-                    .init(color: field.color(opacity: 0), location: 1),
+                    .init(color: rim.color(opacity: g * 0.42), location: 0.0),
+                    .init(color: rim.color(opacity: g * 0.14), location: 0.45),
+                    .init(color: rim.color(opacity: 0.0), location: 1.0),
                 ]),
                 center: center,
-                startRadius: radius * 0.8,
+                startRadius: radius * 0.92,
                 endRadius: outer
             )
         )
@@ -257,58 +268,48 @@ enum BubbleRenderer {
 
     private static func drawRipples(
         _ context: inout GraphicsContext,
-        center: CGPoint, radius: Double, outer: Double,
-        style: BubbleStyle, rim: LokiRGB, level: Double, t: Double
+        center: CGPoint,
+        radius: Double,
+        outer: Double,
+        style: BubbleStyle,
+        rim: LokiRGB,
+        level: Double,
+        t: Double
     ) {
         let reach = outer - radius
-        // With real input the rings follow the voice; with no signal they stay faint and calm.
         let drive = 0.25 + 0.75 * min(1, level * 1.6)
-        for i in 0..<3 {
-            let p = (t * 0.42 + Double(i) / 3.0).truncatingRemainder(dividingBy: 1)
+        for i in 0..<2 {
+            let p = (t * 0.45 + Double(i) / 2.0).truncatingRemainder(dividingBy: 1)
             let eased = 1 - pow(1 - p, 2)
             let r = radius * 1.04 + reach * eased * (0.55 + 0.45 * drive)
-            let alpha = pow(1 - p, 2) * style.ripple * drive * 0.75
+            let alpha = pow(1 - p, 2) * style.ripple * drive * 0.55
             guard alpha > 0.01, r < outer else { continue }
             context.stroke(
                 Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
-                with: .color(rim.color(opacity: alpha)),
-                lineWidth: 1.0 + 1.0 * (1 - p)
+                with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(alpha * 0.9), rim.color(opacity: alpha * 0.6)]),
+                    startPoint: CGPoint(x: center.x - r, y: center.y - r),
+                    endPoint: CGPoint(x: center.x + r, y: center.y + r)
+                ),
+                lineWidth: 1.0
             )
         }
     }
 
     private static func drawBurst(
         _ context: inout GraphicsContext,
-        center: CGPoint, radius: Double, outer: Double, progress p: Double
+        center: CGPoint,
+        radius: Double,
+        outer: Double,
+        progress p: Double
     ) {
         let eased = 1 - pow(1 - p, 3)
         let r = radius * 1.05 + (outer - radius * 1.05) * eased
-        let alpha = pow(1 - p, 1.5) * 0.8
+        let alpha = pow(1 - p, 1.5) * 0.7
         context.stroke(
             Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
             with: .color(LokiDesign.Palette.mint.color(opacity: alpha)),
-            lineWidth: 0.8 + 2.0 * (1 - p)
+            lineWidth: 1.0 + 1.2 * (1 - p)
         )
-    }
-
-    /// Circle with three low harmonics of smoothly varying phase. Amplitude is driven by `energy`
-    /// (state) and, when real audio is present, by `level`.
-    private static func bodyPath(center: CGPoint, radius: Double, energy: Double, level: Double, t: Double) -> Path {
-        let n = outlinePoints
-        var path = Path()
-        let amp = radius * energy * 0.085
-        let audioAmp = radius * level * 0.06
-        for i in 0..<n {
-            let theta = Double(i) / Double(n) * 2 * .pi
-            let h1 = sin(2 * theta + t * 0.9) * 0.50
-            let h2 = sin(3 * theta - t * 1.3 + 1.3) * 0.35
-            let h3 = sin(5 * theta + t * 1.9 + 0.4) * 0.15
-            let a = sin(4 * theta - t * 5.0) * audioAmp
-            let r = radius + amp * (h1 + h2 + h3) + a
-            let p = CGPoint(x: center.x + cos(theta) * r, y: center.y + sin(theta) * r)
-            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-        }
-        path.closeSubpath()
-        return path
     }
 }

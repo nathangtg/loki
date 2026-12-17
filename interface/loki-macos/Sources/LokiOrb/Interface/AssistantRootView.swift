@@ -6,14 +6,13 @@ import SwiftUI
 struct AssistantRootView: View {
     @ObservedObject var controller: LokiController
     @Namespace private var bubbleSpace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .bottom) {
             if controller.isExpanded {
                 ExpandedCardView(controller: controller, bubbleSpace: bubbleSpace)
                     .padding(LokiDesign.Window.cardInset)
-                    .transition(cardTransition)
+                    .transition(.opacity)
             } else {
                 CompactBubbleView(controller: controller, bubbleSpace: bubbleSpace)
                     .padding(.bottom, LokiDesign.Window.compactBottomPadding)
@@ -21,11 +20,7 @@ struct AssistantRootView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-    }
-
-    private var cardTransition: AnyTransition {
-        if reduceMotion || LokiDesign.Motion.reduceMotion { return .opacity }
-        return .scale(scale: 0.88, anchor: .bottom).combined(with: .opacity)
+        .animation(.easeOut(duration: 0.14), value: controller.isExpanded)
     }
 }
 
@@ -63,7 +58,6 @@ struct CompactBubbleView: View {
 
             ZStack {
                 BubbleView(model: controller.bubble)
-                    .matchedGeometryEffect(id: "bubble", in: bubbleSpace)
                     .frame(
                         width: LokiDesign.Bubble.compactFrame,
                         height: LokiDesign.Bubble.compactFrame
