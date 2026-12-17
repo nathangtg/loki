@@ -26,6 +26,7 @@ jobs: dict[str, dict] = {}
 jobs_lock = threading.Lock()
 job_events: dict[str, threading.Event] = {}
 job_done_events: dict[str, threading.Event] = {}
+job_cancel_events: dict[str, threading.Event] = {}
 
 _stt_engine: Optional[SpeculativeStreamingEngine] = None
 _stt_lock = threading.Lock()

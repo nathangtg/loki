@@ -1,5 +1,6 @@
 import re
 import subprocess
+import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -11,13 +12,16 @@ from src.tools.utils.ax_locator import (
     ax_attrs_batch,
     activate_app,
     build_locator_tree,
+    clear_locator_cache,
     find_app_pid,
     find_by_locator,
     find_by_text,
     get_all_locators,
     get_cached_ax_node,
+    verify_ax_node_fresh,
 )
 from src.knowledge.app_knowledge import AppKnowledge
+from src.tools.utils.cgevent_poster import execution_mode, get_poster
 
 _memory = SessionMemory()
 
@@ -112,9 +116,10 @@ class OpenMacApplicationTool(BaseTool):
         if not exact_app_name:
             return f"Error opening {input}: {err or 'application not allowed'}"
 
+        cmd = ["open", "-g", "-a", exact_app_name] if execution_mode() == "background" else ["open", "-a", exact_app_name]
         try:
             subprocess.run(
-                ["open", "-a", exact_app_name],
+                cmd,
                 check=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -123,7 +128,8 @@ class OpenMacApplicationTool(BaseTool):
             err_msg = (e.stderr or b"").decode("utf-8", errors="replace")
             return f"Error opening {exact_app_name}: {err_msg or 'unknown error'}"
 
-        activate_app(exact_app_name)
+        if execution_mode() == "drive":
+            activate_app(exact_app_name)
         result = f"Opened {exact_app_name} successfully."
         _memory.record_action(
             "native", "OpenMacApplicationTool", exact_app_name, result
@@ -354,8 +360,6 @@ class AXLocatorClickTool(BaseTool):
     )
 
     def _run(self, input: Any = "") -> str:
-        import pyautogui
-
         target_str = str(input).strip() if input else ""
         if not target_str:
             return "Error: pass a locator path or text label."
@@ -365,8 +369,10 @@ class AXLocatorClickTool(BaseTool):
                 coords_part = target_str[len("coord:") :].strip()
                 cx_str, cy_str = coords_part.split(",", 1)
                 cx, cy = int(float(cx_str)), int(float(cy_str))
-                pyautogui.click(cx, cy)
-                result = f"Clicked coordinate ({cx},{cy}) via visual fallback."
+                post_res = get_poster().click(cx, cy)
+                if not post_res.ok:
+                    return f"Error clicking coordinate '{target_str}': {post_res.error}"
+                result = f"Clicked coordinate ({cx},{cy}) via {post_res.via}."
                 _memory.record_action("native", "AXLocatorClickTool", target_str, result)
                 return result
             except Exception as exc:
@@ -375,6 +381,17 @@ class AXLocatorClickTool(BaseTool):
         node, err = _resolve_ax_node(target_str, _CLICKABLE_ROLES)
         if err or node is None:
             return err or f"Error: no element found for '{target_str}'."
+
+        stale_reason = verify_ax_node_fresh(node)
+        if stale_reason is not None:
+            clear_locator_cache()
+            fresh_node, fresh_err = _resolve_ax_node(target_str, _CLICKABLE_ROLES, use_cache=False)
+            if fresh_err or fresh_node is None:
+                return f"Error: stale_target ({stale_reason}) for '{target_str}'."
+            node = fresh_node
+            recheck = verify_ax_node_fresh(node)
+            if recheck is not None:
+                return f"Error: stale_target ({recheck}) for '{target_str}'."
 
         for attempt in range(2):
             if node._ax_ref is not None:
@@ -404,20 +421,73 @@ class AXLocatorClickTool(BaseTool):
         if center is None:
             return f"Error: element '{node.label}' has no screen position."
 
-        pyautogui.click(center[0], center[1])
+        node_pid: int | None = None
+        if node._ax_ref is not None:
+            try:
+                import ApplicationServices as _AS
+
+                get_pid = getattr(_AS, "AXUIElementGetPid", None)
+                if get_pid is not None:
+                    err_pid, pid_val = get_pid(node._ax_ref, None)
+                    if err_pid == 0 and pid_val:
+                        node_pid = int(pid_val)
+            except Exception:
+                pass
+
+        post_res = get_poster().click(center[0], center[1], target_pid=node_pid)
+        if not post_res.ok:
+            return f"Error clicking '{node.label}': {post_res.error}"
         result = (
-            f"Clicked '{node.label}' at ({center[0]},{center[1]}). "
+            f"Clicked '{node.label}' at ({center[0]},{center[1]}) via {post_res.via}. "
             f"Locator: {node.locator_path}"
         )
         _memory.record_action("native", "AXLocatorClickTool", node.label, result)
         return result
 
 
+def _normalize_ax_text(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
+
+
+def _did_ax_insert(text: str, before: str, after: str, *, require_count_increase: bool = False) -> bool:
+    norm_text = _normalize_ax_text(text)
+    if not norm_text:
+        return False
+    norm_before = _normalize_ax_text(before)
+    norm_after = _normalize_ax_text(after)
+    if norm_after == norm_before or norm_text not in norm_after:
+        return False
+    if require_count_increase and norm_text in norm_before:
+        return norm_after.count(norm_text) > norm_before.count(norm_text)
+    return True
+
+
+def _wait_for_ax_insert(
+    ax_ref: Any,
+    text: str,
+    before: str,
+    *,
+    require_count_increase: bool = False,
+    timeout_s: float = 0.2,
+    poll_s: float = 0.01,
+) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        val = ax_attr(ax_ref, "AXValue")
+        if isinstance(val, str) and _did_ax_insert(
+            text, before, val, require_count_increase=require_count_increase
+        ):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(poll_s)
+
+
 class AXLocatorSetValueTool(BaseTool):
     name: str = "AXLocatorSetValueTool"
     description: str = (
-        "Directly set the text value (AXValue) and focus (AXFocused) of a macOS "
-        "Accessibility element using its locator path or label. Much faster and "
+        "Directly set the text value (AXSelectedText / AXValue) and focus (AXFocused) "
+        "of a macOS Accessibility element using its locator path or label. Much faster and "
         "more reliable than simulated keystrokes. Pass 'locator_or_label ||| text'."
     )
 
@@ -435,19 +505,56 @@ class AXLocatorSetValueTool(BaseTool):
         if err or node is None or node._ax_ref is None:
             return err or f"Error: no element found for '{target_str}'."
 
+        stale_reason = verify_ax_node_fresh(node)
+        if stale_reason is not None:
+            clear_locator_cache()
+            fresh_node, fresh_err = _resolve_ax_node(target_str, _TEXT_INPUT_ROLES, use_cache=False)
+            if fresh_err or fresh_node is None or fresh_node._ax_ref is None:
+                return f"Error: stale_target ({stale_reason}) for '{target_str}'."
+            node = fresh_node
+
         try:
             import ApplicationServices as _AS
 
-            AXUIElementSetAttributeValue = getattr(_AS, "AXUIElementSetAttributeValue")
-            AXUIElementSetAttributeValue(node._ax_ref, "AXFocused", True)
-            code = AXUIElementSetAttributeValue(node._ax_ref, "AXValue", text)
+            set_attr = getattr(_AS, "AXUIElementSetAttributeValue")
+            set_attr(node._ax_ref, "AXFocused", True)
+
+            is_secure = node.is_secure
+            before_raw = "" if is_secure else ax_attr(node._ax_ref, "AXValue")
+            before = before_raw if isinstance(before_raw, str) else ""
+
+            # 1) Try AXSelectedText first (inserts at caret without clobbering existing text).
+            sel_code = set_attr(node._ax_ref, "AXSelectedText", text)
+            if sel_code == 0:
+                if is_secure or not text or _wait_for_ax_insert(node._ax_ref, text, before):
+                    result = (
+                        f"Inserted AXSelectedText on '{node.label or node.role}' ({len(text)} chars). "
+                        f"Locator: {node.locator_path}"
+                    )
+                    _memory.record_action("native", "AXLocatorSetValueTool", node.locator_path, result)
+                    return result
+
+            # 2) Fall back to AXValue, stripping Chromium/Electron empty-block "\n" sentinel.
+            next_val = text if (before in ("", "\n", "\r\n") and not text.startswith("\n")) else text
+            code = set_attr(node._ax_ref, "AXValue", next_val)
             if code != 0 and "/" in target_str and "[" in target_str:
                 fresh_node, _ = _resolve_ax_node(target_str, _TEXT_INPUT_ROLES, use_cache=False)
                 if fresh_node is not None and fresh_node._ax_ref is not None:
                     node = fresh_node
-                    AXUIElementSetAttributeValue(node._ax_ref, "AXFocused", True)
-                    code = AXUIElementSetAttributeValue(node._ax_ref, "AXValue", text)
+                    set_attr(node._ax_ref, "AXFocused", True)
+                    code = set_attr(node._ax_ref, "AXValue", next_val)
             if code == 0:
+                if is_secure or not text or _wait_for_ax_insert(
+                    node._ax_ref, text, before, require_count_increase=False
+                ):
+                    result = (
+                        f"Set AXValue on '{node.label or node.role}' ({len(text)} chars). "
+                        f"Locator: {node.locator_path}"
+                    )
+                    _memory.record_action("native", "AXLocatorSetValueTool", node.locator_path, result)
+                    return result
+                # Value already matched before or app doesn't echo back; still treat rc==0 as success
+                # to avoid double-typing via keystroke fallback.
                 result = (
                     f"Set AXValue on '{node.label or node.role}' ({len(text)} chars). "
                     f"Locator: {node.locator_path}"

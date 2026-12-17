@@ -355,6 +355,28 @@ final class LokiController: ObservableObject {
         client.stopServerSpeech()
     }
 
+    /// Global Double-Esc emergency stop: halts speech, cancels any in-flight job on the server,
+    /// and returns the orb to idle.
+    func emergencyStop() {
+        let wasActive = isWorking || phase == .listening || phase == .confirming || isSpeaking
+        if phase == .listening || phase == .confirming {
+            abandonCapture()
+        }
+        speechOutput.stop()
+        client.stopServerSpeech()
+        client.cancelActiveJob()
+        pollTask?.cancel()
+        pollTask = nil
+        activeJobId = nil
+        pendingQuestion = nil
+        activityLabel = nil
+        bubble.meter.reset()
+        phase = .idle
+        if wasActive {
+            announcer.announce("Stopped", priority: .high)
+        }
+    }
+
     /// Opens the conversation if needed and moves keyboard focus to the input field.
     func focusInput() {
         if isExpanded {

@@ -16,10 +16,13 @@ from src.server.config import (
     get_stt_engine,
     jobs,
     jobs_lock,
+    job_cancel_events,
     job_events,
     job_done_events,
 )
 from src.server.pipeline import run_pipeline_async, stop_system_speech
+from src.server.screen_buffer import get_screen_buffer
+from src.tools.utils.cgevent_poster import get_poster
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
 from src.voice.wav_utils import VOICE_SAMPLE_RATE_HZ, read_wav_as_16k_mono_f32
@@ -91,8 +94,10 @@ def _stt_metrics_payload(metrics: Any) -> dict[str, Any]:
 
 def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: dict[str, Any], label: str) -> str:
     job_id = str(uuid.uuid4())
+    cancel_ev = threading.Event()
     with jobs_lock:
         job_done_events[job_id] = threading.Event()
+        job_cancel_events[job_id] = cancel_ev
         jobs[job_id] = {
             "status": "running",
             "result": None,
@@ -123,6 +128,10 @@ class LokiHandler(BaseHTTPRequestHandler):
         if path == "/tts/stop":
             stop_system_speech()
             return self._respond(200, {"status": "ok"})
+        if path == "/cancel":
+            return self._handle_cancel()
+        if path == "/screen/frame":
+            return self._handle_screen_frame()
         if path.startswith("/reply/"):
             return self._handle_reply()
         if path == "/voice/session":
@@ -171,6 +180,42 @@ class LokiHandler(BaseHTTPRequestHandler):
         job_id = _start_job(command, [], {"client_handles_tts": _client_wants_tts(self.headers)}, "job")
 
         self._respond(202, {"status": "accepted", "job_id": job_id})
+
+    def _handle_cancel(self):
+        stop_system_speech()
+        get_poster().release_all()
+        cancelled = 0
+        with jobs_lock:
+            for job_id, ev in list(job_cancel_events.items()):
+                if not ev.is_set():
+                    ev.set()
+                    cancelled += 1
+                ask_ev = job_events.get(job_id)
+                if ask_ev is not None:
+                    job = jobs.get(job_id)
+                    if job is not None:
+                        job["answer"] = ""
+                    ask_ev.set()
+        LOGGER.info("Cancel requested via HTTP (signalled %d active job(s))", cancelled)
+        self._respond(200, {"status": "ok", "cancelled": cancelled})
+
+    def _handle_screen_frame(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 8 * 1024 * 1024:
+                self._respond(400, {"status": "error", "message": "Invalid frame payload size"})
+                return
+            body = json.loads(self.rfile.read(length))
+        except Exception:
+            self._respond(400, {"status": "error", "message": "Invalid JSON"})
+            return
+
+        if not isinstance(body, dict) or not body.get("jpeg_b64"):
+            self._respond(400, {"status": "error", "message": "Missing jpeg_b64"})
+            return
+
+        frame = get_screen_buffer().push(body)
+        self._respond(200, {"status": "ok", "seq": frame.seq})
 
     def _handle_assist_audio(self):
         content_type = self.headers.get("Content-Type", "")

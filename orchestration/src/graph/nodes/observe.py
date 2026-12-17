@@ -6,15 +6,17 @@ import time
 from typing import Any
 
 from src.graph.config import LokiState
-from src.tools.utils.ax_locator import activate_app, build_locator_tree, get_all_locators
+from src.tools.utils.ax_locator import activate_app, build_locator_tree, find_app_pid, get_all_locators
+from src.tools.utils.cgevent_poster import execution_mode
 from src.tools.utils.safari import read_safari_front_document, read_safari_front_url
 from src.tools.utils.chromium_cdp import get_cdp_ax_elements, get_osascript_elements, get_chromium_app_info
 from src.tools.utils.constants import SCREENSHOTS_DIR
 from src.tools.utils.ocr import latest_screenshot, run_ocr
-from src.tools.utils.window_capture import capture_focused_window
+from src.tools.utils.window_capture import capture_focused_window, get_latest_frame_b64
 
 LOGGER = logging.getLogger(__name__)
 OCR_FALLBACK_ENABLED = os.getenv("LOKI_OCR_FALLBACK", "0") in ("1", "true", "True")
+VISION_FALLBACK_ENABLED = os.getenv("LOKI_VISION_FALLBACK", "0") in ("1", "true", "True")
 
 _MIN_NATIVE_ELEMENTS = 8
 _PAGE_TEXT_LINES = 30
@@ -36,6 +38,10 @@ _LOG_TITLE_CHARS = 40
 
 
 def observe_node(state: LokiState) -> dict[str, Any]:
+    cancel_ev = state.get("cancel_event")
+    if cancel_ev is not None and cancel_ev.is_set():
+        return {"done": True, "error": "Cancelled by user", "result": "Cancelled by user."}
+
     history = state.get("history", [])
     if history:
         last_action = history[-1].get("action", "")
@@ -51,7 +57,9 @@ def observe_node(state: LokiState) -> dict[str, Any]:
     cur_url = ""
     page_title = ""
     target_app = state.get("_opened_app_name", "")
-    elements_str, ax_tree, page_text, locator_map, coords_map = _observe_native(target_app=target_app)
+    elements_str, ax_tree, page_text, locator_map, coords_map, snapshots_map = _observe_native(
+        target_app=target_app
+    )
 
     if target_app.lower() == "safari":
         safari_title, safari_text = read_safari_front_document()
@@ -93,12 +101,27 @@ def observe_node(state: LokiState) -> dict[str, Any]:
         updates["_prev_locators"] = sorted(cur_loc_set)
     if coords_map:
         updates["_element_coords_map"] = coords_map
+    if snapshots_map:
+        updates["_element_snapshots"] = snapshots_map
+
+    if VISION_FALLBACK_ENABLED:
+        no_ui_delta = updates.get("ui_delta_summary", "").startswith("0 structural")
+        sparse_ax = len(locator_map) < _MIN_NATIVE_ELEMENTS
+        if sparse_ax or no_ui_delta:
+            frame_b64 = get_latest_frame_b64(max_age_s=5.0)
+            if frame_b64:
+                updates["screenshot_b64"] = frame_b64
     return updates
 
 
 def _activate_and_get_pid(target_app: str) -> int | None:
     if not target_app:
         return None
+    if execution_mode() == "background":
+        pid = find_app_pid(target_app)
+        if pid is not None:
+            LOGGER.info("observe: targeting app '%s' in background (PID %d)", target_app, pid)
+        return pid
     pid = activate_app(target_app, wait_timeout=1.0)
     if pid is not None:
         LOGGER.info("observe: targeting app '%s' (PID %d)", target_app, pid)
@@ -135,17 +158,19 @@ def _try_osascript_tier(app_info: dict[str, Any] | None) -> tuple[str, str] | No
     return None
 
 
-def _try_ax_locator_tier(target_pid: int | None) -> tuple[str, str, str, dict[str, Any], dict[str, Any], bool]:
+def _try_ax_locator_tier(
+    target_pid: int | None,
+) -> tuple[str, str, str, dict[str, Any], dict[str, Any], dict[str, Any], bool]:
     try:
         tree = build_locator_tree(pid=target_pid)
         if not tree:
-            return "", "", "", {}, {}, False
+            return "", "", "", {}, {}, {}, False
 
         all_locators = get_all_locators(tree)
         if not all_locators:
-            return "", "", "", {}, {}, False
+            return "", "", "", {}, {}, {}, False
 
-        elements_str, locator_map, coords_map = _format_locator_elements(all_locators)
+        elements_str, locator_map, coords_map, snapshots_map = _format_locator_elements(all_locators)
         ax_tree = _format_locator_tree(all_locators)
         web_labels = [
             e["label"]
@@ -169,10 +194,10 @@ def _try_ax_locator_tier(target_pid: int | None) -> tuple[str, str, str, dict[st
             if e.get("interactable") and e.get("role", "") not in ("AXMenuBarItem", "AXMenuBar", "AXMenuItem")
         ]
         is_sufficient = len(interactable_content) >= _MIN_NATIVE_ELEMENTS
-        return elements_str, ax_tree, page_text, locator_map, coords_map, is_sufficient
+        return elements_str, ax_tree, page_text, locator_map, coords_map, snapshots_map, is_sufficient
     except Exception as exc:
         LOGGER.debug("observe: AX locator tier failed: %s", exc)
-        return "", "", "", {}, {}, False
+        return "", "", "", {}, {}, {}, False
 
 
 def _append_ocr_fallback(
@@ -213,12 +238,16 @@ def _append_ocr_fallback(
     return elements_str, loc_map
 
 
-def _observe_native(target_app: str = "") -> tuple[str, str, str, dict[str, Any], dict[str, Any]]:
+def _observe_native(
+    target_app: str = "",
+) -> tuple[str, str, str, dict[str, Any], dict[str, Any], dict[str, Any]]:
     target_pid = _activate_and_get_pid(target_app)
 
-    elements_str, ax_tree, page_text, locator_map, coords_map, is_sufficient = _try_ax_locator_tier(target_pid)
+    elements_str, ax_tree, page_text, locator_map, coords_map, snapshots_map, is_sufficient = (
+        _try_ax_locator_tier(target_pid)
+    )
     if is_sufficient:
-        return elements_str, ax_tree, page_text, locator_map, coords_map
+        return elements_str, ax_tree, page_text, locator_map, coords_map, snapshots_map
 
     app_info: dict[str, Any] | None = None
     try:
@@ -228,15 +257,15 @@ def _observe_native(target_app: str = "") -> tuple[str, str, str, dict[str, Any]
 
     cdp_res = _try_cdp_tier(app_info)
     if cdp_res:
-        return cdp_res[0], "", cdp_res[1], {}, {}
+        return cdp_res[0], "", cdp_res[1], {}, {}, {}
 
     osa_res = _try_osascript_tier(app_info)
     if osa_res:
-        return osa_res[0], "", osa_res[1], {}, {}
+        return osa_res[0], "", osa_res[1], {}, {}, {}
 
     if OCR_FALLBACK_ENABLED:
         elements_str, locator_map = _append_ocr_fallback(elements_str, locator_map)
-    return elements_str, ax_tree, page_text, locator_map, coords_map
+    return elements_str, ax_tree, page_text, locator_map, coords_map, snapshots_map
 
 
 def _format_native_elements(elements: list[dict[str, Any]]) -> str:
@@ -249,7 +278,9 @@ def _format_native_elements(elements: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _format_locator_elements(locators: list[dict[str, Any]]) -> tuple[str, dict[str, Any], dict[str, Any]]:
+def _format_locator_elements(
+    locators: list[dict[str, Any]],
+) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]:
     max_elements = _LOCATOR_ELEMENT_LIMIT
     sidebar_cap = _SIDEBAR_ELEMENT_CAP
     sidebar_x_threshold = _SIDEBAR_X_THRESHOLD
@@ -261,15 +292,27 @@ def _format_locator_elements(locators: list[dict[str, Any]]) -> tuple[str, dict[
     def is_web_content(e: dict[str, Any]) -> bool:
         return "AXWebArea" in str(e.get("locator", ""))
 
-    sidebar_inter = [e for e in locators if e.get("interactable") and is_sidebar(e) and not is_web_content(e)]
-    web_inter = [e for e in locators if e.get("interactable") and is_web_content(e) and e.get("label")]
+    def is_transient(e: dict[str, Any]) -> bool:
+        return bool(e.get("layer"))
+
+    # Controls inside an open menu, popover, sheet, or dialog sit on top and are listed first
+    # so caps never drop them for background controls.
+    transient_inter = [e for e in locators if e.get("interactable") and is_transient(e)]
+    sidebar_inter = [
+        e for e in locators
+        if e.get("interactable") and not is_transient(e) and is_sidebar(e) and not is_web_content(e)
+    ]
+    web_inter = [
+        e for e in locators
+        if e.get("interactable") and not is_transient(e) and is_web_content(e) and e.get("label")
+    ]
     content_inter = [
         e for e in locators
-        if e.get("interactable") and not is_sidebar(e) and not is_web_content(e)
+        if e.get("interactable") and not is_transient(e) and not is_sidebar(e) and not is_web_content(e)
     ]
     static = [e for e in locators if not e.get("interactable") and e.get("label")]
 
-    ordered = (web_inter + content_inter)[:max_elements]
+    ordered = (transient_inter + web_inter + content_inter)[:max_elements]
     sidebar_budget = min(sidebar_cap, max_elements - len(ordered))
     ordered += sidebar_inter[:sidebar_budget]
     static_budget = max(0, max_elements - len(ordered))
@@ -284,22 +327,32 @@ def _format_locator_elements(locators: list[dict[str, Any]]) -> tuple[str, dict[
     lines = []
     loc_map: dict[str, Any] = {}
     coords_map: dict[str, Any] = {}
+    snapshots_map: dict[str, Any] = {}
     for i, e in enumerate(ordered):
         role = e.get("role", "").removeprefix("AX").lower() or "element"
         label = e.get("label", "")[:_LABEL_CHARS]
         container = (e.get("container") or "").strip()
+        layer = (e.get("layer") or "").strip()
         is_dup = label_counts.get(label.strip().lower(), 0) > 1
         role_tag = f"{role} @{container}" if (container and is_dup) else role
         marker = "" if e.get("interactable") else " [static]"
-        lines.append(f"[{i:02d}]{marker} <{role_tag}> {label}")
+        layer_note = f" (in open {layer})" if layer else ""
+        lines.append(f"[{i:02d}]{marker} <{role_tag}> {label}{layer_note}")
         locator = e.get("locator", "")
         if locator:
             loc_map[str(i)] = locator
             loc_map[f"{i:02d}"] = locator
         if e.get("center_x") is not None and e.get("center_y") is not None:
             coords_map[str(i)] = (int(e["center_x"]), int(e["center_y"]), label)
+        snapshots_map[str(i)] = {
+            "role": e.get("role", ""),
+            "label": e.get("label", ""),
+            "layer": layer,
+            "dialog_text": e.get("dialog_text", ""),
+            "enabled": bool(e.get("enabled", True)),
+        }
 
-    return "\n".join(lines), loc_map, coords_map
+    return "\n".join(lines), loc_map, coords_map, snapshots_map
 
 
 def _format_locator_tree(locators: list[dict[str, Any]]) -> str:

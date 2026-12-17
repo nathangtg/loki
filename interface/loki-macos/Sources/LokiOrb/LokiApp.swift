@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let controller = LokiController()
     private lazy var commands = AppCommands(controller: controller, settings: settings)
     private let hotkeys = HotkeyManager()
+    private let killSwitch = KillSwitchTap()
     private let settings = LokiSettings.shared
     private lazy var settingsWindow = SettingsWindowController(
         settings: settings, hotkeys: hotkeys, serverAddress: controller.serverAddress
@@ -101,6 +102,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.commands.toggleConversation(nil)
         }
         hotkeys.registerHotkeys()
+        killSwitch.onKillSwitch = { [weak self] in
+            self?.controller.emergencyStop()
+        }
+        killSwitch.start()
 
         MainMenu.install(commands: commands)
         registerServices()
