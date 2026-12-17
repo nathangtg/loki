@@ -55,14 +55,14 @@ final class ActionOverlayController {
 
 private struct ActionPulseView: View {
     let label: String?
-    @State private var expanded = false
+    @StateObject private var expanded = LocalFlag()
 
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
                 Circle()
-                    .stroke(LokiDesign.Palette.cyan.color(opacity: expanded ? 0.0 : 0.85), lineWidth: 2.5)
-                    .frame(width: expanded ? 48 : 18, height: expanded ? 48 : 18)
+                    .stroke(LokiDesign.Palette.cyan.color(opacity: expanded.isOn ? 0.0 : 0.85), lineWidth: 2.5)
+                    .frame(width: expanded.isOn ? 48 : 18, height: expanded.isOn ? 48 : 18)
                 Circle()
                     .fill(LokiDesign.Palette.electricBlue.color(opacity: 0.25))
                     .frame(width: 14, height: 14)
@@ -84,7 +84,7 @@ private struct ActionPulseView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             withAnimation(.easeOut(duration: 0.75)) {
-                expanded = true
+                expanded.isOn = true
             }
         }
     }
