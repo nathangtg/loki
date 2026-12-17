@@ -72,6 +72,16 @@ final class LokiController: ObservableObject {
     @Published private(set) var activityLabel: String? = nil
     @Published var inputText: String = ""
     @Published var pendingQuestion: String? = nil
+    /// True when macOS reports no active network path (e.g. Wi-Fi off / Airplane mode).
+    @Published private(set) var isOffline: Bool = false
+    /// Mirrors `LokiSettings.shared.executionMode` for quick header/popover switching.
+    @Published var executionMode: LokiExecutionMode = .background {
+        didSet {
+            if settings.executionMode != executionMode {
+                settings.executionMode = executionMode
+            }
+        }
+    }
     /// Incremented to ask the input field to take keyboard focus (menu: Focus Input).
     @Published private(set) var inputFocusToken = 0
 
@@ -82,6 +92,7 @@ final class LokiController: ObservableObject {
     private let audioCapture = AudioCaptureService()
     private let speechOutput = SpeechOutputService()
     private let screenCapture = ScreenCaptureService()
+    private let networkMonitor = NetworkStatusMonitor()
     private let client = OrchestrationClient()
     private let settings = LokiSettings.shared
     private let announcer = AccessibilityAnnouncer()
@@ -104,8 +115,16 @@ final class LokiController: ObservableObject {
     var onResetPosition: (() -> Void)?
     /// Opens the Settings window. Unset until a settings window exists; menus disable Settings then.
     var onShowSettings: (() -> Void)?
+    /// Opens the Permissions & Health onboarding window.
+    var onShowOnboarding: (() -> Void)?
 
     var canShowSettings: Bool { onShowSettings != nil }
+
+    /// True when the pending question is a yes/no SafetyGate confirmation prompt.
+    var isConfirmationQuestion: Bool {
+        guard let q = pendingQuestion?.lowercased(), !q.isEmpty else { return false }
+        return q.contains("(yes/no)") || q.contains("proceed?") || q.contains("confirm")
+    }
 
     /// True while Loki is speaking a reply aloud.
     var isSpeaking: Bool { speechOutput.isSpeaking }
@@ -162,6 +181,20 @@ final class LokiController: ObservableObject {
             .removeDuplicates()
             .sink { [weak self] enabled in
                 self?.wakeWordSettingChanged(enabled)
+            }
+            .store(in: &settingsCancellables)
+        executionMode = settings.executionMode
+        settings.$executionMode
+            .removeDuplicates()
+            .sink { [weak self] mode in
+                guard let self, self.executionMode != mode else { return }
+                self.executionMode = mode
+            }
+            .store(in: &settingsCancellables)
+        networkMonitor.$isOffline
+            .removeDuplicates()
+            .sink { [weak self] offline in
+                self?.isOffline = offline
             }
             .store(in: &settingsCancellables)
     }
@@ -540,6 +573,26 @@ final class LokiController: ObservableObject {
     }
 
     // MARK: - Text
+
+    func submitQuickReply(_ reply: String) {
+        inputText = reply
+        submitText()
+    }
+
+    func submitCommand(_ command: String) {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        inputText = trimmed
+        submitText()
+    }
+
+    func toggleExecutionMode() {
+        executionMode = (executionMode == .background) ? .drive : .background
+    }
+
+    func showOnboarding() {
+        onShowOnboarding?()
+    }
 
     func submitText() {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)

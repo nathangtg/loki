@@ -14,6 +14,12 @@ struct ExpandedCardView: View {
                 .fill(LokiDesign.Colors.hairline)
                 .frame(height: 1)
             ConversationView(controller: controller)
+            if let q = controller.pendingQuestion, controller.isConfirmationQuestion {
+                SafetyConfirmPill(controller: controller, question: q)
+                    .padding(.horizontal, LokiDesign.Spacing.m)
+                    .padding(.bottom, LokiDesign.Spacing.xs)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             InputBar(controller: controller)
                 .padding(.horizontal, LokiDesign.Spacing.m)
                 .padding(.bottom, LokiDesign.Spacing.m)
@@ -124,11 +130,14 @@ private struct CardHeader: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { controller.toggleVoice() }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text("LOKI")
-                    .font(LokiDesign.Typography.wordmark)
-                    .tracking(2.4)
-                    .foregroundColor(LokiDesign.Colors.textPrimary)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("LOKI")
+                        .font(LokiDesign.Typography.wordmark)
+                        .tracking(2.4)
+                        .foregroundColor(LokiDesign.Colors.textPrimary)
+                    LocalStatusBadge(isOffline: controller.isOffline)
+                }
 
                 HStack(spacing: 5) {
                     Image(systemName: controller.phase.symbol)
@@ -149,11 +158,16 @@ private struct CardHeader: View {
 
             Spacer(minLength: 0)
 
-            if controller.phase == .confirming {
+            if controller.isWorking {
+                EmergencyStopPill(controller: controller)
+            } else if controller.phase == .confirming {
                 GraceCancelButton(controller: controller)
+            } else {
+                ExecutionModePill(controller: controller)
             }
 
             Menu {
+                Button("Permissions & Health…", action: controller.showOnboarding)
                 Button("Settings…", action: controller.showSettings)
                     .keyboardShortcut(",", modifiers: .command)
                     .disabled(!controller.canShowSettings)

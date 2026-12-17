@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 from typing import Any
 
@@ -178,11 +179,77 @@ def _get_network_status(params: dict[str, Any]) -> str:
     return f"{wifi_line}{ip_line}"
 
 
+def _detect_wifi_device() -> str:
+    try:
+        res = subprocess.run(
+            ["/usr/sbin/networksetup", "-listallhardwareports"],
+            capture_output=True,
+            text=True,
+            timeout=4.0,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout:
+            lines = res.stdout.splitlines()
+            for idx, line in enumerate(lines):
+                if "wi-fi" in line.lower() or "airport" in line.lower():
+                    for follow in lines[idx + 1 : idx + 4]:
+                        if follow.strip().lower().startswith("device:"):
+                            dev = follow.split(":", 1)[1].strip()
+                            if dev:
+                                return dev
+    except Exception:
+        pass
+    return "en0"
+
+
+def _set_wifi(params: dict[str, Any]) -> str:
+    raw = str(params.get("state") or params.get("power") or "").strip().lower()
+    if raw in ("off", "false", "0", "disable", "disabled", "disconnect", "down"):
+        target = "off"
+    elif raw in ("on", "true", "1", "enable", "enabled", "connect", "up"):
+        target = "on"
+    else:
+        raise ValueError("Missing or invalid 'state' parameter ('on' or 'off')")
+
+    device = _detect_wifi_device()
+    res = subprocess.run(
+        ["/usr/sbin/networksetup", "-setairportpower", device, target],
+        capture_output=True,
+        text=True,
+        timeout=5.0,
+        check=False,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "unknown error").strip()
+        raise RuntimeError(f"Failed to turn Wi-Fi {target} on {device}: {err}")
+    return f"Turned Wi-Fi {target} ({device})."
+
+
+_WIFI_OFF_RE = re.compile(
+    r"\b(?:turn\s+off|switch\s+off|disable|disconnect|kill|shut\s+off)\s+(?:my\s+|the\s+)?wi-?fi\b"
+    r"|\bwi-?fi\s+off\b",
+    re.I,
+)
+_WIFI_ON_RE = re.compile(
+    r"\b(?:turn\s+on|switch\s+on|enable|reconnect)\s+(?:my\s+|the\s+)?wi-?fi\b"
+    r"|\bwi-?fi\s+on\b",
+    re.I,
+)
+
+
+def _match_system_control_goal(goal: str) -> tuple[str, dict[str, Any]] | None:
+    if _WIFI_OFF_RE.search(goal):
+        return "set_wifi", {"state": "off"}
+    if _WIFI_ON_RE.search(goal):
+        return "set_wifi", {"state": "on"}
+    return None
+
+
 _system_control_skill = Skill(
     name="system_control",
     description=(
         "Control macOS System Settings panes, system audio volume/mute, "
-        "Dark Mode appearance, NSPasteboard clipboard, and Wi-Fi network status"
+        "Dark Mode appearance, NSPasteboard clipboard, and Wi-Fi power/status"
     ),
     app_names={
         "system settings",
@@ -197,6 +264,9 @@ _system_control_skill = Skill(
         "wifi",
         "bluetooth",
     },
+    matcher=_match_system_control_goal,
+    match_order=35,
+    match_reason="Matched system_control Wi-Fi power request directly.",
 )
 
 _system_control_skill.add_intent(
@@ -261,6 +331,14 @@ _system_control_skill.add_intent(
         description="Get the current Wi-Fi network name (SSID) and local IP address on en0",
         params=[],
         handler=_get_network_status,
+    )
+)
+_system_control_skill.add_intent(
+    SkillIntent(
+        name="set_wifi",
+        description="Turn macOS Wi-Fi power 'on' or 'off' using networksetup",
+        params=["state"],
+        handler=_set_wifi,
     )
 )
 

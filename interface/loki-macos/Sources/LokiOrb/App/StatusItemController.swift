@@ -1,12 +1,15 @@
 import AppKit
 import Combine
+import SwiftUI
 
-/// The menu bar item. Its template icon follows the assistant phase, and its menu is validated
-/// against the current state each time it opens.
+/// The menu bar item. Left-click opens the interactive LOKI popover; right-click opens
+/// the classic menu. Its template icon follows the assistant phase.
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let controller: LokiController
     private let statusItem: NSStatusItem
+    private let contextMenu: NSMenu
+    private let popover = NSPopover()
     private let headerItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var cancellables = Set<AnyCancellable>()
     private var shownSymbol: String?
@@ -14,10 +17,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     init(controller: LokiController, commands: AppCommands) {
         self.controller = controller
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        contextMenu = NSMenu(title: "Loki")
         super.init()
 
-        statusItem.menu = makeMenu(commands)
-        statusItem.button?.setAccessibilityLabel("Loki")
+        configureMenu(contextMenu, commands: commands)
+        configurePopover()
+
+        if let button = statusItem.button {
+            button.setAccessibilityLabel("Loki")
+            button.target = self
+            button.action = #selector(handleStatusButtonClick(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
         refresh()
 
         // Published values change after `willSet`; hop to the next main-queue turn to read them.
@@ -28,10 +39,43 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             .store(in: &cancellables)
     }
 
+    private func configurePopover() {
+        popover.behavior = .transient
+        popover.animates = true
+        popover.contentViewController = NSHostingController(
+            rootView: MenuBarPopoverView(controller: controller) { [weak self] in
+                self?.popover.performClose(nil)
+            }
+        )
+    }
+
+    @objc private func handleStatusButtonClick(_ sender: NSStatusBarButton) {
+        guard let event = NSApp.currentEvent else {
+            togglePopover(sender)
+            return
+        }
+        if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+            popover.performClose(nil)
+            statusItem.menu = contextMenu
+            statusItem.button?.performClick(nil)
+            statusItem.menu = nil
+        } else {
+            togglePopover(sender)
+        }
+    }
+
+    private func togglePopover(_ sender: NSView) {
+        if popover.isShown {
+            popover.performClose(sender)
+        } else {
+            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     // MARK: - Menu
 
-    private func makeMenu(_ commands: AppCommands) -> NSMenu {
-        let menu = NSMenu(title: "Loki")
+    private func configureMenu(_ menu: NSMenu, commands: AppCommands) {
         menu.delegate = self
 
         headerItem.isEnabled = false
@@ -78,7 +122,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         )
         menu.addItem(.separator())
         menu.addItem(item("Quit Loki", #selector(NSApplication.terminate(_:)), nil, key: "q"))
-        return menu
     }
 
     private func item(
