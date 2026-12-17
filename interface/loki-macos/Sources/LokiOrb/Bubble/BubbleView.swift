@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// The animated bubble. Observes only `BubbleModel`, so conversation or streaming-text updates
-/// elsewhere never invalidate it.
+/// The Liquid Glass orb. Backed by real macOS `.ultraThinMaterial` so desktop content
+/// subtly refracts through the glass sphere, with optical bevels, caustic refraction,
+/// and specular highlights drawn on top in `BubbleRenderer`.
 struct BubbleView: View {
     @ObservedObject var model: BubbleModel
     var mini = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let reduce = reduceMotion || LokiDesign.Motion.reduceMotion
@@ -14,16 +17,37 @@ struct BubbleView: View {
             .adapted(mini: mini, emphasis: reduce ? 0 : model.emphasis)
         if reduce { style = style.reducedMotion() }
 
-        return BubbleCanvas(
-            style: style,
-            meter: model.meter,
-            burstStart: model.burstStart,
-            interval: model.phase.renderInterval,
-            // Reduce Motion freezes the shapes; the timeline only runs to follow a real microphone.
-            paused: !model.isRendering
-                || (reduce && model.phase != .listening && model.phase != .confirming),
-            frozen: reduce
-        )
+        return ZStack {
+            // Real translucent Liquid Glass lens base (no GeometryReader, so window resizes never glitch)
+            Circle()
+                .fill(
+                    reduceTransparency
+                        ? AnyShapeStyle(
+                            colorScheme == .dark
+                                ? Color(white: 0.14)
+                                : Color(white: 0.94)
+                        )
+                        : AnyShapeStyle(.ultraThinMaterial)
+                )
+                .scaleEffect(style.ratio)
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.18),
+                    radius: mini ? 5 : 14,
+                    x: 0,
+                    y: mini ? 2 : 6
+                )
+
+            // Optical caustics, specular crescent, refractive rim & state ripples
+            BubbleCanvas(
+                style: style,
+                meter: model.meter,
+                burstStart: model.burstStart,
+                interval: model.phase.renderInterval,
+                paused: !model.isRendering
+                    || (reduce && model.phase != .listening && model.phase != .confirming),
+                frozen: reduce
+            )
+        }
         .animation(
             reduce ? LokiDesign.Motion.reduced : LokiDesign.Motion.stateChange, value: model.phase
         )
@@ -32,6 +56,7 @@ struct BubbleView: View {
                 Circle()
                     .fill(LokiDesign.Colors.tint(LokiDesign.Palette.cyan))
                     .frame(width: mini ? 5 : 7, height: mini ? 5 : 7)
+                    .shadow(color: LokiDesign.Palette.cyan.color(opacity: 0.6), radius: 3)
                     .padding(mini ? 2 : LokiDesign.Bubble.compactFrame * 0.2)
             }
         }

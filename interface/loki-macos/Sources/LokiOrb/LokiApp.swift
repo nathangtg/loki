@@ -83,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         commands.isBubbleVisible = { [weak self] in self?.isBubbleVisible ?? true }
         commands.setBubbleVisible = { [weak self] visible in self?.setBubbleVisible(visible) }
 
+        controller.onWillExpand = { [weak self] expanded in
+            self?.applyWindowSize(expanded: expanded)
+        }
         controller.onFocusRequest = { [weak self] needsFocus in
             self?.handleFocusRequest(needsFocus)
         }
@@ -126,7 +129,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainMenu.install(commands: commands)
         registerServices()
         observeAppearance()
-        observeWindowSize()
         observeScreenChanges()
         observeRenderingVisibility()
         statusItemController = StatusItemController(controller: controller, commands: commands)
@@ -258,7 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let delay = LokiDesign.Motion.reduceMotion ? 0.3 : LokiDesign.Motion.panelCollapseDelay
+        let delay = LokiDesign.Motion.reduceMotion ? 0.05 : 0.16
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             // A newer expand/collapse request supersedes this one.

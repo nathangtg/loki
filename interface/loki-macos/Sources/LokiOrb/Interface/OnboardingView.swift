@@ -64,17 +64,15 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             // Header
             HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [LokiDesign.Palette.cyan.color, LokiDesign.Palette.electricBlue.color],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundColor(LokiDesign.Colors.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(LokiDesign.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(LokiDesign.Colors.hairline, lineWidth: 1)
+                    )
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Welcome to LOKI")

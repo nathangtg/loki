@@ -92,15 +92,16 @@ enum LokiDesign {
     // MARK: Palette
 
     enum Palette {
-        static let electricBlue = LokiRGB(0.14, 0.42, 1.00)
-        static let cyan = LokiRGB(0.10, 0.84, 0.98)
-        static let indigo = LokiRGB(0.30, 0.27, 0.90)
-        static let violet = LokiRGB(0.62, 0.33, 0.98)
-        static let magenta = LokiRGB(0.96, 0.32, 0.76)
-        static let mint = LokiRGB(0.36, 1.00, 0.80)
-        static let ember = LokiRGB(1.00, 0.42, 0.33)
-        static let abyss = LokiRGB(0.03, 0.04, 0.11)
-        static let paleBlue = LokiRGB(0.62, 0.70, 1.00)
+        // Neutral Liquid Glass / titanium-silver spectrum (no neon purple/blue AI gradients)
+        static let electricBlue = LokiRGB(0.86, 0.88, 0.91)  // machined silver
+        static let cyan = LokiRGB(0.95, 0.96, 0.98)          // pure specular white-silver
+        static let indigo = LokiRGB(0.48, 0.50, 0.54)        // neutral slate
+        static let violet = LokiRGB(0.64, 0.66, 0.70)        // brushed pewter
+        static let magenta = LokiRGB(0.78, 0.80, 0.84)       // frost
+        static let mint = LokiRGB(0.24, 0.78, 0.52)          // semantic emerald (success / offline-local)
+        static let ember = LokiRGB(0.92, 0.32, 0.28)         // semantic vermilion (recording / stop / error)
+        static let abyss = LokiRGB(0.08, 0.08, 0.09)         // neutral obsidian graphite
+        static let paleBlue = LokiRGB(0.82, 0.84, 0.87)      // cool mist
     }
 
     // MARK: Interface colors
@@ -128,11 +129,11 @@ enum LokiDesign {
             dark: .white(0.10), light: .black(0.09),
             darkContrast: .white(0.24), lightContrast: .black(0.18))
         static let userMessage = adaptive(
-            dark: .rgb(Palette.electricBlue, 0.30), light: .rgb(Palette.electricBlue, 0.15),
-            darkContrast: .rgb(Palette.electricBlue, 0.50), lightContrast: .rgb(Palette.electricBlue, 0.22))
+            dark: .white(0.11), light: .black(0.06),
+            darkContrast: .white(0.20), lightContrast: .black(0.12))
         static let userMessageStroke = adaptive(
-            dark: .rgb(Palette.electricBlue, 0.35), light: .rgb(Palette.electricBlue, 0.45),
-            darkContrast: .rgb(Palette.paleBlue, 0.90), lightContrast: .rgb(Palette.electricBlue, 0.95))
+            dark: .white(0.16), light: .black(0.12),
+            darkContrast: .white(0.55), lightContrast: .black(0.50))
         static let errorTint = adaptive(
             dark: .rgb(Palette.ember, 0.14), light: .rgb(Palette.ember, 0.12),
             darkContrast: .rgb(Palette.ember, 0.24), lightContrast: .rgb(Palette.ember, 0.20))
@@ -154,41 +155,46 @@ enum LokiDesign {
         }
         /// Behind the mic button while listening. White glyphs stay readable on it in every appearance.
         static let listeningFill = adaptive(
-            dark: .rgb(Palette.cyan, 0.55), light: .rgb(LokiRGB(0.0, 0.46, 0.58), 0.95),
-            darkContrast: .rgb(LokiRGB(0.0, 0.50, 0.62), 1.0), lightContrast: .rgb(LokiRGB(0.0, 0.34, 0.44), 1.0))
+            dark: .rgb(Palette.ember, 0.88), light: .rgb(Palette.ember, 0.92),
+            darkContrast: .rgb(Palette.ember, 1.0), lightContrast: .rgb(Palette.ember, 1.0))
 
-        /// Outline of the card; gradient in the standard look, a solid line with Increase Contrast.
-        static let cardStrokeLeading = adaptive(dark: .white(0.22), light: .black(0.16))
-        static let cardStrokeMiddle = adaptive(dark: .white(0.05), light: .black(0.05))
+        /// Outline of the card; subtle neutral glass bevel in standard, solid line with Increase Contrast.
+        static let cardStrokeLeading = adaptive(dark: .white(0.24), light: .black(0.14))
+        static let cardStrokeMiddle = adaptive(dark: .white(0.07), light: .black(0.05))
         static let cardStrokeSolid = adaptive(dark: .white(0.70), light: .black(0.65))
-        static let shadow = adaptive(dark: .black(0.38), light: .black(0.20))
-        /// Light wash over the material in the Light appearance; the dark appearance uses `Palette.abyss`.
-        static let cardWash = adaptive(dark: .rgb(Palette.abyss, 0.62), light: .white(0.30))
+        static let shadow = adaptive(dark: .black(0.42), light: .black(0.18))
+        /// Neutral glass wash over the material.
+        static let cardWash = adaptive(dark: .black(0.40), light: .white(0.42))
 
-        /// A palette hue as a foreground tint. The bright dark-mode hues (cyan, mint) are darkened on
-        /// light surfaces, where they would otherwise nearly vanish, and lightened for high contrast.
+        /// Primary monochrome button fill (white in dark mode, obsidian in light mode).
+        static let primaryFill = adaptive(
+            dark: .white(0.92), light: .black(0.88),
+            darkContrast: .white(1.0), lightContrast: .black(1.0))
+        static let primaryForeground = adaptive(
+            dark: .black(0.92), light: .white(0.96),
+            darkContrast: .black(1.0), lightContrast: .white(1.0))
+
+        /// A palette hue as a foreground tint.
         static func tint(_ rgb: LokiRGB, opacity: Double = 1) -> Color {
             adaptive(
                 dark: .rgb(rgb, opacity),
-                light: .rgb(rgb.scaled(0.62), opacity),
+                light: .rgb(rgb.scaled(0.55), opacity),
                 darkContrast: .rgb(rgb.mixed(towards: 1, by: 0.25), opacity),
-                lightContrast: .rgb(rgb.scaled(0.48), opacity))
+                lightContrast: .rgb(rgb.scaled(0.42), opacity))
         }
 
         static let accentGradient = LinearGradient(
-            colors: [Palette.electricBlue.color, Palette.violet.color],
+            colors: [primaryFill, primaryFill],
             startPoint: .top,
             endPoint: .bottom
         )
         static let focusGradient = LinearGradient(
-            colors: [Palette.cyan.color, Palette.electricBlue.color, Palette.violet.color, Palette.magenta.color.opacity(0.8)],
+            colors: [adaptive(dark: .white(0.42), light: .black(0.32)), adaptive(dark: .white(0.24), light: .black(0.20))],
             startPoint: .leading,
             endPoint: .trailing
         )
-        /// Focus ring for the input field in Light and for Increase Contrast, where the pastel
-        /// gradient has too little contrast against the surface.
         static let focusSolid = adaptive(
-            dark: .rgb(Palette.cyan, 1.0), light: .rgb(LokiRGB(0.0, 0.40, 0.90), 1.0),
+            dark: .white(0.55), light: .black(0.42),
             darkContrast: .white(1.0), lightContrast: .black(1.0))
     }
 

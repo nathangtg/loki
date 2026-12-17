@@ -46,7 +46,7 @@ struct ExpandedCardView: View {
 }
 
 extension ExpandedCardView {
-    /// A soft gradient outline, or a solid line with Increase Contrast.
+    /// Clean Liquid Glass edge bevel, or a solid line with Increase Contrast.
     fileprivate var cardStroke: AnyShapeStyle {
         if contrast == .increased { return AnyShapeStyle(LokiDesign.Colors.cardStrokeSolid) }
         return AnyShapeStyle(
@@ -54,7 +54,7 @@ extension ExpandedCardView {
                 colors: [
                     LokiDesign.Colors.cardStrokeLeading,
                     LokiDesign.Colors.cardStrokeMiddle,
-                    LokiDesign.Colors.tint(controller.phase.tint, opacity: 0.25),
+                    LokiDesign.Colors.cardStrokeLeading.opacity(0.45),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -62,9 +62,7 @@ extension ExpandedCardView {
     }
 }
 
-/// Glass with a faint, state-tinted light at the top that echoes the bubble: dark glass in the Dark
-/// appearance, a light wash over the material in Light, and a solid window fill when Reduce
-/// Transparency is on.
+/// Clean neutral frosted Liquid Glass surface — no neon radial gradients.
 private struct CardBackground: View {
     let phase: AssistantPhase
     @Environment(\.colorScheme) private var scheme
@@ -74,29 +72,18 @@ private struct CardBackground: View {
         ZStack {
             if reduceTransparency {
                 Rectangle().fill(Color(nsColor: .windowBackgroundColor))
-                if scheme == .dark {
-                    Rectangle().fill(LokiDesign.Palette.abyss.color(opacity: 0.55))
-                }
             } else {
-                Rectangle().fill(.regularMaterial)
+                Rectangle().fill(.ultraThinMaterial)
                 Rectangle().fill(LokiDesign.Colors.cardWash)
             }
-            RadialGradient(
+            // Subtle top glass sheen only
+            LinearGradient(
                 colors: [
-                    phase.tint.color(opacity: scheme == .dark ? 0.20 : 0.12),
-                    phase.tint.color(opacity: 0),
+                    Color.white.opacity(scheme == .dark ? 0.06 : 0.28),
+                    .clear,
                 ],
-                center: .topLeading,
-                startRadius: 0,
-                endRadius: 320
-            )
-            RadialGradient(
-                colors: [
-                    LokiDesign.Palette.violet.color(opacity: scheme == .dark ? 0.08 : 0.05), .clear,
-                ],
-                center: .bottomTrailing,
-                startRadius: 0,
-                endRadius: 280
+                startPoint: .top,
+                endPoint: .center
             )
         }
     }
@@ -111,7 +98,6 @@ private struct CardHeader: View {
     var body: some View {
         HStack(spacing: LokiDesign.Spacing.m) {
             BubbleView(model: controller.bubble, mini: true)
-                .matchedGeometryEffect(id: "bubble", in: bubbleSpace)
                 .frame(width: LokiDesign.Bubble.miniFrame, height: LokiDesign.Bubble.miniFrame)
                 .contentShape(Circle())
                 .onTapGesture { controller.toggleVoice() }
@@ -277,17 +263,11 @@ struct InputBar: View {
             RoundedRectangle(cornerRadius: LokiDesign.Radius.input, style: .continuous)
                 .stroke(inputStroke, lineWidth: inputStrokeWidth)
         )
-        .shadow(
-            color: LokiDesign.Palette.cyan.color(opacity: focused && scheme == .dark ? 0.20 : 0),
-            radius: 10
-        )
         .scaleEffect(submitFlash ? 0.992 : 1)
         .animation(LokiDesign.Motion.focus, value: focused)
         .animation(LokiDesign.Motion.focus, value: submitFlash)
         .onAppear {
-            // The panel becomes key shortly after the window grows; focus once it can accept it.
-            Task {
-                try? await Task.sleep(nanoseconds: 180_000_000)
+            Task { @MainActor in
                 focused = true
             }
         }
@@ -343,12 +323,12 @@ struct InputBar: View {
         return Button(action: submit) {
             Image(systemName: "arrow.up")
                 .font(LokiDesign.Typography.symbolControl)
-                .foregroundColor(enabled ? .white : LokiDesign.Colors.textTertiary)
+                .foregroundColor(enabled ? LokiDesign.Colors.primaryForeground : LokiDesign.Colors.textTertiary)
                 .frame(width: 30, height: 30)
                 .background(
                     Circle().fill(
                         enabled
-                            ? AnyShapeStyle(LokiDesign.Colors.accentGradient)
+                            ? AnyShapeStyle(LokiDesign.Colors.primaryFill)
                             : AnyShapeStyle(LokiDesign.Colors.surface)
                     )
                 )
