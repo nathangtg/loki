@@ -2,6 +2,7 @@ import Foundation
 
 // Register all checks here.
 runSmokeChecks()
+runCoreSafetyChecks()
 
 if recordedFailures.isEmpty {
     print("All checks passed.")

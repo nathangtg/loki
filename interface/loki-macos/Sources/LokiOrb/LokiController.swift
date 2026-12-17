@@ -34,10 +34,18 @@ final class LokiController: ObservableObject {
                 captureOrigin = .manual
                 commandTimer = nil
                 graceSecondsRemaining = 0
+                stopScreenCaptureLoop()
                 startWakeListenerIfNeeded()
-            } else if wakeListener.state != .stopped {
-                // Not idle (capturing, working or speaking): the microphone must stay free.
-                wakeListener.stop()
+            } else {
+                if wakeListener.state != .stopped {
+                    // Not idle (capturing, working or speaking): the microphone must stay free.
+                    wakeListener.stop()
+                }
+                if phase == .thinking || phase == .executing {
+                    startScreenCaptureLoopIfEnabled()
+                } else {
+                    stopScreenCaptureLoop()
+                }
             }
         }
     }
@@ -73,6 +81,7 @@ final class LokiController: ObservableObject {
 
     private let audioCapture = AudioCaptureService()
     private let speechOutput = SpeechOutputService()
+    private let screenCapture = ScreenCaptureService()
     private let client = OrchestrationClient()
     private let settings = LokiSettings.shared
     private let announcer = AccessibilityAnnouncer()
@@ -82,6 +91,7 @@ final class LokiController: ObservableObject {
     private var cueSounds: [NSSound] = []
     private var activeJobId: String? = nil
     private var pollTask: Task<Void, Never>? = nil
+    private var captureLoopTask: Task<Void, Never>? = nil
     private var settleTask: Task<Void, Never>? = nil
     /// Pending single restart of the wake listener after an unexpected microphone stop.
     private var wakeRetryTask: Task<Void, Never>? = nil
@@ -229,8 +239,33 @@ final class LokiController: ObservableObject {
 
     deinit {
         pollTask?.cancel()
+        captureLoopTask?.cancel()
         settleTask?.cancel()
         wakeRetryTask?.cancel()
+    }
+
+    // MARK: - Screen capture loop (macOS 14+)
+
+    private func startScreenCaptureLoopIfEnabled() {
+        guard settings.visionFallbackEnabled, captureLoopTask == nil else { return }
+        if #available(macOS 14.0, *) {
+            captureLoopTask = Task { [weak self] in
+                var first = true
+                while !Task.isCancelled {
+                    guard let self, self.phase == .thinking || self.phase == .executing else { break }
+                    if let frame = try? await self.screenCapture.captureOnce(forceEmit: first) {
+                        await self.client.uploadScreenFrame(frame)
+                        first = false
+                    }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+        }
+    }
+
+    private func stopScreenCaptureLoop() {
+        captureLoopTask?.cancel()
+        captureLoopTask = nil
     }
 
     // MARK: - Window / UI intents
@@ -365,6 +400,7 @@ final class LokiController: ObservableObject {
         speechOutput.stop()
         client.stopServerSpeech()
         client.cancelActiveJob()
+        stopScreenCaptureLoop()
         pollTask?.cancel()
         pollTask = nil
         activeJobId = nil
