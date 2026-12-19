@@ -117,6 +117,65 @@ def test_did_ax_insert_normalizes_nbsp_and_crlf():
     assert _did_ax_insert("foo", "foo", "foo bar", require_count_increase=True) is False
 
 
+def _count_nodes(root):
+    count = 0
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        count += 1
+        stack.extend(node.children)
+    return count
+
+
+def _fake_batch_attrs(element):
+    return {
+        "AXRole": "AXGroup",
+        "AXTitle": "",
+        "AXDescription": "",
+        "AXValue": None,
+        "AXIdentifier": "",
+        "AXRoleDescription": "",
+        "AXSubrole": "",
+        "AXEnabled": True,
+        "AXFocused": False,
+        "AXPosition": None,
+        "AXSize": None,
+        "AXChildren": element["children"],
+    }
+
+
+def _make_synthetic_tree(depth):
+    if depth == 0:
+        return {"children": []}
+    return {"children": [_make_synthetic_tree(depth - 1), _make_synthetic_tree(depth - 1)]}
+
+
+def test_build_node_enforces_node_budget(monkeypatch):
+    import src.tools.utils.ax_locator as ax_locator
+
+    monkeypatch.setattr(ax_locator, "ax_attrs_batch", _fake_batch_attrs)
+    root_el = _make_synthetic_tree(6)  # 127 nodes without a budget
+
+    tree = ax_locator._build_node(
+        root_el, depth=0, max_depth=22, use_batch_ipc=True, prune_menus=False, remaining=[5]
+    )
+    assert tree is not None
+    assert _count_nodes(tree) == 5
+
+
+def test_build_node_without_budget_walks_whole_tree(monkeypatch):
+    import src.tools.utils.ax_locator as ax_locator
+
+    monkeypatch.setattr(ax_locator, "ax_attrs_batch", _fake_batch_attrs)
+    root_el = _make_synthetic_tree(3)  # 15 nodes
+
+    tree = ax_locator._build_node(
+        root_el, depth=0, max_depth=22, use_batch_ipc=True, prune_menus=False, remaining=None
+    )
+    assert tree is not None
+    assert _count_nodes(tree) == 15
+
+
 def test_locator_cache_is_generation_based_not_time_based(monkeypatch):
     import src.tools.utils.ax_locator as ax_locator
 
