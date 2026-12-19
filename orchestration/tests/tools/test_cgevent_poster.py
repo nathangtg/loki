@@ -28,6 +28,19 @@ def test_resolve_key_combo():
     assert code == 17
     assert flags == (0x00100000 | 0x00020000)
 
+
+def test_carbon_keycode_lookup_is_cached(monkeypatch):
+    import src.tools.utils.cgevent_poster as cp
+
+    calls = []
+    monkeypatch.setattr(cp, "_carbon_keycode_for_char_uncached", lambda ch: calls.append(ch) or 42)
+    monkeypatch.setattr(cp.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(cp, "_CHAR_KEYCODE_CACHE", {})
+
+    assert cp._carbon_keycode_for_char("a") == 42
+    assert cp._carbon_keycode_for_char("a") == 42
+    assert calls == ["a"]
+
     code_ret, flags_ret = resolve_key_combo("return")
     assert code_ret == 36
     assert flags_ret == 0
