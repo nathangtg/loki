@@ -34,6 +34,7 @@ from src.inference.grammar import (
 )
 from src.inference.local_artifacts import require_verified_gguf
 from src.inference.mlx_grammar import build_mlx_logits_processor
+from src.runtime_memory import configure_mlx, is_constrained, release_mlx_cache
 from src.runtime_policy import OfflinePolicyError, strict_offline
 
 LOGGER = logging.getLogger(__name__)
@@ -41,6 +42,14 @@ LOGGER = logging.getLogger(__name__)
 _llm_instance = None
 _mm_llm_instance = None
 _llm_lock = threading.Lock()
+# llama.cpp and MLX contexts are not thread-safe; warmup and jobs must not decode concurrently.
+_infer_lock = threading.RLock()
+
+
+def _multimodal_unavailable(feature: str) -> RuntimeError:
+    if is_constrained():
+        return RuntimeError(f"{feature} is disabled on the 8 GB memory profile (LOKI_MEMORY_PROFILE=8gb).")
+    return RuntimeError(f"{feature} requires LOKI_MMPROJ_PATH to be set (Gemma4ChatHandler with mmproj).")
 _mlx_instance: Optional[tuple] = None
 _mlx_backend_kind: str = "mlx_lm"
 _mlx_prompt_cache: Optional[dict] = None
@@ -63,6 +72,7 @@ def _get_mlx_llm() -> tuple:
                 "LOKI_MLX_MODEL_PATH (or LOKI_MODEL_PATH) is not set for MLX backend."
             )
 
+        configure_mlx()
         LOGGER.info("llm: loading MLX model %s into Apple Silicon Unified Memory", target_path)
         load_kwargs = {"adapter_path": LORA_ADAPTER_PATH} if LORA_ADAPTER_PATH else {}
         model = None
@@ -432,15 +442,17 @@ def call_llm(
 
     if LLM_BACKEND == "mlx" and not images:
         try:
-            started = time.perf_counter()
-            text = _call_llm_mlx(
-                chat_messages=chat_messages,
-                num_predict=num_predict,
-                temperature=temperature,
-                json_format=json_format,
-                grammar=grammar,
-            )
-            telemetry.record_llm(time.perf_counter() - started)
+            with _infer_lock:
+                started = time.perf_counter()
+                text = _call_llm_mlx(
+                    chat_messages=chat_messages,
+                    num_predict=num_predict,
+                    temperature=temperature,
+                    json_format=json_format,
+                    grammar=grammar,
+                )
+                telemetry.record_llm(time.perf_counter() - started)
+                release_mlx_cache()
             return text
         except Exception as exc:
             LOGGER.error("llm: MLX generation failed: %s", exc)
@@ -457,14 +469,15 @@ def call_llm(
         call_kwargs["grammar"] = grammar
 
     try:
-        _reset_llama_perf(llm)
-        started = time.perf_counter()
-        response = llm.create_chat_completion(**call_kwargs)
-        telemetry.record_llm(
-            time.perf_counter() - started,
-            response.get("usage"),
-            perf=_read_llama_perf(llm),
-        )
+        with _infer_lock:
+            _reset_llama_perf(llm)
+            started = time.perf_counter()
+            response = llm.create_chat_completion(**call_kwargs)
+            telemetry.record_llm(
+                time.perf_counter() - started,
+                response.get("usage"),
+                perf=_read_llama_perf(llm),
+            )
         content = response["choices"][0]["message"]["content"].strip()
         if not content:
             LOGGER.warning(
@@ -484,10 +497,7 @@ def call_llm_audio(
     temperature: float = 0.0,
 ) -> str:
     if not MMPROJ_PATH:
-        raise RuntimeError(
-            "call_llm_audio requires LOKI_MMPROJ_PATH to be set "
-            "(Gemma4ChatHandler with audio support)"
-        )
+        raise _multimodal_unavailable("call_llm_audio")
 
     if not os.path.isfile(wav_path):
         raise FileNotFoundError(f"Audio file not found: {wav_path}")
@@ -502,25 +512,26 @@ def call_llm_audio(
     LOGGER.info("llm: transcribing audio %s (%s, %d b64 chars)", wav_path, audio_format, len(audio_b64))
 
     llm = _get_mm_llm()
-    response = llm.create_chat_completion(
-        messages=[
-            {"role": "system", "content": prompt},
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "input_audio",
-                        "input_audio": {
-                            "data": audio_b64,
-                            "format": audio_format,
+    with _infer_lock:
+        response = llm.create_chat_completion(
+            messages=[
+                {"role": "system", "content": prompt},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "input_audio",
+                            "input_audio": {
+                                "data": audio_b64,
+                                "format": audio_format,
+                            },
                         },
-                    },
-                ],
-            },
-        ],
-        max_tokens=num_predict,
-        temperature=temperature,
-    )
+                    ],
+                },
+            ],
+            max_tokens=num_predict,
+            temperature=temperature,
+        )
 
     content = response["choices"][0]["message"]["content"].strip()
     LOGGER.info("llm: audio transcription result: %s", content[:120])
@@ -535,10 +546,7 @@ def call_llm_vision(
     temperature: float = 0.0,
 ) -> str:
     if not MMPROJ_PATH:
-        raise RuntimeError(
-            "call_llm_vision requires LOKI_MMPROJ_PATH to be set "
-            "(Gemma4ChatHandler with vision support)"
-        )
+        raise _multimodal_unavailable("call_llm_vision")
 
     if not os.path.isfile(img_path):
         raise FileNotFoundError(f"Image file not found: {img_path}")
@@ -562,26 +570,27 @@ def call_llm_vision(
     LOGGER.info("llm: vision analysis of %s (%d b64 chars)", img_path, len(img_b64))
 
     llm = _get_mm_llm()
-    response = llm.create_chat_completion(
-        messages=[
-            {"role": "system", "content": system},
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": data_uri},
-                    },
-                    {
-                        "type": "text",
-                        "text": prompt,
-                    },
-                ],
-            },
-        ],
-        max_tokens=num_predict,
-        temperature=temperature,
-    )
+    with _infer_lock:
+        response = llm.create_chat_completion(
+            messages=[
+                {"role": "system", "content": system},
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": data_uri},
+                        },
+                        {
+                            "type": "text",
+                            "text": prompt,
+                        },
+                    ],
+                },
+            ],
+            max_tokens=num_predict,
+            temperature=temperature,
+        )
 
     content = response["choices"][0]["message"]["content"].strip()
     LOGGER.info("llm: vision result: %s", content[:120])
