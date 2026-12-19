@@ -122,6 +122,7 @@ struct CompactBubbleView: View {
             )
             .onHover { inside in
                 withAnimation(LokiDesign.Motion.focus) { hover.isOn = inside }
+                controller.bubble.isHovering = inside
             }
         }
         .animation(LokiDesign.Motion.message, value: controller.phase)
