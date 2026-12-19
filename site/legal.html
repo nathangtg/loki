@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+        />
+        <title>LOKI Legal, Licensing &amp; Third-Party Dependencies</title>
+        <meta
+            name="description"
+            content="Complete legal compliance and third-party dependency ledger for LOKI across Python, Swift, Rust, bundled fonts, and upstream model weights."
+        />
+        <meta name="theme-color" content="#f4efe3" />
+        <link rel="icon" href="assets/loki.svg" type="image/svg+xml" />
+        <link
+            rel="preload"
+            href="fonts/source-serif-4-latin-400-normal.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link rel="stylesheet" href="css/site.css" />
+        <script src="js/theme-init.js"></script>
+        <script src="js/site.js" defer></script>
+    </head>
+    <body id="top">
+        <a class="skip" href="#main">Skip to legal and dependencies</a>
+
+        <header class="wide masthead">
+            <a class="brand" href="index.html"
+                ><img
+                    src="assets/loki.svg"
+                    alt=""
+                    width="32"
+                    height="32"
+                /><span>LOKI</span></a
+            >
+            <nav aria-label="Site navigation">
+                <a href="index.html">Findings</a>
+                <a href="architecture.html">Architecture</a>
+                <a href="install.html">Install</a>
+                <a href="integrity.html">Integrity</a>
+                <a href="legal.html" aria-current="page">Legal</a>
+                <a href="https://github.com/nathangtg/loki">Source</a>
+                <button
+                    type="button"
+                    class="theme-toggle"
+                    data-theme-toggle
+                    aria-pressed="false"
+                    aria-label="Switch to dark mode"
+                >
+                    <svg
+                        class="icon-moon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <path
+                            d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"
+                        />
+                    </svg>
+                    <svg
+                        class="icon-sun"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <circle cx="12" cy="12" r="4.2" />
+                        <path
+                            d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
+                        />
+                    </svg>
+                    <span data-theme-label>Dark</span>
+                </button>
+            </nav>
+        </header>
+
+        <nav class="toc" aria-label="Sections">
+            <ul class="wide">
+                <li><a href="#python-deps">Python packages</a></li>
+                <li><a href="#swift-deps">Swift &amp; macOS</a></li>
+                <li><a href="#rust-deps">Rust crates</a></li>
+                <li><a href="#models-assets">Models &amp; fonts</a></li>
+                <li><a href="#compliance">Compliance &amp; disclaimer</a></li>
+            </ul>
+            <span class="toc-progress" aria-hidden="true"></span>
+        </nav>
+
+        <main id="main">
+            <div class="wide hero hero-install">
+                <div class="hero-text">
+                    <div class="title-block">
+                        <h1>Legal, licensing &amp; dependency ledger</h1>
+                        <p class="dateline">
+                            Third-party software bill of materials across
+                            Python, Swift, Rust, bundled fonts, and model
+                            weights, extracted directly from
+                            <code>pyproject.toml</code>, <code>uv.lock</code>,
+                            <code>Package.swift</code>, and
+                            <code>Cargo.lock</code>.
+                        </p>
+                    </div>
+                    <div class="hero-prose">
+                        <p class="lede">
+                            LOKI’s own source code is licensed under the
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                                >Apache License, Version 2.0</a
+                            >. Every direct third-party dependency, its pinned
+                            version, its license metadata, and its role in the
+                            system are documented below for open-source and
+                            academic compliance review.
+                        </p>
+                    </div>
+                </div>
+
+                <aside class="hero-aside" aria-label="Dependency inventory summary">
+                    <p class="hero-aside-title">Inventory at a glance</p>
+                    <dl class="hero-spec">
+                        <div>
+                            <dt>LOKI source license</dt>
+                            <dd>Apache-2.0</dd>
+                        </div>
+                        <div>
+                            <dt>SwiftUI third-party packages</dt>
+                            <dd>0 (Apple SDK only)</dd>
+                        </div>
+                        <div>
+                            <dt>Python direct packages</dt>
+                            <dd>26 core · 2 opt · 2 dev</dd>
+                        </div>
+                        <div>
+                            <dt>Rust crates (loki-runtime)</dt>
+                            <dd>4 direct · 13 locked</dd>
+                        </div>
+                        <div>
+                            <dt>Bundled web fonts</dt>
+                            <dd>Source Serif 4 (OFL-1.1)</dd>
+                        </div>
+                        <div>
+                            <dt>Model weights in Git</dt>
+                            <dd>0 (user-downloaded)</dd>
+                        </div>
+                    </dl>
+                </aside>
+            </div>
+
+            <!-- Python Orchestration Dependencies --------------------------------------------- -->
+            <section class="wide" id="python-deps">
+                <h2>Python orchestration dependencies</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            All 30 direct packages declared in
+                            <code>orchestration/pyproject.toml</code> (26 core
+                            runtime, 2 optional <code>torch-extras</code>, and 2
+                            development tools), with exact versions resolved in
+                            <code>orchestration/uv.lock</code> and licenses read
+                            from each package’s distribution metadata.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p><strong>Copyleft notice (Kokoro G2P)</strong></p>
+                        <p>
+                            <code>phonemizer-fork</code> (GPL-3.0-or-later),
+                            <code>num2words</code> (LGPL-2.1-or-later), and
+                            <code>espeakng-loader</code> (loads GPL-3.0-or-later
+                            <code>eSpeak NG</code>) are used only for the
+                            opt-in Kokoro MLX TTS phonemizer. macOS
+                            <code>say</code> is the default TTS backend. If you
+                            redistribute a combined bundle including Kokoro’s
+                            phonemizer, verify GPL/LGPL obligations.
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="dep-controls" data-dep-filter="python">
+                    <input
+                        type="search"
+                        class="dep-search"
+                        placeholder="Filter Python packages, licenses, or roles…"
+                        aria-label="Filter Python dependencies"
+                        data-dep-search
+                    />
+                    <div class="dep-filter-btns" role="group" aria-label="Filter by license class">
+                        <button type="button" class="arch-btn" data-dep-class="all" aria-pressed="true">
+                            All (30)
+                        </button>
+                        <button type="button" class="arch-btn" data-dep-class="permissive" aria-pressed="false">
+                            Permissive (27)
+                        </button>
+                        <button type="button" class="arch-btn" data-dep-class="copyleft" aria-pressed="false">
+                            Copyleft / Review (3)
+                        </button>
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table data-dep-table="python">
+                        <caption>
+                            <b>Table 1</b>
+                            Direct Python packages in
+                            <code>orchestration/pyproject.toml</code> (pinned in
+                            <code>uv.lock</code>)
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Package</th>
+                                <th scope="col">Version</th>
+                                <th scope="col">Group</th>
+                                <th scope="col">License</th>
+                                <th scope="col">Role in LOKI</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>langgraph</code></th>
+                                <td><code>1.2.12</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Agent state machine (plan, route, observe, reason, act, reflect)</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>langchain-core</code></th>
+                                <td><code>1.6.6</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Core graph message and runnable abstractions</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>llama-cpp-python</code></th>
+                                <td><code>0.3.33</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Local GGUF LLM and EmbeddingGemma inference via Metal</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>mlx-lm</code></th>
+                                <td><code>0.32.2</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Optional Apple Silicon MLX language-model backend</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>mlx-audio</code></th>
+                                <td><code>0.5.4</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Opt-in Kokoro-82M 4-bit MLX speech synthesis runtime</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>moonshine-voice</code></th>
+                                <td><code>0.1.5</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Streaming Tiny and Small ONNX speech-to-text</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>misaki</code></th>
+                                <td><code>0.9.4</code></td>
+                                <td>Core</td>
+                                <td>Apache-2.0</td>
+                                <td>Grapheme-to-phoneme pipeline for Kokoro TTS</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>spacy</code></th>
+                                <td><code>3.8.16</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>English POS tagging for Misaki phonemization</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>en-core-web-sm</code></th>
+                                <td><code>3.8.0</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Small English spaCy statistical model</td>
+                            </tr>
+                            <tr data-lic-class="copyleft">
+                                <th scope="row"><code>phonemizer-fork</code></th>
+                                <td><code>3.3.2</code></td>
+                                <td>Core (Kokoro)</td>
+                                <td><strong>GPL-3.0-or-later</strong></td>
+                                <td>Fallback English phonemizer used by Misaki</td>
+                            </tr>
+                            <tr data-lic-class="copyleft">
+                                <th scope="row"><code>num2words</code></th>
+                                <td><code>0.5.14</code></td>
+                                <td>Core (Kokoro)</td>
+                                <td><strong>LGPL-2.1-or-later</strong></td>
+                                <td>Number-to-word normalization for TTS</td>
+                            </tr>
+                            <tr data-lic-class="copyleft">
+                                <th scope="row"><code>espeakng-loader</code></th>
+                                <td><code>0.2.4</code></td>
+                                <td>Core (Kokoro)</td>
+                                <td><strong>Unlisted in wheel metadata</strong> (loads GPL-3.0-or-later eSpeak NG)</td>
+                                <td>Shared library loader for eSpeak NG phonemizer backend</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>huggingface-hub</code></th>
+                                <td><code>1.13.0</code></td>
+                                <td>Core</td>
+                                <td>Apache-2.0</td>
+                                <td>Resumable pinned model downloads and HF auth</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>google-crc32c</code></th>
+                                <td><code>1.9.0</code></td>
+                                <td>Core</td>
+                                <td>Apache-2.0</td>
+                                <td>CRC32C integrity verification for Moonshine STT artifacts</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>qdrant-client</code></th>
+                                <td><code>1.17.1</code></td>
+                                <td>Core</td>
+                                <td>Apache-2.0</td>
+                                <td>Embedded local vector store for site and element retrieval</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>playwright</code></th>
+                                <td><code>1.59.0</code></td>
+                                <td>Core</td>
+                                <td>Apache-2.0</td>
+                                <td>Optional browser automation and CDP page inspection</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>pyobjc-framework-ApplicationServices</code></th>
+                                <td><code>12.1</code></td>
+                                <td>Core (macOS)</td>
+                                <td>MIT</td>
+                                <td>Native macOS Accessibility (<code>AXUIElement</code>) bridge</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>pyobjc-framework-Cocoa</code></th>
+                                <td><code>12.1</code></td>
+                                <td>Core (macOS)</td>
+                                <td>MIT</td>
+                                <td>AppKit / NSWorkspace application inspection</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>pyobjc-framework-Quartz</code></th>
+                                <td><code>12.1</code></td>
+                                <td>Core (macOS)</td>
+                                <td>MIT</td>
+                                <td><code>CGEventPoster</code> native Background and Drive input events</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>PyAutoGUI</code></th>
+                                <td><code>0.9.54</code></td>
+                                <td>Core</td>
+                                <td>BSD-3-Clause</td>
+                                <td>Fallback coordinate input helpers</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>mss</code></th>
+                                <td><code>10.2.0</code></td>
+                                <td>Core</td>
+                                <td>MIT</td>
+                                <td>Fallback display frame capture when Vision is enabled</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>pillow</code></th>
+                                <td><code>12.3.0</code></td>
+                                <td>Core</td>
+                                <td>MIT-CMU</td>
+                                <td>Image scaling and JPEG encoding for vision frames</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>numpy</code></th>
+                                <td><code>2.3.5</code></td>
+                                <td>Core</td>
+                                <td>BSD-3-Clause</td>
+                                <td>PCM audio buffers, vector math, and MRL truncation</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>scipy</code></th>
+                                <td><code>1.17.1</code></td>
+                                <td>Core</td>
+                                <td>BSD-3-Clause</td>
+                                <td>Audio resampling and signal processing helpers</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>requests</code></th>
+                                <td><code>2.33.1</code></td>
+                                <td>Core</td>
+                                <td>Apache-2.0</td>
+                                <td>Local loopback HTTP client (Ollama daemon, web tools)</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>python-dotenv</code></th>
+                                <td><code>1.2.2</code></td>
+                                <td>Core</td>
+                                <td>BSD-3-Clause</td>
+                                <td>Loading configuration from repository <code>.env</code></td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>sentence-transformers</code></th>
+                                <td><code>5.6.0</code></td>
+                                <td>Optional (<code>torch-extras</code>)</td>
+                                <td>Apache-2.0</td>
+                                <td>Optional PyTorch embedding backend (pulls PyTorch BSD-3-Clause and Transformers Apache-2.0)</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>llmlingua</code></th>
+                                <td><code>0.2.2</code></td>
+                                <td>Optional (<code>torch-extras</code>)</td>
+                                <td>MIT</td>
+                                <td>Optional prompt compression for long web pages (disabled on 8 GB profile)</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>pytest</code></th>
+                                <td><code>9.2.0</code></td>
+                                <td>Dev</td>
+                                <td>MIT</td>
+                                <td>Python unit and integration test runner</td>
+                            </tr>
+                            <tr data-lic-class="permissive">
+                                <th scope="row"><code>ruff</code></th>
+                                <td><code>0.17.4</code></td>
+                                <td>Dev</td>
+                                <td>MIT</td>
+                                <td>Python static linter and formatter</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- SwiftUI macOS App Dependencies ------------------------------------------------ -->
+            <section class="wide" id="swift-deps">
+                <h2>macOS SwiftUI app dependencies</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            <code>interface/loki-macos/Package.swift</code>
+                            declares <strong>zero third-party Swift packages</strong>.
+                            All three targets (<code>LokiOrb</code>,
+                            <code>LokiOrbCore</code>, and
+                            <code>LokiOrbChecks</code>) compile directly against
+                            Apple’s built-in macOS SDK frameworks:
+                        </p>
+                        <ul class="plain">
+                            <li>
+                                <strong>UI &amp; system lifecycle:</strong>
+                                <code>SwiftUI</code>, <code>AppKit</code>,
+                                <code>Foundation</code>, <code>Combine</code>,
+                                <code>ServiceManagement</code>,
+                                <code>UniformTypeIdentifiers</code>
+                            </li>
+                            <li>
+                                <strong>Audio &amp; speech:</strong>
+                                <code>AVFoundation</code>, <code>Speech</code>
+                            </li>
+                            <li>
+                                <strong>Accessibility, safety &amp; vision:</strong>
+                                <code>ApplicationServices</code>,
+                                <code>CoreGraphics</code>,
+                                <code>ScreenCaptureKit</code>,
+                                <code>Network</code>
+                            </li>
+                        </ul>
+                    </div>
+                    <aside class="note">
+                        <p><strong>Supply-chain benefit</strong></p>
+                        <p>
+                            Zero external Swift dependencies means the native
+                            macOS binary requires no network access to compile
+                            and has no third-party code running inside the
+                            privileged Accessibility or Keychain client.
+                        </p>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- Rust Supervisor Dependencies -------------------------------------------------- -->
+            <section class="wide" id="rust-deps">
+                <h2>Rust runtime supervisor crates</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            <code>runtime/Cargo.toml</code> keeps the optional
+                            <code>loki-runtime</code> supervisor intentionally
+                            minimal: 3 runtime crates, 1 build-time Objective-C
+                            compiler crate (<code>cc</code> for
+                            <code>runtime/shim/darwin.m</code>), and 9
+                            transitive crates in <code>runtime/Cargo.lock</code>.
+                            All 13 crates use permissive licenses.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Pinned exact versions in
+                            <code>runtime/Cargo.toml</code> ensure reproducible
+                            builds with zero async runtime overhead (no Tokio or
+                            Hyper dependency tree).
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 2</b>
+                            Complete crate inventory in
+                            <code>runtime/Cargo.lock</code> (13 crates)
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Crate</th>
+                                <th scope="col">Version</th>
+                                <th scope="col">Kind</th>
+                                <th scope="col">License</th>
+                                <th scope="col">Role</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row"><code>libc</code></th>
+                                <td><code>0.2.169</code></td>
+                                <td>Direct</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>POSIX signals, Unix sockets, and macOS syscall bindings</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>serde</code></th>
+                                <td><code>1.0.217</code></td>
+                                <td>Direct</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>Control API and sidecar IPC serialization</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>serde_json</code></th>
+                                <td><code>1.0.134</code></td>
+                                <td>Direct</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>JSON parsing for <code>/ready</code>, <code>/runtime/evict</code>, and worker protocol</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>cc</code></th>
+                                <td><code>1.2.7</code></td>
+                                <td>Direct (build)</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>Compiles <code>runtime/shim/darwin.m</code> macOS pressure/thermal shim</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>serde_derive</code></th>
+                                <td><code>1.0.217</code></td>
+                                <td>Transitive</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>Proc-macro derive for <code>serde</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>proc-macro2</code>, <code>quote</code>, <code>syn</code></th>
+                                <td><code>1.0.107</code> / <code>1.0.47</code> / <code>2.0.119</code></td>
+                                <td>Transitive</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>Proc-macro code generation for <code>serde_derive</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>unicode-ident</code></th>
+                                <td><code>1.0.27</code></td>
+                                <td>Transitive</td>
+                                <td>(MIT OR Apache-2.0) AND Unicode-3.0</td>
+                                <td>Identifier parsing for <code>proc-macro2</code> / <code>syn</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>itoa</code></th>
+                                <td><code>1.0.19</code></td>
+                                <td>Transitive</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>Fast integer formatting for <code>serde_json</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>ryu</code></th>
+                                <td><code>1.0.23</code></td>
+                                <td>Transitive</td>
+                                <td>Apache-2.0 OR BSL-1.0</td>
+                                <td>Floating-point formatting for <code>serde_json</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>memchr</code></th>
+                                <td><code>2.8.4</code></td>
+                                <td>Transitive</td>
+                                <td>Unlicense OR MIT</td>
+                                <td>Byte scanning for <code>serde_json</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>shlex</code></th>
+                                <td><code>1.3.0</code></td>
+                                <td>Transitive</td>
+                                <td>MIT OR Apache-2.0</td>
+                                <td>Compiler flag splitting for <code>cc</code></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Models, Fonts & Optional External Runtimes ------------------------------------ -->
+            <section class="wide" id="models-assets">
+                <h2>Models, bundled fonts &amp; external runtimes</h2>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 3</b>
+                            Non-code assets, upstream models, and optional
+                            external binaries
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Asset / runtime</th>
+                                <th scope="col">Bundled in repo?</th>
+                                <th scope="col">License / terms</th>
+                                <th scope="col">Attribution / source</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Source Serif 4 (WOFF2 fonts)</th>
+                                <td>Yes (<code>site/fonts/</code>)</td>
+                                <td>SIL Open Font License 1.1</td>
+                                <td>
+                                    Copyright 2014–2023 Adobe. Full text in
+                                    <a href="fonts/LICENSE.md"
+                                        ><code>site/fonts/LICENSE.md</code></a
+                                    >
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Gemma 4 E2B Instruct (GGUF)</th>
+                                <td>No (downloaded by user)</td>
+                                <td>Gemma Terms of Use</td>
+                                <td>Google / Unsloth GGUF quantization</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">EmbeddingGemma-300M (GGUF / HF)</th>
+                                <td>No (downloaded by user)</td>
+                                <td>Gemma Terms of Use</td>
+                                <td>Google / ggml-org (base HF repo gated)</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Kokoro-82M 4-bit (MLX)</th>
+                                <td>No (downloaded by user)</td>
+                                <td>Apache License 2.0</td>
+                                <td>hexgrad / mlx-community</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Moonshine Tiny &amp; Small Streaming</th>
+                                <td>No (downloaded by user)</td>
+                                <td>MIT License</td>
+                                <td>Useful Sensors / Moonshine AI</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Ollama (optional local daemon)</th>
+                                <td>No (installed by user)</td>
+                                <td>MIT License</td>
+                                <td>Connected only over loopback <code>127.0.0.1:11434</code></td>
+                            </tr>
+                            <tr>
+                                <th scope="row">llama.cpp <code>llama-server</code> (sidecar mode)</th>
+                                <td>No (installed via Homebrew)</td>
+                                <td>MIT License</td>
+                                <td>Optional worker binary for <code>LOKI_INFER_MODE=sidecar</code></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Compliance & Disclaimer ------------------------------------------------------- -->
+            <section class="wide" id="compliance">
+                <h2>Compliance, privacy &amp; warranty disclaimer</h2>
+                <div class="row">
+                    <div class="main">
+                        <ul class="plain">
+                            <li>
+                                <strong>Redistribution checklist:</strong> Retain
+                                <a
+                                    href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                                    >LICENSE</a
+                                >,
+                                <a
+                                    href="https://github.com/nathangtg/loki/blob/main/NOTICE"
+                                    >NOTICE</a
+                                >, and
+                                <a href="fonts/LICENSE.md"
+                                    ><code>site/fonts/LICENSE.md</code></a
+                                >
+                                when redistributing source or site files. Check
+                                upstream package licenses in
+                                <code>orchestration/uv.lock</code> (especially
+                                the optional Kokoro phonemizer dependencies)
+                                before shipping a bundled binary.
+                            </li>
+                            <li>
+                                <strong>No warranty (Apache 2.0 Section 7):</strong>
+                                LOKI is provided &ldquo;AS IS&rdquo;, without
+                                warranties or conditions of any kind. Review
+                                <a
+                                    href="https://github.com/nathangtg/loki/blob/main/SECURITY.md"
+                                    >SECURITY.md</a
+                                >
+                                before operating apps with sensitive accounts.
+                            </li>
+                            <li>
+                                <strong>Privacy &amp; data boundary:</strong>
+                                Zero analytics, zero cookies, zero cloud
+                                inference. Local API traffic stays on
+                                <code>127.0.0.1</code> with Keychain Bearer
+                                authentication.
+                            </li>
+                        </ul>
+                    </div>
+                    <aside class="note">
+                        <p><strong>Academic integrity</strong></p>
+                        <p>
+                            For authorship pledges, originality boundaries, and
+                            AI tooling disclosures, see
+                            <a href="integrity.html"
+                                >Academic integrity &amp; compliance</a
+                            >.
+                        </p>
+                    </aside>
+                </div>
+            </section>
+        </main>
+
+        <nav class="wide page-pager" aria-label="Page navigation">
+            <a class="pager-prev" href="integrity.html">
+                <span class="pager-label">Previous</span>
+                <strong>&larr; Integrity &amp; compliance</strong>
+            </a>
+            <a class="pager-next" href="index.html">
+                <span class="pager-label">Back to start</span>
+                <strong>Findings &rarr;</strong>
+            </a>
+        </nav>
+
+        <footer class="wide colophon">
+            <div class="links">
+                <a href="#top">Back to top</a>
+                <a href="index.html">Findings</a>
+                <a href="architecture.html">Architecture &amp; math</a>
+                <a href="install.html">Install guide</a>
+                <a href="integrity.html">Integrity &amp; compliance</a>
+                <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
+                <a href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                    >Apache License 2.0</a
+                >
+            </div>
+            <p>
+                Nathan Aldyth Prananta G. LOKI is a Final Year Project at Sunway
+                University, Malaysia.
+            </p>
+            <p>
+                Set in Source Serif 4 by Adobe, under the SIL Open Font License
+                1.1.
+            </p>
+        </footer>
+    </body>
+</html>

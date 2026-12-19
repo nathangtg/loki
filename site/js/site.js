@@ -174,10 +174,18 @@
             show(button);
         });
     });
-    document.addEventListener(
-        "keydown",
-        (event) => event.key === "Escape" && hide(),
-    );
+    document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        hide();
+        document.querySelectorAll(".rendered.show-data").forEach((fig) => {
+            fig.classList.remove("show-data");
+            const btn = fig.querySelector(":scope > .data-toggle");
+            if (btn) {
+                btn.setAttribute("aria-expanded", "false");
+                btn.textContent = "Show data table";
+            }
+        });
+    });
     document.addEventListener("click", (event) => {
         if (pinned && !event.target.closest("button.n, #prov")) hide();
     });
@@ -875,6 +883,40 @@
             .forEach((input) => input.addEventListener("change", syncPlanner));
         syncPlanner();
     }
+
+    // Live dependency search & license-class filter (legal.html).
+    document.querySelectorAll("[data-dep-filter]").forEach((controls) => {
+        const key = controls.dataset.depFilter;
+        const table = document.querySelector(`[data-dep-table="${key}"]`);
+        if (!table) return;
+        const rows = [...table.querySelectorAll("tbody tr")];
+        const search = controls.querySelector("[data-dep-search]");
+        const buttons = [...controls.querySelectorAll("[data-dep-class]")];
+        let activeClass = "all";
+
+        const applyFilter = () => {
+            const q = (search?.value || "").trim().toLowerCase();
+            rows.forEach((row) => {
+                const clsMatch =
+                    activeClass === "all" ||
+                    row.dataset.licClass === activeClass;
+                const textMatch =
+                    !q || row.textContent.toLowerCase().includes(q);
+                row.hidden = !(clsMatch && textMatch);
+            });
+        };
+
+        search?.addEventListener("input", applyFilter);
+        buttons.forEach((btn) => {
+            btn.addEventListener("click", () => {
+                activeClass = btn.dataset.depClass || "all";
+                buttons.forEach((b) =>
+                    b.setAttribute("aria-pressed", String(b === btn)),
+                );
+                applyFilter();
+            });
+        });
+    });
 
     // Section index: mark the section that currently holds the reading position.
     const tocLinks = [...document.querySelectorAll(".toc a")];

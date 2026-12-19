@@ -351,6 +351,167 @@
         syncPlayButton();
         renderPhase();
         restartTimer();
+
+        // Clickable & keyboard-accessible silicon block inspector.
+        const NODE_SPECS = {
+            orb: {
+                title: "LokiOrb (SwiftUI macOS App)",
+                hw: "CPU main thread + global CGEventTap (Double-Esc kill switch) + CoreAudio 16 kHz PCM tap",
+                mem: "88.4 MB peak phys_footprint (idle, M4 16 GB); zero third-party Swift dependencies",
+                evict: "Always resident; stops ScreenCaptureKit uploads automatically if server returns 403 (strict offline or 8 GB profile)",
+                file: "interface/loki-macos/Sources/LokiOrb/LokiController.swift",
+            },
+            orch: {
+                title: "Python Orchestration Server (127.0.0.1:9820)",
+                hw: "CPU worker threads; pipeline_lock serializes one agent run; batched HIServices AX Mach IPC",
+                mem: "84 MB Python baseline; 2.26 ms loopback HTTP latency; SafetyGate checks run in microseconds",
+                evict: "Supervised by loki-runtime; restarts with exponential backoff (0.5 s to 5 s) if /health fails 3 times",
+                file: "orchestration/src/server/handler.py",
+            },
+            stt: {
+                title: "Moonshine Streaming STT (ONNX Runtime)",
+                hw: "CPU ONNX threads; two-stage speculative cascade: Tiny draft (45 MB) gated to Small verifier (142 MB)",
+                mem: "+110 MB phys_footprint (+162 MB RSS) during warm-up; CRC32C verified artifacts",
+                evict: "Thermal::Serious disables Small verifier; Pressure::Critical evicts STT (reloads lazily on next voice session)",
+                file: "orchestration/src/audio/stt/artifacts.py",
+            },
+            runtime: {
+                title: "loki-runtime (Optional Rust Supervisor)",
+                hw: "Low-overhead background Rust process; polls proc_pid_rusage, OS memory pressure, and thermal state every 2 s",
+                mem: "Single stripped release binary; optional Unix-socket llama-server router (~/.loki/run/infer.sock, 0600)",
+                evict: "Drives POST /runtime/evict and POST /runtime/throttle; never evicted itself",
+                file: "runtime/src/hardware/policy.rs",
+            },
+            llm: {
+                title: "llama.cpp Metal Engine (Gemma 4 E2B Q4_K_M)",
+                hw: "Apple GPU Metal compute shaders behind _infer_lock; flash-attn, GBNF JSON mask, 35 layers (28 SWA + 7 Full)",
+                mem: "272 to 313 MB phys_footprint (8 GB profile, 37.2 MiB q8_0 KV) + 2.89 GiB evictable mmap GGUF; 0.58 s median short call",
+                evict: "Evicted last (only on Pressure::Critical); in sidecar mode, child process exits and returns 100% of pages to macOS",
+                file: "orchestration/src/inference/llm.py",
+            },
+            aux: {
+                title: "On-Demand Workers (EmbeddingGemma GGUF & Kokoro MLX)",
+                hw: "Lazy-loaded Metal / llama.cpp workers; macOS system say (0 MB) handles speech unless LOKI_TTS_BACKEND=kokoro",
+                mem: "EmbeddingGemma Q8_0: +335 MB (vs. 1,511 MB torch); Kokoro 8 GB cap: 404 MB loaded / 1,018 MB post-synth (256 MB MLX cache cap)",
+                evict: "First to evict on Pressure::Warn or idle TTL (180 s Embeddings, 300 s TTS); Thermal caps Kokoro segments to 120 / 80 chars",
+                file: "orchestration/src/runtime_memory.py",
+            },
+        };
+
+        const REPO_BLOB = "https://github.com/nathangtg/loki/blob/main/";
+        const inspector = stage.querySelector("[data-node-inspector]");
+        const inspTitle = stage.querySelector("[data-insp-title]");
+        const inspLink = stage.querySelector("[data-insp-link]");
+        const inspHw = stage.querySelector("[data-insp-hw]");
+        const inspMem = stage.querySelector("[data-insp-mem]");
+        const inspEvict = stage.querySelector("[data-insp-evict]");
+        const inspClose = stage.querySelector("[data-insp-close]");
+        let selectedNode = null;
+
+        const closeInspector = () => {
+            if (selectedNode) {
+                nodeEls.get(selectedNode)?.classList.remove("inspected");
+                selectedNode = null;
+            }
+            if (inspector) inspector.hidden = true;
+        };
+
+        const openInspector = (id) => {
+            const spec = NODE_SPECS[id];
+            if (!spec || !inspector) return;
+            if (selectedNode === id && !inspector.hidden) {
+                closeInspector();
+                return;
+            }
+            if (selectedNode) {
+                nodeEls.get(selectedNode)?.classList.remove("inspected");
+            }
+            selectedNode = id;
+            nodeEls.get(id)?.classList.add("inspected");
+            if (inspTitle) inspTitle.textContent = spec.title;
+            if (inspHw) inspHw.textContent = spec.hw;
+            if (inspMem) inspMem.textContent = spec.mem;
+            if (inspEvict) inspEvict.textContent = spec.evict;
+            if (inspLink) {
+                inspLink.href = REPO_BLOB + spec.file;
+                inspLink.textContent = spec.file;
+            }
+            inspector.hidden = false;
+        };
+
+        nodeEls.forEach((el, id) => {
+            el.addEventListener("click", () => openInspector(id));
+            el.addEventListener("keydown", (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    openInspector(id);
+                }
+            });
+        });
+        inspClose?.addEventListener("click", closeInspector);
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape" && selectedNode) closeInspector();
+        });
+
+        // Interactive Command-to-Route Tracer (synced with die scenario).
+        const tracer = stage.querySelector("[data-route-tracer]");
+        if (tracer) {
+            const ROUTES = {
+                instant: {
+                    tier: "Tier 0: Instant command (0 LLM calls)",
+                    latency: "0.10 s / 0.13 s (open_app)",
+                    gpu: "No (CPU + SafetyGate + native act only)",
+                    path: "Path: LokiOrb → POST /assist (:9820) → graph.runner instant match → SafetyGate (µs) → act → Reply",
+                    scenario: "fast",
+                },
+                skill: {
+                    tier: "Tier 0: Read-only deterministic skill (0 LLM calls)",
+                    latency: "0.18 s / 0.29 s (mail_unread)",
+                    gpu: "No (AppleScript / native skill on CPU)",
+                    path: "Path: LokiOrb → POST /assist (:9820) → regex skill matcher → Mail AppleScript → Reply",
+                    scenario: "fast",
+                },
+                chat: {
+                    tier: "Tier 1: Direct plan reply (1 LLM call)",
+                    latency: "1.29 s / 1.33 s (prefill 483 ms, decode 325 ms)",
+                    gpu: "Yes (91.2% prompt prefix cache hit on Metal)",
+                    path: "Path: LokiOrb → Orchestration → _infer_lock → llama.cpp Metal (Gemma 4 E2B) → finish → Reply",
+                    scenario: "agent",
+                },
+                web: {
+                    tier: "Tier 2: Skill + LLM routing (open_and_search)",
+                    latency: "2.62 s / 2.78 s (prefill 969 ms, 77.6% prefix hit)",
+                    gpu: "Yes (Gemma 4 routes web_search skill, then Safari runs)",
+                    path: "Path: LokiOrb → Orchestration → _infer_lock → Gemma 4 Metal → SafetyGate → Safari web_search → Reply",
+                    scenario: "agent",
+                },
+            };
+
+            const routeBtns = [...tracer.querySelectorAll("[data-route]")];
+            const tierEl = tracer.querySelector("[data-route-tier]");
+            const latEl = tracer.querySelector("[data-route-latency]");
+            const gpuEl = tracer.querySelector("[data-route-gpu]");
+            const pathEl = tracer.querySelector("[data-route-path]");
+
+            const applyRoute = (key, syncDie) => {
+                const r = ROUTES[key];
+                if (!r) return;
+                routeBtns.forEach((b) =>
+                    b.setAttribute("aria-pressed", String(b.dataset.route === key)),
+                );
+                if (tierEl) tierEl.textContent = r.tier;
+                if (latEl) latEl.textContent = r.latency;
+                if (gpuEl) gpuEl.textContent = r.gpu;
+                if (pathEl) pathEl.textContent = r.path;
+                if (syncDie && r.scenario) selectScenario(r.scenario, false);
+            };
+
+            routeBtns.forEach((btn) =>
+                btn.addEventListener("click", () =>
+                    applyRoute(btn.dataset.route, true),
+                ),
+            );
+        }
     }
 
     /* 2. Interactive Unified Memory Space Allocator ----------------------------- */
@@ -478,6 +639,51 @@
             }
             if (polEl) polEl.textContent = polText;
         };
+
+        const PRESETS = {
+            safe8: {
+                ram: "8192",
+                nctx: "4096",
+                kv: "q8_0",
+                mlock: "0",
+                pcache: "0",
+                embed: "gguf",
+                tts: "system",
+                backend: "inprocess",
+            },
+            bug: {
+                ram: "8192",
+                nctx: "4096",
+                kv: "q8_0",
+                mlock: "1",
+                pcache: "512",
+                embed: "gguf",
+                tts: "system",
+                backend: "inprocess",
+            },
+            full16: {
+                ram: "16384",
+                nctx: "8192",
+                kv: "q8_0",
+                mlock: "0",
+                pcache: "0",
+                embed: "gguf",
+                tts: "kokoro8",
+                backend: "sidecar",
+            },
+        };
+
+        alloc.querySelectorAll("[data-alloc-preset]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const preset = PRESETS[btn.dataset.allocPreset];
+                if (!preset) return;
+                Object.entries(preset).forEach(([k, val]) => {
+                    const sel = get(k);
+                    if (sel) sel.value = val;
+                });
+                compute();
+            });
+        });
 
         alloc
             .querySelectorAll("select")

@@ -42,10 +42,8 @@
                 <a href="index.html">Findings</a>
                 <a href="architecture.html" aria-current="page">Architecture</a>
                 <a href="install.html">Install</a>
-                <a
-                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
-                    >Benchmarks</a
-                >
+                <a href="integrity.html">Integrity</a>
+                <a href="legal.html">Legal</a>
                 <a href="https://github.com/nathangtg/loki">Source</a>
                 <button
                     type="button"
@@ -469,7 +467,13 @@
                                 </g>
 
                                 <!-- Node: LokiOrb -->
-                                <g class="chip-node node-cpu" data-node="orb">
+                                <g
+                                    class="chip-node node-cpu"
+                                    data-node="orb"
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label="Inspect LokiOrb SwiftUI process"
+                                >
                                     <rect
                                         class="node-box"
                                         x="44"
@@ -504,7 +508,13 @@
                                 </g>
 
                                 <!-- Node: Python Orchestration -->
-                                <g class="chip-node node-cpu" data-node="orch">
+                                <g
+                                    class="chip-node node-cpu"
+                                    data-node="orch"
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label="Inspect Python Orchestration server"
+                                >
                                     <rect
                                         class="node-box"
                                         x="268"
@@ -539,7 +549,13 @@
                                 </g>
 
                                 <!-- Node: Moonshine STT -->
-                                <g class="chip-node node-stt" data-node="stt">
+                                <g
+                                    class="chip-node node-stt"
+                                    data-node="stt"
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label="Inspect Moonshine STT ONNX worker"
+                                >
                                     <rect
                                         class="node-box"
                                         x="44"
@@ -574,7 +590,13 @@
                                 </g>
 
                                 <!-- Node: loki-runtime -->
-                                <g class="chip-node node-rt" data-node="runtime">
+                                <g
+                                    class="chip-node node-rt"
+                                    data-node="runtime"
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label="Inspect loki-runtime Rust supervisor"
+                                >
                                     <rect
                                         class="node-box"
                                         x="268"
@@ -662,7 +684,13 @@
                                 </text>
 
                                 <!-- Node: llama.cpp Metal -->
-                                <g class="chip-node node-gpu" data-node="llm">
+                                <g
+                                    class="chip-node node-gpu"
+                                    data-node="llm"
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label="Inspect llama.cpp Metal Gemma 4 E2B engine"
+                                >
                                     <rect
                                         class="node-box"
                                         x="552"
@@ -700,7 +728,13 @@
                                 </g>
 
                                 <!-- Node: MLX / Embeddings -->
-                                <g class="chip-node node-aux" data-node="aux">
+                                <g
+                                    class="chip-node node-aux"
+                                    data-node="aux"
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label="Inspect On-Demand Embeddings and MLX TTS workers"
+                                >
                                     <rect
                                         class="node-box"
                                         x="552"
@@ -964,6 +998,124 @@
                             </g>
                         </svg>
                     </div>
+                    <p class="soc-hint">
+                        Click or focus any block on the die to inspect its
+                        thread model, source file, and eviction behavior.
+                    </p>
+
+                    <div
+                        class="node-inspector"
+                        data-node-inspector
+                        aria-live="polite"
+                        hidden
+                    >
+                        <div class="node-inspector-head">
+                            <strong data-insp-title></strong>
+                            <div class="node-inspector-actions">
+                                <a
+                                    href="https://github.com/nathangtg/loki"
+                                    data-insp-link
+                                    >Open source file</a
+                                >
+                                <button
+                                    type="button"
+                                    class="arch-btn"
+                                    data-insp-close
+                                    aria-label="Close hardware block inspector"
+                                >
+                                    Close
+                                </button>
+                            </div>
+                        </div>
+                        <dl class="node-inspector-grid">
+                            <div>
+                                <dt>Hardware &amp; threading</dt>
+                                <dd data-insp-hw></dd>
+                            </div>
+                            <div>
+                                <dt>Measured footprint / timing</dt>
+                                <dd data-insp-mem></dd>
+                            </div>
+                            <div>
+                                <dt>Failure &amp; eviction behavior</dt>
+                                <dd data-insp-evict></dd>
+                            </div>
+                        </dl>
+                    </div>
+
+                    <!-- Interactive Command-to-Route Tracer -->
+                    <div class="route-tracer" data-route-tracer>
+                        <div class="route-tracer-head">
+                            <h3>Trace a real command through the chip</h3>
+                            <p class="small">
+                                Pick a measured request to see which tier
+                                handles it and whether the GPU wakes up.
+                            </p>
+                        </div>
+                        <div
+                            class="route-pills"
+                            role="group"
+                            aria-label="Example commands"
+                        >
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-route="instant"
+                                aria-pressed="true"
+                            >
+                                &ldquo;Open Calculator&rdquo;
+                            </button>
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-route="skill"
+                                aria-pressed="false"
+                            >
+                                &ldquo;How many unread emails?&rdquo;
+                            </button>
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-route="chat"
+                                aria-pressed="false"
+                            >
+                                &ldquo;Explain unified memory&rdquo;
+                            </button>
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-route="web"
+                                aria-pressed="false"
+                            >
+                                &ldquo;Open Safari and search cats&rdquo;
+                            </button>
+                        </div>
+                        <div class="planner-summary" aria-live="polite">
+                            <dl>
+                                <div>
+                                    <dt>Execution tier</dt>
+                                    <dd data-route-tier>
+                                        Tier 0: Instant command (0 LLM calls)
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt>Measured median / p95</dt>
+                                    <dd data-route-latency>0.10 s / 0.13 s</dd>
+                                </div>
+                                <div>
+                                    <dt>GPU Metal wake?</dt>
+                                    <dd data-route-gpu>
+                                        No (CPU + SafetyGate + AX only)
+                                    </dd>
+                                </div>
+                            </dl>
+                            <p class="route-path" data-route-path>
+                                Path: LokiOrb → POST /assist (:9820) →
+                                graph.runner instant match → SafetyGate (µs) →
+                                act → Reply
+                            </p>
+                        </div>
+                    </div>
                 </div>
             </section>
 
@@ -1061,6 +1213,35 @@
                 </div>
 
                 <div class="allocator" data-allocator>
+                    <div
+                        class="alloc-presets"
+                        role="group"
+                        aria-label="Memory configuration presets"
+                    >
+                        <span class="small">Presets:</span>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-alloc-preset="safe8"
+                        >
+                            8 GB Recommended
+                        </button>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-alloc-preset="bug"
+                        >
+                            Old Defaults Regression
+                        </button>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-alloc-preset="full16"
+                        >
+                            16 GB Full Stack
+                        </button>
+                    </div>
+
                     <div class="alloc-grid">
                         <label class="alloc-field">
                             <span>Machine RAM</span>
@@ -1621,10 +1802,24 @@
             </section>
         </main>
 
+        <nav class="wide page-pager" aria-label="Page navigation">
+            <a class="pager-prev" href="index.html">
+                <span class="pager-label">Previous</span>
+                <strong>&larr; Findings</strong>
+            </a>
+            <a class="pager-next" href="install.html">
+                <span class="pager-label">Next</span>
+                <strong>Install guide &rarr;</strong>
+            </a>
+        </nav>
+
         <footer class="wide colophon">
             <div class="links">
+                <a href="#top">Back to top</a>
                 <a href="index.html">Findings</a>
                 <a href="install.html">Install guide</a>
+                <a href="integrity.html">Integrity &amp; compliance</a>
+                <a href="legal.html">Legal &amp; dependencies</a>
                 <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
                 <a
                     href="https://github.com/nathangtg/loki/blob/main/ARCHITECTURE.md"
@@ -1645,7 +1840,7 @@
             <p>
                 Set in Source Serif 4 by Adobe, under the SIL Open Font License
                 1.1.
-                <a href="index.html#ai-attribution">AI usage attribution</a>.
+                <a href="integrity.html">Academic integrity &amp; compliance</a>.
             </p>
         </footer>
     </body>

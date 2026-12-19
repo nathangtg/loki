@@ -43,10 +43,8 @@
                 <a href="index.html" aria-current="page">Findings</a>
                 <a href="architecture.html">Architecture</a>
                 <a href="install.html">Install</a>
-                <a
-                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
-                    >Benchmarks</a
-                >
+                <a href="integrity.html">Integrity</a>
+                <a href="legal.html">Legal</a>
                 <a href="https://github.com/nathangtg/loki">Source</a>
                 <button
                     type="button"
@@ -1933,36 +1931,24 @@ LOKI_OFFLINE_STRICT=1 uv run --frozen python scripts/benchmarks/benchmark_pipeli
 
 # ablation checks
 uv run --frozen python scripts/benchmarks/evaluate_thesis_ablation.py --skip-embeddings</code></pre>
-                <div class="row" id="ai-attribution">
-                    <div class="main">
-                        <h3>AI usage attribution</h3>
-                        <p>
-                            Coding assistants were used during development under
-                            the author’s direction:
-                            <strong>Devin (DeepSeek V4 Pro)</strong> assisted
-                            with GitHub Actions CI/CD integration, and
-                            <strong>Antigravity (Gemini 3.8 and Neon)</strong>
-                            assisted with feature development, reasoning, and
-                            ablation study workflows. Architecture decisions,
-                            on-device hardware benchmarks, and final code review
-                            were performed and verified by the author.
-                        </p>
-                    </div>
-                    <aside class="note">
-                        <p>
-                            All published numbers were measured directly on the
-                            author’s Mac and remain reproducible via the
-                            commands above.
-                        </p>
-                    </aside>
-                </div>
             </section>
         </main>
 
+        <nav class="wide page-pager" aria-label="Page navigation">
+            <span class="pager-empty" aria-hidden="true"></span>
+            <a class="pager-next" href="architecture.html">
+                <span class="pager-label">Next</span>
+                <strong>Architecture &amp; hardware math &rarr;</strong>
+            </a>
+        </nav>
+
         <footer class="wide colophon">
             <div class="links">
+                <a href="#top">Back to top</a>
                 <a href="architecture.html">Architecture &amp; math</a>
                 <a href="install.html">Install guide</a>
+                <a href="integrity.html">Integrity &amp; compliance</a>
+                <a href="legal.html">Legal &amp; dependencies</a>
                 <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
                 <a
                     href="https://github.com/nathangtg/loki/blob/main/ARCHITECTURE.md"
@@ -1986,7 +1972,8 @@ uv run --frozen python scripts/benchmarks/evaluate_thesis_ablation.py --skip-emb
             </p>
             <p>
                 Set in Source Serif 4 by Adobe, under the SIL Open Font License
-                1.1. <a href="#ai-attribution">AI usage attribution</a>.
+                1.1.
+                <a href="integrity.html">Academic integrity &amp; compliance</a>.
             </p>
         </footer>
 

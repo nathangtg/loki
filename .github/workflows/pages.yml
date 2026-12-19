@@ -33,6 +33,8 @@ jobs:
             site/index.html \
             site/architecture.html \
             site/install.html \
+            site/integrity.html \
+            site/legal.html \
             site/css/site.css \
             site/js/theme-init.js \
             site/js/site.js \

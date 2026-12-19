@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+        />
+        <title>LOKI Academic Integrity, Novelty &amp; Compliance</title>
+        <meta
+            name="description"
+            content="Academic integrity pledge, scope of original contribution, AI tooling attribution, licensing, and privacy compliance for LOKI."
+        />
+        <meta name="theme-color" content="#f4efe3" />
+        <link rel="icon" href="assets/loki.svg" type="image/svg+xml" />
+        <link
+            rel="preload"
+            href="fonts/source-serif-4-latin-400-normal.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link rel="stylesheet" href="css/site.css" />
+        <script src="js/theme-init.js"></script>
+        <script src="js/site.js" defer></script>
+    </head>
+    <body id="top">
+        <a class="skip" href="#main">Skip to integrity and compliance</a>
+
+        <header class="wide masthead">
+            <a class="brand" href="index.html"
+                ><img
+                    src="assets/loki.svg"
+                    alt=""
+                    width="32"
+                    height="32"
+                /><span>LOKI</span></a
+            >
+            <nav aria-label="Site navigation">
+                <a href="index.html">Findings</a>
+                <a href="architecture.html">Architecture</a>
+                <a href="install.html">Install</a>
+                <a href="integrity.html" aria-current="page">Integrity</a>
+                <a href="legal.html">Legal</a>
+                <a href="https://github.com/nathangtg/loki">Source</a>
+                <button
+                    type="button"
+                    class="theme-toggle"
+                    data-theme-toggle
+                    aria-pressed="false"
+                    aria-label="Switch to dark mode"
+                >
+                    <svg
+                        class="icon-moon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <path
+                            d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"
+                        />
+                    </svg>
+                    <svg
+                        class="icon-sun"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <circle cx="12" cy="12" r="4.2" />
+                        <path
+                            d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
+                        />
+                    </svg>
+                    <span data-theme-label>Dark</span>
+                </button>
+            </nav>
+        </header>
+
+        <nav class="toc" aria-label="Sections">
+            <ul class="wide">
+                <li><a href="#pledge">Academic pledge</a></li>
+                <li><a href="#originality">Originality</a></li>
+                <li><a href="#ai-attribution">AI attribution</a></li>
+                <li><a href="#legal">Legal &amp; privacy</a></li>
+                <li><a href="#citation">Citation</a></li>
+            </ul>
+            <span class="toc-progress" aria-hidden="true"></span>
+        </nav>
+
+        <main id="main">
+            <div class="wide hero hero-install">
+                <div class="hero-text">
+                    <div class="title-block">
+                        <h1>Academic integrity, novelty &amp; compliance</h1>
+                        <p class="dateline">
+                            Authorship pledge, original contribution boundaries,
+                            AI tooling disclosure, licensing, and privacy
+                            posture for LOKI.
+                        </p>
+                    </div>
+                    <div class="hero-prose">
+                        <p class="lede">
+                            LOKI is an open-source research prototype developed
+                            as a Final Year Project at Sunway University. This
+                            page records what was built and measured directly by
+                            the author, which AI assistants were used during
+                            development, and the legal and privacy boundaries
+                            that govern the code and upstream models.
+                        </p>
+                    </div>
+                </div>
+
+                <aside class="hero-aside" aria-label="Compliance summary">
+                    <p class="hero-aside-title">Project &amp; legal record</p>
+                    <dl class="hero-spec">
+                        <div>
+                            <dt>Author &amp; maintainer</dt>
+                            <dd>Nathan Aldyth Prananta G.</dd>
+                        </div>
+                        <div>
+                            <dt>Institution</dt>
+                            <dd>Sunway University, Malaysia</dd>
+                        </div>
+                        <div>
+                            <dt>Software license</dt>
+                            <dd>
+                                <a
+                                    href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                                    >Apache License 2.0</a
+                                >
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Model weights</dt>
+                            <dd>Not bundled (upstream terms)</dd>
+                        </div>
+                        <div>
+                            <dt>Documentation telemetry</dt>
+                            <dd>None (<code>connect-src 'none'</code>)</dd>
+                        </div>
+                        <div>
+                            <dt>Security &amp; threat model</dt>
+                            <dd>
+                                <a
+                                    href="https://github.com/nathangtg/loki/blob/main/SECURITY.md"
+                                    >SECURITY.md</a
+                                >
+                            </dd>
+                        </div>
+                    </dl>
+                </aside>
+            </div>
+
+            <!-- Academic integrity pledge ----------------------------------------------------- -->
+            <section class="wide" id="pledge">
+                <h2>Pledge of academic integrity</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            I declare that LOKI (Local Orchestration Kernel
+                            Interface) is submitted as my original Final Year
+                            Project at Sunway University. System architecture,
+                            experimental methodology, hardware benchmarking on
+                            Apple Silicon, ablation execution, and final code
+                            review were directed, performed, and validated by
+                            the author.
+                        </p>
+                        <p>
+                            Every published latency, memory, and parity figure
+                            comes from repeatable local runs documented with its
+                            machine, commit, and reproduction command in
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                                >BENCHMARKS.md</a
+                            >. Negative results and rejected rewrite gates
+                            (Swift Accessibility rewrite, Rust/Go constrained
+                            decoding rewrite, and prompt-cache regressions) are
+                            reported openly alongside adopted optimizations, and
+                            unmeasured workloads remain explicitly flagged under
+                            <a href="index.html#open">Not yet measured</a>.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p><strong>Reproducibility standard</strong></p>
+                        <p>
+                            No figure on this site is interpolated, fabricated,
+                            or extrapolated across machines. All benchmark
+                            scripts live in
+                            <code>orchestration/scripts/benchmarks/</code>.
+                        </p>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- Originality & scope of contribution ------------------------------------------- -->
+            <section class="wide" id="originality">
+                <h2>Originality &amp; scope of contribution</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            LOKI builds on open-source inference engines and
+                            open-weight models. The table below separates the
+                            original systems contributions designed for this
+                            thesis from upstream foundations credited in
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/NOTICE"
+                                >NOTICE</a
+                            >
+                            and
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/REFERENCES.md"
+                                >REFERENCES.md</a
+                            >.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            All third-party dependencies are pinned in
+                            <code>orchestration/uv.lock</code> and
+                            <code>runtime/Cargo.lock</code>; the SwiftUI app has
+                            zero third-party package dependencies.
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 1</b>
+                            Boundary between original LOKI contributions and
+                            upstream components
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Area</th>
+                                <th scope="col">Original LOKI contribution</th>
+                                <th scope="col">Upstream foundation</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Desktop control &amp; skills</th>
+                                <td>
+                                    Hybrid tier-0 skill routing, runtime
+                                    <code>.sdef</code> AppleScript skill
+                                    generation, batched
+                                    <code>HIServices</code> AX observation with
+                                    <code>AXValueGetValue</code> decoding, and
+                                    macro/playbook replay
+                                </td>
+                                <td>
+                                    macOS ApplicationServices, Quartz
+                                    <code>CGEvent</code>, Playwright / CDP,
+                                    LangGraph
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Safety &amp; local boundary</th>
+                                <td>
+                                    Deterministic microsecond
+                                    <code>SafetyGate</code>, Background vs.
+                                    Drive <code>InputArbiter</code>, global
+                                    Double-Esc kill switch, fail-closed
+                                    password-field blackout, and loopback-only
+                                    Keychain Bearer API
+                                </td>
+                                <td>
+                                    macOS Keychain Services, ScreenCaptureKit
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    Small-Mac memory architecture
+                                </th>
+                                <td>
+                                    Auto-detected 8&nbsp;GB Unified Memory
+                                    profile, prompt-cache logits diagnosis,
+                                    torch-free packaging, Rust
+                                    <code>loki-runtime</code> pressure/thermal
+                                    supervisor, and sidecar worker router
+                                </td>
+                                <td>
+                                    <code>llama.cpp</code>,
+                                    <code>llama-cpp-python</code>,
+                                    <code>MLX</code>, macOS
+                                    <code>proc_pid_rusage</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    Voice &amp; model management
+                                </th>
+                                <td>
+                                    Speculative Tiny/Small streaming voice
+                                    pipeline, pinned SHA-256 / CRC32C artifact
+                                    verification, strict offline runtime policy,
+                                    and live SwiftUI Local File / Ollama model
+                                    selector
+                                </td>
+                                <td>
+                                    Gemma 4 E2B, EmbeddingGemma-300M, Moonshine
+                                    Streaming, Kokoro-82M, Ollama
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- AI tooling attribution -------------------------------------------------------- -->
+            <section class="wide" id="ai-attribution">
+                <h2>AI tooling attribution</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            AI coding and reasoning assistants were used during
+                            engineering and documentation under the author’s
+                            direct supervision. Every generated diff was
+                            reviewed, tested locally, and validated against the
+                            repository’s test suites and hardware benchmarks
+                            before acceptance.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Git history, test suites (<code>make test</code>,
+                            <code>LokiOrbChecks</code>,
+                            <code>cargo test</code>), and benchmark logs provide
+                            an auditable trail of every change.
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 2</b>
+                            AI tools used during development and their assisted
+                            scope
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Tool / model</th>
+                                <th scope="col">Assisted scope</th>
+                                <th scope="col">Human oversight</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Devin (DeepSeek V4 Pro)</th>
+                                <td>GitHub Actions CI/CD integration</td>
+                                <td>
+                                    Reviewed, verified in repository workflows,
+                                    and merged by the author
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    Antigravity (Gemini 3.8 and Neon)
+                                </th>
+                                <td>
+                                    Feature development, architectural
+                                    reasoning, and ablation study workflows
+                                </td>
+                                <td>
+                                    Directed, reviewed, benchmarked locally on
+                                    Apple Silicon, and validated by the author
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Legal, licensing & data compliance -------------------------------------------- -->
+            <section class="wide" id="legal">
+                <h2>Legal, licensing &amp; data compliance</h2>
+                <div class="row">
+                    <div class="main">
+                        <h3>Code &amp; warranty disclaimer</h3>
+                        <p>
+                            LOKI’s source code is licensed under the
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                                >Apache License, Version 2.0</a
+                            >. Consistent with Section 7 of the Apache 2.0
+                            License, the software is distributed on an
+                            &ldquo;AS IS&rdquo; basis without warranties or
+                            conditions of any kind. Because LOKI can operate
+                            desktop applications and execute skills on your Mac,
+                            review
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/SECURITY.md"
+                                >SECURITY.md</a
+                            >
+                            before using it with sensitive accounts.
+                        </p>
+
+                        <h3>Privacy &amp; zero-telemetry boundary</h3>
+                        <ul class="plain">
+                            <li>
+                                <strong>Static documentation site:</strong>
+                                Served with
+                                <code>default-src 'none'; connect-src 'none'</code>.
+                                No third-party fonts, trackers, cookies, or
+                                external network calls are made; theme selection
+                                uses only local browser storage
+                                (<code>loki-theme</code>).
+                            </li>
+                            <li>
+                                <strong>Runtime execution:</strong> Inference,
+                                speech recognition, speech synthesis, and
+                                Accessibility observation execute on the local
+                                Mac. The local HTTP API binds exclusively to
+                                <code>127.0.0.1</code>, rejects browser
+                                <code>Origin</code> headers, and authenticates
+                                native clients via a bearer token in the macOS
+                                Keychain.
+                            </li>
+                            <li>
+                                <strong>Screen capture &amp; credentials:</strong>
+                                Vision fallback is opt-in and redacts password
+                                fields fail-closed before frames leave
+                                <code>LokiOrb</code>. Saved website credentials
+                                are stored in the macOS Keychain rather than
+                                plaintext files.
+                            </li>
+                        </ul>
+                    </div>
+                    <aside class="note">
+                        <p><strong>Full dependency ledger</strong></p>
+                        <p>
+                            See the complete package-by-package bill of
+                            materials (Python, Swift, Rust, fonts, and models)
+                            in <a href="legal.html">Legal &amp; dependencies</a>.
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 3</b>
+                            Upstream model licenses (downloaded separately by
+                            the user)
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Model artifact</th>
+                                <th scope="col">Upstream provider</th>
+                                <th scope="col">License / terms</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Gemma 4 E2B Instruct (GGUF)</th>
+                                <td>Google / Unsloth</td>
+                                <td>Gemma Terms of Use</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">EmbeddingGemma-300M</th>
+                                <td>Google / ggml-org</td>
+                                <td>
+                                    Gemma Terms of Use (base repo gated on
+                                    Hugging Face)
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Kokoro-82M (4-bit MLX)</th>
+                                <td>hexgrad / mlx-community</td>
+                                <td>Apache License 2.0</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    Moonshine Tiny &amp; Small Streaming
+                                </th>
+                                <td>Useful Sensors / Moonshine</td>
+                                <td>MIT License</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Citation ---------------------------------------------------------------------- -->
+            <section class="wide" id="citation">
+                <h2>Citation</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            If you reference LOKI’s architecture or measured
+                            results in academic or technical work, use the
+                            citation metadata from
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/CITATION.cff"
+                                >CITATION.cff</a
+                            >:
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Full bibliography and related work are maintained in
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/REFERENCES.md"
+                                >REFERENCES.md</a
+                            >.
+                        </p>
+                    </aside>
+                </div>
+                <pre><code>@software{ginting2026loki,
+  author       = {Ginting, Nathan Aldyth Prananta},
+  title        = {LOKI: Local Orchestration Kernel Interface},
+  year         = {2026},
+  version      = {0.1.0},
+  institution  = {Sunway University},
+  license      = {Apache-2.0},
+  url          = {https://github.com/nathangtg/loki}
+}</code></pre>
+            </section>
+        </main>
+
+        <nav class="wide page-pager" aria-label="Page navigation">
+            <a class="pager-prev" href="install.html">
+                <span class="pager-label">Previous</span>
+                <strong>&larr; Install guide</strong>
+            </a>
+            <a class="pager-next" href="legal.html">
+                <span class="pager-label">Next</span>
+                <strong>Legal &amp; dependencies &rarr;</strong>
+            </a>
+        </nav>
+
+        <footer class="wide colophon">
+            <div class="links">
+                <a href="#top">Back to top</a>
+                <a href="index.html">Findings</a>
+                <a href="architecture.html">Architecture &amp; math</a>
+                <a href="install.html">Install guide</a>
+                <a href="legal.html">Legal &amp; dependencies</a>
+                <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/NOTICE"
+                    >NOTICE</a
+                >
+                <a href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                    >Apache License 2.0</a
+                >
+            </div>
+            <p>
+                Nathan Aldyth Prananta G. LOKI is a Final Year Project at Sunway
+                University, Malaysia.
+            </p>
+            <p>
+                Set in Source Serif 4 by Adobe, under the SIL Open Font License
+                1.1.
+            </p>
+        </footer>
+    </body>
+</html>

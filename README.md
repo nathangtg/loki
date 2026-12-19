@@ -166,9 +166,11 @@ runtime/         Optional Rust memory-pressure supervisor & sidecar router
 - [SECURITY.md](SECURITY.md) — Threat model and vulnerability reporting
 - [CHANGELOG.md](CHANGELOG.md) — Release history
 
-## AI usage attribution
+## Academic integrity, novelty & AI attribution
 
-Coding assistants were used during development under the author's direction: **Devin (DeepSeek V4 Pro)** assisted with GitHub Actions CI/CD integration, and **Antigravity (Gemini 3.8 and Neon)** assisted with feature development, reasoning, and ablation study workflows. Architecture decisions, on-device hardware benchmarks, and final code review were performed and verified by the author.
+LOKI is an original Final Year Project at Sunway University by **Nathan Aldyth Prananta Ginting**. Original engineering contributions cover the local-first macOS orchestration loop (native `.sdef`/AppleScript skill generation, batched Accessibility tree observation, deterministic `SafetyGate` + Double-Esc kill switch + Background/Drive `InputArbiter`, the 8 GB Unified Memory profile and Rust `loki-runtime` supervisor, and the dual local-file / Ollama model selector). All published benchmarks are locally measured and reproducible ([BENCHMARKS.md](BENCHMARKS.md)), with upstream models and libraries credited in [NOTICE](NOTICE) and [REFERENCES.md](REFERENCES.md).
+
+**AI tooling disclosure:** Coding assistants were used under the author's direction: **Devin (DeepSeek V4 Pro)** assisted with GitHub Actions CI/CD integration, and **Antigravity (Gemini 3.8 and Neon)** assisted with feature development, architectural reasoning, and ablation study workflows. All design decisions, hardware measurements, and final reviews were performed and verified by the author.
 
 ## Contributing and license
 
