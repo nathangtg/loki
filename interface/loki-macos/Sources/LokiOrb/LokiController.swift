@@ -660,7 +660,13 @@ final class LokiController: ObservableObject {
             isFirstPoll = false
             if Task.isCancelled { return }
 
-            guard let poll = try? await client.pollResult(jobId: jobId, waitMs: 400) else {
+            let poll: JobPollResponse
+            do {
+                poll = try await client.pollResult(jobId: jobId, waitMs: 400)
+            } catch let error as LocalAPIError {
+                await finishWithError(error.localizedDescription, detail: nil, speak: speakFinalReply)
+                return
+            } catch {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 continue
             }
