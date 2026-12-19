@@ -1,5 +1,3 @@
-"""Compatibility re-export of ``src.inference.telemetry``."""
-
 from src.inference.telemetry import (  # noqa: F401
     LOGGER,
     LlmCall,

@@ -89,8 +89,6 @@ def replay_login(
     bt = None
     if not use_safari:
         bt = get_browser_tools()
-    else:
-        pass
 
     history = []
 

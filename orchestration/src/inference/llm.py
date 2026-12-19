@@ -109,7 +109,6 @@ def _common_prefix_len(a: list[int], b: list[int]) -> int:
 
 
 def _prepare_mlx_prompt_cache(model: Any, tokenizer: Any, prompt_str: str) -> tuple[Any, Optional[str]]:
-    """Align _mlx_prompt_cache to the longest common token prefix of prompt_str."""
     global _mlx_prompt_cache
     if not _mlx_prompt_cache or _mlx_prompt_cache.get("cache") is None:
         return None, None

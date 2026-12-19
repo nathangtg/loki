@@ -59,7 +59,6 @@ def get_grammar_text(grammar: object) -> str:
 
 
 def deterministic_json_prefix(grammar: object) -> str:
-    """Return the longest guaranteed JSON opening literal for a GBNF grammar or compiled object."""
     grammar_text = get_grammar_text(grammar)
     if not grammar_text:
         return ""
