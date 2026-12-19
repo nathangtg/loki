@@ -207,6 +207,7 @@ _NODE_ATTR_NAMES: tuple[str, ...] = (
 )
 
 _AS_CACHE: tuple[Any, Any, Any, Any] | None = None
+_AX_VALUE_CACHE: tuple[Any, Any, Any] | None = None
 _LAST_LOCATOR_CACHE: dict[str, Any] = {}
 _MANUAL_AX_PIDS: set[int] = set()
 
@@ -317,6 +318,24 @@ def _get_as_funcs() -> tuple[Any, Any, Any, Any] | None:
             kAXValueTypeAXError,
         )
         return _AS_CACHE
+    except Exception:
+        return None
+
+
+def _get_ax_value_funcs() -> tuple[Any, Any, Any] | None:
+    """Cached `AXValueGetValue` import for fast CGPoint/CGSize decoding.
+
+    `AXValueGetValue(value, type, None)` decodes an `AXValueRef` in ~0.6 µs, where
+    `pos.x`/`size.width` raise and fall back to `str()` + a regex (~108 µs per value).
+    """
+    global _AX_VALUE_CACHE
+    if _AX_VALUE_CACHE is not None:
+        return _AX_VALUE_CACHE
+    try:
+        from ApplicationServices import AXValueGetValue, kAXValueCGPointType, kAXValueCGSizeType
+
+        _AX_VALUE_CACHE = (AXValueGetValue, kAXValueCGPointType, kAXValueCGSizeType)
+        return _AX_VALUE_CACHE
     except Exception:
         return None
 
@@ -490,6 +509,14 @@ def ax_attrs_batch(element: Any, attrs: tuple[str, ...] = _NODE_ATTR_NAMES) -> d
 def _parse_pos_val(pos: Any) -> tuple[int, int] | None:
     if pos is None:
         return None
+    funcs = _get_ax_value_funcs()
+    if funcs is not None:
+        try:
+            ok, point = funcs[0](pos, funcs[1], None)
+            if ok and point is not None:
+                return (int(point.x), int(point.y))
+        except Exception:
+            pass
     try:
         return (int(pos.x), int(pos.y))
     except Exception:
@@ -503,6 +530,15 @@ def _parse_pos_val(pos: Any) -> tuple[int, int] | None:
 def _parse_size_val(size: Any) -> tuple[int, int] | None:
     if size is None:
         return None
+    funcs = _get_ax_value_funcs()
+    if funcs is not None:
+        try:
+            ok, sz = funcs[0](size, funcs[2], None)
+            if ok and sz is not None:
+                w, h = int(sz.width), int(sz.height)
+                return (w, h) if w > 0 and h > 0 else None
+        except Exception:
+            pass
     try:
         w, h = int(size.width), int(size.height)
         return (w, h) if w > 0 and h > 0 else None
