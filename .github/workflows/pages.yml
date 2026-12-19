@@ -31,9 +31,12 @@ jobs:
           set -euo pipefail
           for file in \
             site/index.html \
+            site/architecture.html \
             site/install.html \
             site/css/site.css \
+            site/js/theme-init.js \
             site/js/site.js \
+            site/js/architecture.js \
             site/assets/loki.svg \
             site/fonts/source-serif-4-latin-400-normal.woff2 \
             site/fonts/source-serif-4-latin-400-italic.woff2 \

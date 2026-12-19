@@ -37,6 +37,8 @@
     --rule-strong: #8f8670;
     --accent: #0b6b4c;
     --accent-wash: #d6e6dc;
+    --warn: #a65c00;
+    --crit: #b42318;
     --serif: "Source Serif 4", "Iowan Old Style", "Charter", "Georgia", serif;
     --measure: 40rem;
     --margin: 16rem;
@@ -44,6 +46,20 @@
     --step--1: 0.875rem;
     --step-0: 1.125rem;
     --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #161512;
+    --paper-deep: #1f1d18;
+    --ink: #ece6d8;
+    --ink-soft: #b2aa9a;
+    --rule: #343129;
+    --rule-strong: #6b6456;
+    --accent: #52b788;
+    --accent-wash: rgb(82 183 136 / 0.16);
+    --warn: #e09f3e;
+    --crit: #e06c64;
 }
 
 *,
@@ -157,11 +173,16 @@ a:hover {
     width: 2rem;
     height: 2rem;
     display: block;
+    border-radius: 0.42rem;
+}
+:root[data-theme="dark"] .brand img {
+    box-shadow: 0 0 0 1px var(--rule-strong);
 }
 .masthead nav {
     display: flex;
     flex-wrap: wrap;
-    gap: 1.6rem;
+    align-items: center;
+    gap: 1.4rem;
     font-size: var(--step--1);
 }
 .masthead nav a[aria-current="page"] {
@@ -169,6 +190,44 @@ a:hover {
     font-weight: 600;
     text-decoration-color: var(--accent);
     text-decoration-thickness: 2px;
+}
+.theme-toggle {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: transparent;
+    color: var(--ink-soft);
+    border: 1px solid var(--rule-strong);
+    padding: 0.24rem 0.6rem;
+    font-family: var(--serif);
+    font-size: 0.8125rem;
+    line-height: 1.2;
+    cursor: pointer;
+    transition:
+        color 0.15s var(--ease),
+        border-color 0.15s var(--ease),
+        background 0.15s var(--ease);
+}
+.theme-toggle:hover {
+    color: var(--ink);
+    border-color: var(--ink);
+    background: var(--paper-deep);
+}
+.theme-toggle svg {
+    width: 0.9rem;
+    height: 0.9rem;
+    display: block;
+    flex-shrink: 0;
+}
+.theme-toggle .icon-sun {
+    display: none;
+}
+:root[data-theme="dark"] .theme-toggle .icon-sun {
+    display: block;
+}
+:root[data-theme="dark"] .theme-toggle .icon-moon {
+    display: none;
 }
 
 /* Title block ------------------------------------------------------------ */
@@ -212,10 +271,60 @@ h1 {
     max-width: 34rem;
 }
 .hero-install {
-    display: block;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    column-gap: 3.5rem;
+    align-items: start;
 }
 .hero-install h1 {
-    max-width: 18ch;
+    max-width: 17ch;
+}
+.hero-install .hero-prose {
+    margin-top: 1.5rem;
+    max-width: 38rem;
+}
+.hero-aside {
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--ink);
+}
+.hero-aside-title {
+    margin: 0.85rem 0 0.7rem;
+    font-size: var(--step--1);
+    font-style: italic;
+    color: var(--ink-soft);
+}
+.hero-spec {
+    margin: 0;
+}
+.hero-spec > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding: 0.48rem 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: 0.94rem;
+}
+.hero-spec > div:last-child {
+    border-bottom: 1px solid var(--ink);
+}
+.hero-spec dt {
+    color: var(--ink-soft);
+}
+.hero-spec dd {
+    margin: 0;
+    font-weight: 600;
+    text-align: right;
+    font-variant-numeric: tabular-nums lining-nums;
+}
+.hero-aside-note {
+    margin: 0.9rem 0 0;
+    font-size: var(--step--1);
+    line-height: 1.5;
+    color: var(--ink-soft);
+}
+.hero-install + section > h2 {
+    margin-top: 3.2rem;
 }
 
 /* Section index ------------------------------------------------------------- */
@@ -289,6 +398,19 @@ h1 {
 }
 .band .ledger tbody th {
     font-size: 1.02rem;
+}
+:root[data-theme="dark"] .band {
+    --ink: #ece6d8;
+    --ink-soft: #b5cfc0;
+    --rule: rgb(236 230 216 / 0.2);
+    --rule-strong: rgb(236 230 216 / 0.5);
+    --accent: #74d4a6;
+    --accent-wash: rgb(116 212 166 / 0.16);
+    background: #0f2e22;
+}
+:root[data-theme="dark"] .band ::selection {
+    background: #ece6d8;
+    color: #0f2e22;
 }
 
 /* Prose with margin notes ------------------------------------------------- */
@@ -419,6 +541,17 @@ button.n:focus-visible {
     display: inline-block;
     margin-top: 0.6rem;
 }
+:root[data-theme="dark"] .prov {
+    background: #25221c;
+    color: var(--ink);
+    border: 1px solid var(--rule-strong);
+    box-shadow:
+        0 14px 32px -12px rgb(0 0 0 / 0.72),
+        0 2px 6px rgb(0 0 0 / 0.45);
+}
+:root[data-theme="dark"] .prov a {
+    color: var(--accent);
+}
 
 /* Figures -------------------------------------------------------------------- */
 
@@ -541,6 +674,12 @@ figcaption b {
 .plot .old {
     stroke: var(--ink-soft);
     stroke-width: 1;
+}
+.plot .hatch-bg {
+    fill: var(--paper);
+}
+.plot .hatch-line {
+    stroke: var(--ink-soft);
 }
 .plot .new {
     fill: var(--accent);
@@ -889,6 +1028,603 @@ ol.plain li {
     font-variant-numeric: tabular-nums lining-nums;
 }
 
+/* Architecture floorplan, thread animations & math equations ----------------------- */
+
+.arch-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.7rem 1.2rem;
+    margin: 0 0 1rem;
+}
+.arch-controls {
+    display: inline-flex;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+.arch-btn {
+    appearance: none;
+    background: var(--paper-deep);
+    color: var(--ink);
+    border: 1px solid var(--rule-strong);
+    padding: 0.28rem 0.75rem;
+    font-family: var(--serif);
+    font-size: var(--step--1);
+    cursor: pointer;
+    transition:
+        border-color 0.15s var(--ease),
+        background 0.15s var(--ease),
+        color 0.15s var(--ease);
+}
+.arch-btn:hover {
+    border-color: var(--ink);
+}
+.arch-btn[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--paper);
+}
+.arch-phase-line {
+    margin: 0;
+    font-size: 0.96rem;
+    line-height: 1.45;
+    color: var(--ink-soft);
+    flex: 1 1 24rem;
+}
+.arch-phase-line strong {
+    color: var(--accent);
+    margin-right: 0.45rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.soc-frame {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    margin: 0.6rem 0 1.6rem;
+    border-radius: 16px;
+    box-shadow:
+        0 20px 44px -24px rgb(0 0 0 / 0.55),
+        0 1px 4px rgb(0 0 0 / 0.25);
+}
+.soc-svg {
+    display: block;
+    width: 100%;
+    min-width: 46rem;
+    height: auto;
+    font-family:
+        -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+        var(--serif);
+    font-variant-numeric: tabular-nums lining-nums;
+}
+.soc-svg .pkg-substrate {
+    fill: url(#pkg-grad);
+    stroke: url(#titanium-edge);
+    stroke-width: 1.5;
+}
+.soc-svg .bga-pins rect {
+    fill: #545458;
+    opacity: 0.7;
+}
+.soc-svg .pin1-mark {
+    fill: #8e8e93;
+}
+.soc-svg .die-outer {
+    fill: #151517;
+    stroke: #323236;
+    stroke-width: 1;
+}
+.soc-svg .die-grid {
+    fill: url(#silicon-grid);
+    pointer-events: none;
+}
+.soc-svg .die-grid-line {
+    stroke: rgb(255 255 255 / 0.035);
+}
+.soc-svg .die-title {
+    fill: #f5f5f7;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+}
+.soc-svg .die-meta {
+    fill: #a1a1a6;
+    font-size: 10px;
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+}
+
+/* Silicon subsystem clusters (muted Apple hardware thin-film tints) */
+.soc-svg .cluster-box-cpu {
+    fill: url(#cpu-grad);
+    stroke: #36455c;
+    stroke-width: 1;
+}
+.soc-svg .cluster-box-gpu {
+    fill: url(#gpu-grad);
+    stroke: #2c473e;
+    stroke-width: 1;
+}
+.soc-svg .cluster-box-mem {
+    fill: url(#mem-grad);
+    stroke: #3d3847;
+    stroke-width: 1;
+}
+.soc-svg .cluster-label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+.soc-svg .cluster-label-cpu {
+    fill: #9bb4d8;
+}
+.soc-svg .cluster-label-gpu {
+    fill: #8ac4ad;
+}
+.soc-svg .cluster-label-mem {
+    fill: #b6aacb;
+}
+.soc-svg .cluster-sub {
+    fill: #98989d;
+    font-size: 10px;
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+}
+.soc-svg .lock-pill {
+    fill: #d1c4a8;
+}
+.soc-svg .cluster-sub.verdict-warn {
+    fill: #d4a65a;
+    font-weight: 600;
+}
+.soc-svg .cluster-sub.verdict-crit {
+    fill: #d97670;
+    font-weight: 600;
+}
+
+/* Precision anodized micro-core tiles */
+.soc-svg .tile-p {
+    fill: #3d567a;
+    stroke: #6f8cb5;
+    stroke-width: 0.7;
+}
+.soc-svg .tile-e {
+    fill: #344b66;
+    stroke: #617fa1;
+    stroke-width: 0.6;
+    opacity: 0.85;
+}
+.soc-svg .tile-gpu {
+    fill: #2e594a;
+    stroke: #5c9982;
+    stroke-width: 0.6;
+    opacity: 0.88;
+}
+
+/* Center coherency fabric strip (brushed titanium) */
+.soc-svg .fabric-box {
+    fill: #222225;
+    stroke: #48484c;
+    stroke-width: 1;
+}
+.soc-svg .fabric-label {
+    fill: #aeaeb2;
+    font-size: 8.5px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+}
+
+/* Thread / worker silicon blocks (specular titanium rim on active) */
+.soc-svg .node-box {
+    fill: rgb(20 20 23 / 0.72);
+    stroke: rgb(255 255 255 / 0.1);
+    stroke-width: 1;
+    transition:
+        stroke 0.25s var(--ease),
+        fill 0.25s var(--ease);
+}
+.soc-svg .node-dot {
+    fill: #48484a;
+    transition: fill 0.25s var(--ease);
+}
+.soc-svg .node-cpu.active .node-box {
+    stroke: #7da2d4;
+    stroke-width: 1.5;
+    fill: rgb(92 125 168 / 0.22);
+}
+.soc-svg .node-cpu.active .node-dot {
+    fill: #8bb2e5;
+    animation: soc-pulse 1.6s ease-in-out infinite;
+}
+.soc-svg .node-stt.active .node-box {
+    stroke: #79b0c2;
+    stroke-width: 1.5;
+    fill: rgb(91 147 166 / 0.22);
+}
+.soc-svg .node-stt.active .node-dot {
+    fill: #8ac2d4;
+    animation: soc-pulse 1.6s ease-in-out infinite;
+}
+.soc-svg .node-rt.active .node-box {
+    stroke: #c79a63;
+    stroke-width: 1.5;
+    fill: rgb(185 142 82 / 0.2);
+}
+.soc-svg .node-rt.active .node-dot {
+    fill: #d4a66a;
+    animation: soc-pulse 1.6s ease-in-out infinite;
+}
+.soc-svg .node-gpu.active .node-box {
+    stroke: #66b596;
+    stroke-width: 1.5;
+    fill: rgb(75 152 122 / 0.22);
+}
+.soc-svg .node-gpu.active .node-dot {
+    fill: #79c7a8;
+    animation: soc-pulse 1.6s ease-in-out infinite;
+}
+.soc-svg .node-aux.active .node-box {
+    stroke: #c7a26b;
+    stroke-width: 1.5;
+    fill: rgb(185 142 82 / 0.2);
+}
+.soc-svg .node-aux.active .node-dot {
+    fill: #d4b078;
+    animation: soc-pulse 1.6s ease-in-out infinite;
+}
+
+.soc-svg .node-title {
+    fill: #f5f5f7;
+    font-size: 12px;
+    font-weight: 600;
+}
+.soc-svg .node-meta {
+    fill: #aeaeb2;
+    font-size: 10.2px;
+}
+.soc-svg .node-metric {
+    fill: #d1d1d6;
+    font-size: 9.8px;
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+}
+
+/* Precision interconnect bus traces */
+.soc-svg .wire {
+    stroke: #48484d;
+    stroke-width: 1.4;
+    stroke-dasharray: 4 4;
+    opacity: 0.6;
+    transition:
+        stroke 0.25s var(--ease),
+        opacity 0.25s var(--ease);
+}
+.soc-svg .wire.active {
+    stroke-width: 2.1;
+    stroke-dasharray: 7 5;
+    opacity: 1;
+    animation: soc-flow 1.05s linear infinite;
+}
+.soc-svg .wire-cpu.active {
+    stroke: #8bb2e5;
+}
+.soc-svg .wire-stt.active {
+    stroke: #8ac2d4;
+}
+.soc-svg .wire-rt.active {
+    stroke: #d4a66a;
+}
+.soc-svg .wire-gpu.active {
+    stroke: #79c7a8;
+}
+.soc-svg .wire-aux.active {
+    stroke: #d4b078;
+}
+.soc-svg .bus-vias circle {
+    fill: #1c1c1e;
+    stroke: #7a7a80;
+    stroke-width: 1.2;
+}
+.soc-svg .bus-tag {
+    fill: #98989d;
+    font-size: 9.5px;
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+}
+
+/* Unified Memory LPDDR5X track & anodized hardware palette */
+.soc-svg .mem-track {
+    fill: #121215;
+    stroke: #3a3a40;
+    stroke-width: 1;
+}
+.soc-svg .mem-seg {
+    transition:
+        x 0.45s var(--ease),
+        width 0.45s var(--ease);
+}
+.soc-svg .mmap-hatch-bg {
+    fill: rgb(161 154 176 / 0.16);
+}
+.soc-svg .mmap-hatch-stripe {
+    stroke: #8e889b;
+}
+.soc-svg .seg-orb,
+.alloc-seg.seg-orb,
+.swatch-orb {
+    fill: #5c7da8;
+    background: #5c7da8;
+}
+.soc-svg .seg-llm,
+.alloc-seg.seg-llm,
+.swatch-llm {
+    fill: #4b987a;
+    background: #4b987a;
+}
+.soc-svg .seg-aux,
+.alloc-seg.seg-aux,
+.swatch-aux {
+    fill: #b98e52;
+    background: #b98e52;
+}
+.soc-svg .seg-cache,
+.alloc-seg.seg-cache,
+.swatch-cache {
+    fill: #c45d56;
+    background: #c45d56;
+}
+.soc-svg .seg-mmap,
+.swatch-mmap {
+    fill: url(#mmap-hatch);
+}
+.alloc-seg.seg-mmap {
+    background: repeating-linear-gradient(
+        -45deg,
+        rgb(142 136 155 / 0.18),
+        rgb(142 136 155 / 0.18) 4px,
+        #8e889b 4px,
+        #8e889b 5.2px
+    );
+}
+.soc-svg .ruler-warn {
+    stroke: #c99e57;
+    stroke-width: 1.1;
+    stroke-dasharray: 3 3;
+}
+.soc-svg .ruler-crit {
+    stroke: #c96d67;
+    stroke-width: 1.1;
+    stroke-dasharray: 3 3;
+}
+.soc-svg .ruler-budget {
+    stroke: #d1d1d6;
+    stroke-width: 1.1;
+}
+.soc-svg .ruler-label {
+    fill: #98989d;
+    font-size: 9.8px;
+}
+.soc-svg .ruler-label-warn {
+    fill: #d4b078;
+}
+.soc-svg .ruler-label-crit {
+    fill: #d9827c;
+}
+.soc-svg .legend-text {
+    fill: #aeaeb2;
+    font-size: 10.2px;
+}
+.soc-svg .mem-readout {
+    fill: #e5e5ea;
+    font-size: 10.5px;
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+}
+
+@keyframes soc-flow {
+    from {
+        stroke-dashoffset: 24;
+    }
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+@keyframes soc-pulse {
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.35;
+    }
+}
+
+/* Mathematical equations ----------------------------------------------------------- */
+
+.eq-block {
+    margin: 1.1rem 0 1.4rem;
+    padding: 0.9rem 1.1rem;
+    background: var(--paper-deep);
+    border-top: 1px solid var(--ink);
+    border-bottom: 1px solid var(--rule);
+    overflow-x: auto;
+}
+.eq-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1.2rem;
+    min-width: fit-content;
+}
+.eq-math {
+    font-family: var(--serif);
+    font-size: 1.04rem;
+    line-height: 1.5;
+    font-variant-numeric: lining-nums;
+    white-space: nowrap;
+}
+.eq-math i {
+    font-style: italic;
+}
+.eq-math sub {
+    font-size: 0.72em;
+    font-style: normal;
+}
+.eq-paren {
+    font-size: 1.22em;
+    font-weight: 400;
+}
+.eq-num {
+    font-size: var(--step--1);
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+.eq-plain {
+    margin: 0.7rem 0 0;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--rule);
+    font-size: 0.93rem;
+    line-height: 1.5;
+    color: var(--ink);
+}
+.eq-plain strong {
+    color: var(--accent);
+}
+.eq-worked {
+    margin: 0.55rem 0 0;
+    font-family: ui-monospace, "SF Mono", "Menlo", monospace;
+    font-size: 0.8rem;
+    color: var(--ink-soft);
+    overflow-x: auto;
+}
+.eq-glossary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr));
+    gap: 0.45rem 1.4rem;
+    margin: 0.75rem 0 0;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--rule);
+    font-size: 0.86rem;
+    line-height: 1.45;
+}
+.eq-glossary > div {
+    display: grid;
+    grid-template-columns: minmax(4.6rem, auto) minmax(0, 1fr);
+    column-gap: 0.6rem;
+    align-items: baseline;
+}
+.eq-glossary dt {
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums lining-nums;
+}
+.eq-glossary dt i {
+    font-style: italic;
+}
+.eq-glossary dt sub {
+    font-size: 0.74em;
+    font-style: normal;
+}
+.eq-glossary dd {
+    margin: 0;
+    color: var(--ink-soft);
+}
+
+/* Space allocator & interactive simulators ----------------------------------------- */
+
+.allocator,
+.policy-sim {
+    margin-top: 1.4rem;
+}
+.alloc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15.5rem, 1fr));
+    gap: 0.9rem 1.4rem;
+    margin-bottom: 1.2rem;
+}
+.alloc-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: var(--step--1);
+    color: var(--ink-soft);
+}
+.alloc-field select {
+    appearance: auto;
+    background: var(--paper-deep);
+    color: var(--ink);
+    border: 1px solid var(--rule-strong);
+    padding: 0.42rem 0.55rem;
+    font-family: var(--serif);
+    font-size: 0.92rem;
+}
+.alloc-field input[type="range"] {
+    accent-color: var(--accent);
+    width: 100%;
+    cursor: pointer;
+}
+.ax-slider-field {
+    max-width: 30rem;
+    margin-bottom: 1rem;
+}
+
+.alloc-bar-wrap {
+    border-top: 1px solid var(--ink);
+    border-bottom: 1px solid var(--rule);
+    background: var(--paper-deep);
+    padding: 1rem 1.1rem;
+}
+.alloc-bar-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.6rem;
+    font-size: 0.98rem;
+    margin-bottom: 0.65rem;
+}
+.alloc-badge {
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.14rem 0.55rem;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+}
+.alloc-badge[data-state="warn"] {
+    border-color: var(--warn);
+    color: var(--warn);
+}
+.alloc-badge[data-state="crit"] {
+    border-color: var(--crit);
+    color: var(--crit);
+}
+.alloc-bar {
+    display: flex;
+    height: 1.5rem;
+    background: var(--paper);
+    border: 1px solid var(--rule-strong);
+    overflow: hidden;
+    margin-bottom: 0.9rem;
+}
+.alloc-seg {
+    height: 100%;
+    transition: width 0.35s var(--ease);
+}
+.alloc-stats dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.7rem 1.2rem;
+    margin: 0;
+}
+.alloc-stats dt {
+    font-size: var(--step--1);
+    color: var(--ink-soft);
+    font-style: italic;
+}
+.alloc-stats dd {
+    margin: 0.15rem 0 0;
+    font-size: 1rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums lining-nums;
+}
+
 pre {
     margin: 1rem 0 1.4rem;
     padding: 0.9rem 1rem;
@@ -925,8 +1661,12 @@ code {
 /* Narrow screens ---------------------------------------------------------------------- */
 
 @media (max-width: 64rem) {
-    .hero {
+    .hero,
+    .hero-install {
         display: block;
+    }
+    .hero-aside {
+        margin-top: 2.2rem;
     }
     .plates {
         margin-top: 3rem;
@@ -980,12 +1720,29 @@ code {
     .plot.drawn .bar,
     .plot.drawn .dot,
     .plot.drawn .span,
-    .prov {
+    .prov,
+    .soc-svg .mem-seg,
+    .alloc-seg {
         transition: none;
+    }
+    .soc-svg .wire.active,
+    .soc-svg .chip-node.active .node-dot {
+        animation: none;
     }
 }
 
 @media print {
+    :root,
+    :root[data-theme="dark"] {
+        color-scheme: light;
+        --paper: #fff;
+        --paper-deep: #f5f5f5;
+        --ink: #1c1a16;
+        --ink-soft: #4a463c;
+        --rule: #cdc4ad;
+        --rule-strong: #8f8670;
+        --accent: #0b6b4c;
+    }
     html {
         background: #fff;
         font-size: 10.5pt;
@@ -996,7 +1753,8 @@ code {
     .prov,
     .copy-btn,
     .data-toggle,
-    .heading-anchor {
+    .heading-anchor,
+    .theme-toggle {
         display: none !important;
     }
     .band {

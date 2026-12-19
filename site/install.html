@@ -22,6 +22,7 @@
             crossorigin
         />
         <link rel="stylesheet" href="css/site.css" />
+        <script src="js/theme-init.js"></script>
         <script src="js/site.js" defer></script>
     </head>
     <body id="top">
@@ -38,12 +39,51 @@
             >
             <nav aria-label="Site navigation">
                 <a href="index.html">Findings</a>
+                <a href="architecture.html">Architecture</a>
                 <a href="install.html" aria-current="page">Install</a>
                 <a
                     href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
                     >Benchmarks</a
                 >
                 <a href="https://github.com/nathangtg/loki">Source</a>
+                <button
+                    type="button"
+                    class="theme-toggle"
+                    data-theme-toggle
+                    aria-pressed="false"
+                    aria-label="Switch to dark mode"
+                >
+                    <svg
+                        class="icon-moon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <path
+                            d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"
+                        />
+                    </svg>
+                    <svg
+                        class="icon-sun"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <circle cx="12" cy="12" r="4.2" />
+                        <path
+                            d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
+                        />
+                    </svg>
+                    <span data-theme-label>Dark</span>
+                </button>
             </nav>
         </header>
 
@@ -69,9 +109,7 @@
                             API key, and no cloud service.
                         </p>
                     </div>
-                </div>
-                <div class="row after-title">
-                    <div class="main">
+                    <div class="hero-prose">
                         <p class="lede">
                             LOKI runs as two local processes: a native SwiftUI
                             menu-bar app (<code>LokiOrb</code>) and a Python
@@ -87,27 +125,43 @@
                             swapping.
                         </p>
                     </div>
-                    <aside class="note">
-                        <p><strong>Prerequisites</strong></p>
-                        <ul>
-                            <li>
+                </div>
+
+                <aside class="hero-aside" aria-label="Prerequisites">
+                    <p class="hero-aside-title">System requirements</p>
+                    <dl class="hero-spec">
+                        <div>
+                            <dt>Operating system</dt>
+                            <dd>macOS 13+ (14+ vision)</dd>
+                        </div>
+                        <div>
+                            <dt>Python toolchain</dt>
+                            <dd>
                                 <a href="https://docs.astral.sh/uv/"
                                     ><code>uv</code></a
                                 >
-                                and Python 3.12
-                            </li>
-                            <li>
-                                Xcode Command Line Tools
-                                (<code>xcode-select --install</code>)
-                            </li>
-                            <li>~5&nbsp;GB free disk space (for local GGUF)</li>
-                            <li>
-                                Optional: Rust (<code>cargo</code>) for the
-                                <code>loki-runtime</code> supervisor
-                            </li>
-                        </ul>
-                    </aside>
-                </div>
+                                + Python 3.12
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Swift compiler</dt>
+                            <dd>Xcode CLT</dd>
+                        </div>
+                        <div>
+                            <dt>Free disk (local GGUF)</dt>
+                            <dd>~5&nbsp;GB</dd>
+                        </div>
+                        <div>
+                            <dt>Memory supervisor</dt>
+                            <dd>Rust (optional)</dd>
+                        </div>
+                    </dl>
+                    <p class="hero-aside-note">
+                        Install Xcode Command Line Tools once with
+                        <code>xcode-select --install</code>. All models stay
+                        on your Mac after download.
+                    </p>
+                </aside>
             </div>
 
             <!-- Setup paths ------------------------------------------------------------------- -->
@@ -610,7 +664,7 @@ make dev</code></pre>
                             <tr>
                                 <th scope="row"><code>Esc</code> twice</th>
                                 <td>
-                                    Emergency kill switch — stops speech,
+                                    Emergency kill switch: stops speech,
                                     releases held input, and cancels the active
                                     run within 1&nbsp;second
                                 </td>
@@ -704,6 +758,7 @@ cd interface/loki-macos &amp;&amp; swift run LokiOrbChecks   # Swift safety &amp
         <footer class="wide colophon">
             <div class="links">
                 <a href="index.html">Findings</a>
+                <a href="architecture.html">Architecture &amp; math</a>
                 <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
                 <a
                     href="https://github.com/nathangtg/loki/blob/main/ARCHITECTURE.md"

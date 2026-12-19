@@ -203,13 +203,13 @@
             patternTransform: "rotate(45)",
         });
         pattern.append(
-            svg("rect", { width: 5, height: 5, fill: "#f4efe3" }),
+            svg("rect", { class: "hatch-bg", width: 5, height: 5 }),
             svg("line", {
+                class: "hatch-line",
                 x1: 0,
                 y1: 0,
                 x2: 0,
                 y2: 5,
-                stroke: "#4a463c",
                 "stroke-width": 1.4,
             }),
         );
@@ -674,6 +674,56 @@
         });
         wrap.append(btn);
     });
+
+    // Theme toggle (warm light paper / warm dark paper).
+    const themeButton = document.querySelector("[data-theme-toggle]");
+    const themeLabel = themeButton?.querySelector("[data-theme-label]");
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    const applyTheme = (theme, persist) => {
+        const resolved = theme === "dark" ? "dark" : "light";
+        document.documentElement.dataset.theme = resolved;
+        if (themeMeta) {
+            themeMeta.setAttribute(
+                "content",
+                resolved === "dark" ? "#161512" : "#f4efe3",
+            );
+        }
+        if (themeButton) {
+            const isDark = resolved === "dark";
+            themeButton.setAttribute("aria-pressed", String(isDark));
+            themeButton.setAttribute(
+                "aria-label",
+                isDark ? "Switch to light mode" : "Switch to dark mode",
+            );
+            if (themeLabel) themeLabel.textContent = isDark ? "Light" : "Dark";
+        }
+        if (persist) {
+            try {
+                localStorage.setItem("loki-theme", resolved);
+            } catch {}
+        }
+    };
+    applyTheme(document.documentElement.dataset.theme || "light", false);
+    if (themeButton) {
+        themeButton.addEventListener("click", () => {
+            const current =
+                document.documentElement.dataset.theme === "dark"
+                    ? "dark"
+                    : "light";
+            applyTheme(current === "dark" ? "light" : "dark", true);
+        });
+    }
+    window
+        .matchMedia("(prefers-color-scheme: dark)")
+        .addEventListener("change", (event) => {
+            let saved = null;
+            try {
+                saved = localStorage.getItem("loki-theme");
+            } catch {}
+            if (saved !== "dark" && saved !== "light") {
+                applyTheme(event.matches ? "dark" : "light", false);
+            }
+        });
 
     // Reading progress hairline on the sticky section index.
     const progressEl = document.querySelector(".toc-progress");
