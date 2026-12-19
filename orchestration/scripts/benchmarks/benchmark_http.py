@@ -13,13 +13,16 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from src.graph import instant, runner
 from src.inference.telemetry import last_run, summarize
 from src.knowledge.app_knowledge import AppKnowledge
 from src.runtime_policy import strict_offline
 from src.server import handler
 from src.server import pipeline
 
-_CASES = ("text_action", "batch_audio_action", "text_answer", "cancel")
+_CASES = ("text_action", "batch_audio_action", "text_answer", "cancel", "instant_calculator")
+_ACTION_CASES = frozenset({"text_action", "batch_audio_action", "instant_calculator"})
+_INSTANT_GOAL = "Open Calculator"
 _POLL_WAIT_MS = 400
 _RESUBMIT_DELAY_S = 0.05
 _CASE_TIMEOUT_S = 5
@@ -70,7 +73,14 @@ class _Fixture:
         with self._lock:
             return self._value, self._posted_at, self._cancelled_at
 
+    def post_action(self) -> None:
+        with self._lock:
+            self._posted_at = time.perf_counter()
+            self._value += 1
+
     def run(self, case: str, *, on_step, on_message, ask_user, cancel_event) -> dict:
+        if case == _INSTANT_GOAL:
+            return runner.run_graph(case, on_step, on_message, ask_user, cancel_event)
         on_message("thinking", "Running fixture")
         self.started.set()
         if case == "cancel":
@@ -80,16 +90,15 @@ class _Fixture:
                 self._cancelled_at = time.perf_counter()
             return {"status": "cancelled", "message": "Cancelled."}
         if case in ("text_action", "batch_audio_action"):
-            with self._lock:
-                self._posted_at = time.perf_counter()
-                self._value += 1
+            self.post_action()
             on_step("increment", "fixture", "posted")
         return {"status": "ok", "message": _ANSWER}
 
 
 def _run_case(port: int, token: str, fixture: _Fixture, case: str) -> dict:
     fixture.reset()
-    body = _wav() if case == "batch_audio_action" else json.dumps({"command": case}).encode()
+    command = _INSTANT_GOAL if case == "instant_calculator" else case
+    body = _wav() if case == "batch_audio_action" else json.dumps({"command": command}).encode()
     submit_at = time.perf_counter()
     marks = {}
     cancel_at = None
@@ -112,6 +121,7 @@ def _run_case(port: int, token: str, fixture: _Fixture, case: str) -> dict:
     status = "timeout"
     verified = False
     value: int | None = None
+    llm_calls = None
     while time.perf_counter() - submit_at < _CASE_TIMEOUT_S:
         job = _request(port, token, "GET", f"/result/{accepted['job_id']}?wait_ms={_POLL_WAIT_MS}")
         value, posted_at, cancelled_at = fixture.snapshot()
@@ -122,14 +132,15 @@ def _run_case(port: int, token: str, fixture: _Fixture, case: str) -> dict:
             marks.setdefault("first_client_feedback_ms", elapsed)
         if posted_at is not None:
             marks["first_action_posted_ms"] = (posted_at - submit_at) * 1000
-        if value == 1 and case in ("text_action", "batch_audio_action"):
+        if value == 1 and case in _ACTION_CASES:
             marks.setdefault("verified_result_ms", elapsed)
         if cancel_at is not None and cancelled_at is not None:
             marks["cancel_observed_ms"] = (cancelled_at - cancel_at) * 1000
         if job["status"] != "running":
             marks["completion_ms"] = elapsed
             status = result.get("status", job["status"])
-            if case != "cancel" and result.get("message") == _ANSWER:
+            expected_reply = "Opened Calculator." if case == "instant_calculator" else _ANSWER
+            if case != "cancel" and result.get("message") == expected_reply:
                 marks["first_text_reply_ms"] = elapsed
             if case == "cancel":
                 verified = status == "cancelled" and value == 0 and cancelled_at is not None
@@ -137,9 +148,20 @@ def _run_case(port: int, token: str, fixture: _Fixture, case: str) -> dict:
                 verified = status == "ok" and value == 0 and "first_text_reply_ms" in marks
             else:
                 verified = status == "ok" and "verified_result_ms" in marks
+            if case == "instant_calculator":
+                trace = last_run()
+                if trace is not None and trace.goal == _INSTANT_GOAL:
+                    llm_calls = len(trace.llm_calls)
+                verified = (
+                    verified and value == 1 and "first_text_reply_ms" in marks
+                    and llm_calls == 0 and trace is not None and "instant_command" in trace.stage_seconds()
+                )
             break
         time.sleep(_RESUBMIT_DELAY_S)
-    return {"status": status, "verified": verified, "clocks_ms": marks}
+    row = {"status": status, "verified": verified, "clocks_ms": marks}
+    if case == "instant_calculator":
+        row["llm_calls"] = llm_calls
+    return row
 
 
 def _summarize(runs: list[dict]) -> dict:
@@ -171,11 +193,20 @@ def run_http_benchmark(runs: int, only: set[str] | None = None) -> dict:
     app = _Fixture()
     cases: dict[str, dict] = {}
     token = secrets.token_hex(32)
+
+    def unexpected_route(*_args, **_kwargs):
+        raise RuntimeError("The instant benchmark must not reach the planner or replay")
+
     # Benchmark-only substitutions: no real audio engine, model inference, speech, or desktop input.
-    with patch.multiple(
-        handler, _transcribe_audio=lambda *_: ("batch_audio_action", None),
-        stop_system_speech=lambda: None, get_poster=lambda: SimpleNamespace(release_all=lambda: None),
-    ), patch.object(pipeline, "run_pipeline", app.run):
+    with (
+        patch.multiple(
+            handler, _transcribe_audio=lambda *_: ("batch_audio_action", None),
+            stop_system_speech=lambda: None, get_poster=lambda: SimpleNamespace(release_all=lambda: None),
+        ),
+        patch.object(pipeline, "run_pipeline", app.run),
+        patch.object(instant, "_open_calculator", app.post_action),
+        patch.multiple(runner, build_loki_graph=unexpected_route, _replay_known_macro=unexpected_route),
+    ):
         started = time.perf_counter()
         with _serve(token) as port:
             _request(port, "", "GET", "/health")
