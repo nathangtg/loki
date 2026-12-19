@@ -64,6 +64,24 @@ _INFO_QUESTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+_FIRST_SELECTION_RE = re.compile(
+    r"^(?:(?:hey\s+)?loki[,\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:click(?:\s+on)?|tap(?:\s+on)?|select|choose|pick|open)\s+(?:the\s+)?(?:first|top)\b",
+    re.IGNORECASE,
+)
+_SEARCH_LIST_RE = re.compile(
+    r"\s*(?:[.!?,]\s*)?(?:visible\s+)?"
+    r"(?:(?:chrome\s+|google\s+)?search\s+(?:suggestions?|results?)\b"
+    r"|(?:suggestions?|results?|one)\s+(?:in|on)\s+(?:google\s+chrome|chrome|safari|(?:the\s+)?browser)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_ordinal_search_selection(goal: str) -> bool:
+    clean = " ".join(goal.split())
+    match = _FIRST_SELECTION_RE.match(clean)
+    return bool(match and _SEARCH_LIST_RE.match(clean, match.end()))
+
 
 def is_safari_status_query(goal: str) -> bool:
     clean = " ".join((goal or "").split()).strip()

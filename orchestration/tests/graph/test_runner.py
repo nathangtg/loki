@@ -105,6 +105,34 @@ def test_compound_instant_like_goal_reaches_the_graph(monkeypatch):
     assert h.graph.invocations[0][0]["goal"] == goal
 
 
+@pytest.mark.parametrize("goal", [
+    "Can you click the first? Search suggestion the managed tabs in chrome",
+    "Click the first result in Chrome",
+    "Select the first search suggestion",
+])
+def test_ordinal_search_selection_does_not_run_a_macro_or_planner(monkeypatch, goal):
+    h = _Harness(monkeypatch)
+    h.macro = {"steps": [1]}
+
+    result = h.run(goal)
+
+    assert result["status"] == "error"
+    assert "I didn't click anything or open a tab." in result["message"]
+    assert h.macro_replays == []
+    assert h.graph.invocations == []
+
+
+@pytest.mark.parametrize("goal", [
+    "Search the web for Chrome managed tabs",
+    "Click the link titled Managed tabs in Chrome",
+    "Click the first link titled Search Results in Chrome",
+])
+def test_search_and_named_browser_click_still_reach_existing_route(monkeypatch, goal):
+    h = _Harness(monkeypatch)
+    assert h.run(goal)["status"] == "ok"
+    assert h.graph.invocations[0][0]["goal"] == goal
+
+
 def test_graph_gets_the_initial_state_and_recursion_limit(monkeypatch):
     h = _Harness(monkeypatch)
     h.run("open the portal")
