@@ -6,6 +6,7 @@ import os
 import secrets
 import tempfile
 import threading
+import time
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +39,7 @@ VOICE_LOGGER = LOGGER.getChild("voice.http")
 _STT_CHUNK_SECONDS = 0.1
 _AUDIO_SUFFIXES = (("mp3", ".mp3"), ("flac", ".flac"))
 _TRUTHY_HEADER_VALUES = ("1", "true", "yes")
+_JOB_TTL_SECONDS = 1800
 
 
 def _audio_suffix(content_type: str) -> str:
@@ -100,9 +102,22 @@ def _stt_metrics_payload(metrics: Any) -> dict[str, Any]:
     }
 
 
+def _prune_old_jobs() -> None:
+    deadline = time.monotonic() - _JOB_TTL_SECONDS
+    with jobs_lock:
+        for job_id in list(jobs.keys()):
+            job = jobs[job_id]
+            if job.get("status") in ("done", "error") and job.get("started_at", 0.0) < deadline:
+                jobs.pop(job_id, None)
+                job_done_events.pop(job_id, None)
+                job_cancel_events.pop(job_id, None)
+                job_events.pop(job_id, None)
+
+
 def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: dict[str, Any], label: str) -> str:
     job_id = str(uuid.uuid4())
     cancel_ev = threading.Event()
+    _prune_old_jobs()
     with jobs_lock:
         job_done_events[job_id] = threading.Event()
         job_cancel_events[job_id] = cancel_ev
@@ -112,6 +127,7 @@ def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: di
             "steps": [],
             "messages": messages,
             "question": None,
+            "started_at": time.monotonic(),
         }
 
     LOGGER.info("Accepted %s", label)
