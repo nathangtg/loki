@@ -17,7 +17,7 @@ def get_voice_manager() -> VoiceSessionManager:
     if _voice_manager is None:
         with _voice_manager_lock:
             if _voice_manager is None:
-                def _handles_factory() -> VoiceSessionHandles:
+                def _handles_factory(*, client_handles_tts: bool) -> VoiceSessionHandles:
                     stt_engine = get_stt_engine()
                     if not stt_engine.is_loaded:
                         try:
@@ -26,7 +26,7 @@ def get_voice_manager() -> VoiceSessionManager:
                             if strict_offline():
                                 raise OfflinePolicyError("Local speech recognition is unavailable. Verify Moonshine or submit text.") from None
                             LOGGER.warning("voice: STT engine load failed — %s", exc)
-                    tts_adapter = get_active_tts_adapter()
+                    tts_adapter = None if client_handles_tts else get_active_tts_adapter()
                     return VoiceSessionHandles(
                         stt_engine=stt_engine,
                         tts_adapter=tts_adapter,
@@ -37,3 +37,9 @@ def get_voice_manager() -> VoiceSessionManager:
                 _voice_manager = VoiceSessionManager(handles_factory=_handles_factory)
                 _voice_manager.start_sweeper()
     return _voice_manager
+
+
+def cancel_voice_sessions() -> None:
+    manager = _voice_manager
+    if manager is not None:
+        manager.cancel_active_sessions()

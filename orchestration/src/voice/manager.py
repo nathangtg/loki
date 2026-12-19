@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import threading
 import time
 from typing import Callable, Optional
@@ -16,9 +15,6 @@ from src.voice.session import (
     VoiceSessionHandles,
     new_session_id,
 )
-
-LOGGER = logging.getLogger("loki.voice.manager")
-
 DEFAULT_MAX_CONCURRENT_SESSIONS = 1
 SWEEP_INTERVAL_SECONDS = 5.0
 
@@ -27,7 +23,7 @@ class VoiceSessionManager:
     def __init__(
         self,
         *,
-        handles_factory: Callable[[], VoiceSessionHandles],
+        handles_factory: Callable[..., VoiceSessionHandles],
         session_ttl_seconds: float = DEFAULT_SESSION_TTL_SECONDS,
         max_sessions: int = DEFAULT_MAX_CONCURRENT_SESSIONS,
     ):
@@ -60,26 +56,31 @@ class VoiceSessionManager:
         with self._lock:
             expired = [sid for sid, s in self._sessions.items() if s.is_expired(now)]
         for sid in expired:
-            LOGGER.info("voice: sweeping expired session %s", sid)
             self.release_session(sid)
 
     def create_session(
-        self, *, activation_source: str = "push_to_talk", text_only: bool = False
+        self, *, activation_source: str = "push_to_talk", text_only: bool = False, client_handles_tts: bool = False
     ) -> VoiceSession:
         with self._lock:
             if len(self._sessions) >= self.max_sessions:
                 self._sweep_expired_locked()
+            while len(self._sessions) >= self.max_sessions:
+                finished = next((sid for sid, session in self._sessions.items() if session.is_terminal), None)
+                if finished is None:
+                    break
+                self._sessions.pop(finished).close()
             if len(self._sessions) >= self.max_sessions:
                 raise VoiceSessionLimitError(self.max_sessions)
 
             session_id = new_session_id()
-            handles = self._handles_factory()
+            handles = self._handles_factory(client_handles_tts=client_handles_tts)
             session = VoiceSession(
                 session_id,
                 handles,
                 activation_source=activation_source,
                 ttl_seconds=self.session_ttl_seconds,
                 text_only=text_only,
+                client_handles_tts=client_handles_tts,
             )
             self._sessions[session_id] = session
             return session
@@ -96,15 +97,21 @@ class VoiceSessionManager:
         with self._lock:
             session = self._sessions.get(session_id)
         if session is None:
-            raise VoiceSessionNotFoundError(session_id)
+            raise VoiceSessionNotFoundError()
         if session.is_expired():
             self.release_session(session_id)
-            raise VoiceSessionExpiredError(session_id)
+            raise VoiceSessionExpiredError()
         return session
 
     def cancel_session(self, session_id: str, reason: str = "cancelled") -> None:
         session = self.get_session(session_id)
         session.cancel(reason)
+
+    def cancel_active_sessions(self) -> None:
+        with self._lock:
+            sessions = list(self._sessions.values())
+        for session in sessions:
+            session.cancel()
 
     def release_session(self, session_id: str) -> None:
         with self._lock:

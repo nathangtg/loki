@@ -96,6 +96,8 @@ private struct CardHeader: View {
     let bubbleSpace: Namespace.ID
 
     var body: some View {
+        let statusTransition = controller.phase == .listening
+            ? controller.phase.title : controller.statusLine
         HStack(spacing: LokiDesign.Spacing.m) {
             BubbleView(model: controller.bubble, mini: true)
                 .frame(width: LokiDesign.Bubble.miniFrame, height: LokiDesign.Bubble.miniFrame)
@@ -134,10 +136,10 @@ private struct CardHeader: View {
                         .foregroundColor(LokiDesign.Colors.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .id(controller.statusLine)
+                        .id(statusTransition)
                         .transition(.opacity)
                 }
-                .animation(LokiDesign.Motion.focus, value: controller.statusLine)
+                .animation(LokiDesign.Motion.focus, value: statusTransition)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Status: \(controller.statusLine)")
             }
@@ -297,7 +299,7 @@ struct InputBar: View {
     }
 
     private var micButton: some View {
-        let listening = controller.phase == .listening
+        let listening = controller.phase == .listening || controller.phase == .confirming
         return Button {
             controller.toggleVoice()
         } label: {
@@ -314,12 +316,13 @@ struct InputBar: View {
                 )
         }
         .buttonStyle(.plain)
+        .disabled(controller.isWorking)
         .help(listening ? "Stop and send (⌘⇧V)" : "Speak to LOKI (⌘⇧V)")
         .accessibilityLabel(listening ? "Stop listening and send" : "Start voice input")
     }
 
     private var sendButton: some View {
-        let enabled = !trimmedEmpty
+        let enabled = !trimmedEmpty && controller.canSubmitText
         return Button(action: submit) {
             Image(systemName: "arrow.up")
                 .font(LokiDesign.Typography.symbolControl)
@@ -342,7 +345,7 @@ struct InputBar: View {
     }
 
     private func submit() {
-        guard !trimmedEmpty else { return }
+        guard !trimmedEmpty, controller.canSubmitText else { return }
         controller.submitText()
         flash.isOn = true
         Task {

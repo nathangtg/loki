@@ -11,6 +11,7 @@ from src.server.config import (
     job_events,
     jobs,
     jobs_lock,
+    job_progress,
     pipeline_lock,
 )
 from src.audio.tts.system import format_for_speech
@@ -31,7 +32,7 @@ def _speak_system_async(text: str, session_id: str, goal: str = "") -> None:
                 handle = adapter.synthesize(segment, session_id)
                 handle.wait()
         except Exception as exc:
-            LOGGER.debug("pipeline: system TTS playback stopped or failed for %s: %s", session_id, exc)
+            LOGGER.debug("pipeline: system TTS playback stopped or failed: %s", type(exc).__name__)
 
     threading.Thread(
         target=_runner,
@@ -96,6 +97,7 @@ def run_pipeline_async(
                         "content": content,
                     }
                 )
+                job_progress.notify_all()
 
     def _ask_user(question: str) -> str:
         event = threading.Event()
@@ -106,11 +108,12 @@ def run_pipeline_async(
             if job is not None:
                 job["question"] = question
                 job["messages"].append({"type": "question", "content": question})
+                job_progress.notify_all()
             done_ev = job_done_events.get(job_id)
             if done_ev is not None:
                 done_ev.set()
 
-        LOGGER.info("Pipeline asking user: %s", question)
+        LOGGER.info("Pipeline awaiting a reply")
         if not client_handles_tts:
             _speak_system_async(question, job_id)
         event.wait(timeout=120)
@@ -124,7 +127,6 @@ def run_pipeline_async(
                 job["messages"].append({"type": "answer", "content": answer})
 
         job_events.pop(job_id, None)
-        LOGGER.info("User answered: %s", answer[:60])
         return answer
 
     with pipeline_lock:
@@ -148,6 +150,7 @@ def run_pipeline_async(
             with jobs_lock:
                 jobs[job_id]["status"] = "done"
                 jobs[job_id]["result"] = result
+                job_progress.notify_all()
                 done_ev = job_done_events.get(job_id)
                 if done_ev is not None:
                     done_ev.set()
@@ -155,11 +158,12 @@ def run_pipeline_async(
                 reply_msg = (result or {}).get("message", "") or ""
                 if reply_msg.strip():
                     _speak_system_async(reply_msg, job_id, goal=command)
-        except Exception as exc:
-            LOGGER.exception("Pipeline failed for job %s", job_id)
+        except Exception:
+            LOGGER.exception("Pipeline failed")
             with jobs_lock:
                 jobs[job_id]["status"] = "error"
-                jobs[job_id]["result"] = {"status": "error", "message": str(exc)}
+                jobs[job_id]["result"] = {"status": "error", "message": "Loki couldn't complete the command."}
+                job_progress.notify_all()
                 done_ev = job_done_events.get(job_id)
                 if done_ev is not None:
                     done_ev.set()

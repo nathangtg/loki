@@ -6,7 +6,9 @@ LOKI is two programs on one Mac. A native SwiftUI app (`interface/loki-macos`) h
 
 ```mermaid
 flowchart TD
-    A[Swift app: text or speech] -->|POST /assist or /assist/audio| B[server.handler]
+    A[Swift app] -->|POST /assist| B[server.handler]
+    A -->|stream PCM to /voice/session| V[Moonshine streaming recognition]
+    V -->|final transcript only| C
     B --> C[server.pipeline: one run at a time]
     C --> D{graph.runner}
     D -->|exact instant command| I[shared act node and SafetyGate, 0 LLM calls]
@@ -26,7 +28,7 @@ flowchart TD
         reflect --> finish
     end
     G --> R[record playbook or macro on success]
-    A -.->|poll /result/id| C
+    A -.->|long poll voice events or text job progress| C
 ```
 
 Before the graph runs, `graph/runner.py` first checks a small set of exact instant commands. These run one action through the same `act` node and SafetyGate, without a model call or learned replay. For other goals, the runner can replay a recorded accessibility-path macro or a known website login when credentials are available. Strict offline mode skips all three routes.

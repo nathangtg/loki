@@ -10,18 +10,18 @@ class VoiceError(Exception):
 
 
 class VoiceSessionNotFoundError(VoiceError):
-    def __init__(self, session_id: str):
+    def __init__(self):
         super().__init__(
             "voice.session_not_found",
-            f"Voice session not found: {session_id}",
+            "Voice session not found.",
         )
 
 
 class VoiceSessionExpiredError(VoiceError):
-    def __init__(self, session_id: str):
+    def __init__(self):
         super().__init__(
             "voice.session_expired",
-            f"Voice session expired from inactivity: {session_id}",
+            "Voice session expired from inactivity.",
         )
 
 
