@@ -75,12 +75,24 @@ _SEARCH_LIST_RE = re.compile(
     r"|(?:suggestions?|results?|one)\s+(?:in|on)\s+(?:google\s+chrome|chrome|safari|(?:the\s+)?browser)\b)",
     re.IGNORECASE,
 )
+_SAFARI_PAGE_RESULT_RE = re.compile(
+    r"\s+(?:(?:visible|regular|organic)\s+)?(?:(?:google\s+)?search\s+)?result"
+    r"(?:\s+(?:in\s+(?:safari|this\s+tab)|on\s+(?:this|the)\s+page))?(?:\s+please)?[.!?]*$",
+    re.IGNORECASE,
+)
+
+
+def is_first_safari_page_result(goal: str) -> bool:
+    clean = " ".join(goal.split())
+    match = _FIRST_SELECTION_RE.match(clean)
+    return bool(match and _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end()))
 
 
 def is_ordinal_search_selection(goal: str) -> bool:
     clean = " ".join(goal.split())
     match = _FIRST_SELECTION_RE.match(clean)
-    return bool(match and _SEARCH_LIST_RE.match(clean, match.end()))
+    return bool(match and (_SEARCH_LIST_RE.match(clean, match.end())
+                           or _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end())))
 
 
 def is_safari_status_query(goal: str) -> bool:

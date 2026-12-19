@@ -587,7 +587,7 @@ def _resolve_snapshot(index_str: str, state: LokiState) -> dict[str, Any] | None
     return snap if isinstance(snap, dict) else None
 
 
-def _check_safety_gate(action: str, decision: Action, state: LokiState) -> str | None:
+def check_safety_gate(action: str, decision: Action, state: LokiState) -> str | None:
     raw_sel = str(decision.get("selector") or decision.get("target") or "")
     resolved_label = _resolve_element(raw_sel, state.get("screen_elements", "")) if action == "click" else ""
     snapshot = _resolve_snapshot(raw_sel, state) if action == "click" else None
@@ -635,7 +635,7 @@ def act_node(state: LokiState, *, instant: bool = False) -> dict[str, Any]:
     LOGGER.info("act: %s", decision)
     updates: dict[str, Any] = {}
 
-    blocked_msg = _check_safety_gate(action, decision, state)
+    blocked_msg = check_safety_gate(action, decision, state)
     if blocked_msg is not None:
         entry, target = _history_entry(action, decision, blocked_msg)
         history.append(entry)

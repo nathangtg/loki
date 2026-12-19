@@ -122,6 +122,33 @@ def test_ordinal_search_selection_does_not_run_a_macro_or_planner(monkeypatch, g
     assert h.graph.invocations == []
 
 
+def test_first_result_routes_to_safari_not_macro_or_planner(monkeypatch):
+    h = _Harness(monkeypatch)
+    h.macro = {"steps": [1]}
+    monkeypatch.setattr(runner_mod, "strict_offline", lambda: False)
+    seen = []
+
+    def select(*, authorize, cancelled):
+        assert not cancelled()
+        assert authorize("Manage tabs in Chrome") is None
+        seen.append(True)
+        return "Opened the first result."
+
+    monkeypatch.setattr(runner_mod, "select_first_safari_result", select)
+
+    assert h.run("Click the first result") == {"status": "ok", "message": "Opened the first result.", "turns": 0}
+    assert seen == [True]
+    assert not h.macro_replays and not h.graph.invocations
+
+
+def test_first_result_is_blocked_in_strict_offline(monkeypatch):
+    h = _Harness(monkeypatch)
+    monkeypatch.setattr(runner_mod, "strict_offline", lambda: True)
+    monkeypatch.setattr(runner_mod, "select_first_safari_result", lambda **_: pytest.fail("Must not access Safari"))
+    assert h.run("Click the first result in Safari")["status"] == "error"
+    assert not h.graph.invocations
+
+
 @pytest.mark.parametrize("goal", [
     "Search the web for Chrome managed tabs",
     "Click the link titled Managed tabs in Chrome",
