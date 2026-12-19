@@ -11,13 +11,16 @@ LLM_FILES  ?= gemma-4-E2B-it-Q4_K_M.gguf mmproj-BF16.gguf
 UV := uv run --frozen --project $(ORCH_DIR)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup quickstart login models llm tts stt embeddings embeddings-gguf verify test lint build server interface app app-stable open-app dev
+.PHONY: help setup setup-full quickstart login models llm tts stt embeddings embeddings-gguf verify test lint build server interface app app-stable open-app dev
 
 help:
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-setup: ## Install Python dependencies from uv.lock
+setup: ## Install Python dependencies from uv.lock (torch-free)
 	cd $(ORCH_DIR) && uv sync --frozen
+
+setup-full: ## Install Python dependencies plus optional torch extras (torch embeddings, LLMLingua)
+	cd $(ORCH_DIR) && uv sync --frozen --extra torch-extras
 
 quickstart: setup models ## One-command setup: install deps, download models, and auto-configure .env
 	@if [ ! -f .env ]; then cp .env.example .env; fi

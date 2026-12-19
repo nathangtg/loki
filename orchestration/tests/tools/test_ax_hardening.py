@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from src.graph.nodes.observe import _format_locator_elements
 from src.tools.macui_tools import _did_ax_insert
-from src.tools.utils.ax_locator import AXNode, verify_ax_node_fresh
+from src.tools.utils.ax_locator import AXNode, _parse_pos_val, _parse_size_val, verify_ax_node_fresh
 
 
 def _make_node(
@@ -174,3 +174,99 @@ def test_build_node_without_budget_walks_whole_tree(monkeypatch):
     )
     assert tree is not None
     assert _count_nodes(tree) == 15
+
+
+def test_locator_cache_is_generation_based_not_time_based(monkeypatch):
+    import src.tools.utils.ax_locator as ax_locator
+
+    app = _make_node("AXApplication", title="App")
+    app.locator_segment = "AXApplication[App]"
+    app.locator_path = app.locator_segment
+    btn = _make_node("AXButton", title="Save", parent=app)
+    btn.locator_segment = "AXButton[Save]"
+    btn.locator_path = f"{app.locator_path}/{btn.locator_segment}"
+
+    ax_locator.cache_locator_tree(app, pid=42)
+    # Arbitrarily long elapsed time: the old 5 s timer would have expired the cache here.
+    monkeypatch.setattr(ax_locator.time, "monotonic", lambda: 1_000_000.0)
+    assert ax_locator.get_cached_ax_node(btn.locator_path) is btn
+
+    ax_locator.clear_locator_cache()
+    assert ax_locator.get_cached_ax_node(btn.locator_path) is None
+
+    # A fresh observe re-caches under the new generation and the node is reachable again.
+    ax_locator.cache_locator_tree(app, pid=42)
+    assert ax_locator.get_cached_ax_node(btn.locator_path) is btn
+    ax_locator.clear_locator_cache()
+
+
+class _Point:
+    def __init__(self, x: float, y: float):
+        self.x = x
+        self.y = y
+
+
+class _Size:
+    def __init__(self, w: float, h: float):
+        self.width = w
+        self.height = h
+
+
+_POINT_TYPE = "point"
+_SIZE_TYPE = "size"
+
+
+def _fake_ax_value_funcs(result):
+    def fake_get(value, type_, out):
+        return result
+
+    return (fake_get, _POINT_TYPE, _SIZE_TYPE)
+
+
+def test_parse_pos_val_prefers_axvaluegetvalue(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, _Point(12.4, 34.9))),
+    )
+    assert _parse_pos_val(object()) == (12, 34)
+
+
+def test_parse_size_val_prefers_axvaluegetvalue(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, _Size(80, 24))),
+    )
+    assert _parse_size_val(object()) == (80, 24)
+
+
+def test_parse_pos_val_falls_back_when_axvaluegetvalue_fails(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((False, None)),
+    )
+
+    class _PosObj:
+        x = 7
+        y = 9
+
+    assert _parse_pos_val(_PosObj()) == (7, 9)
+
+
+def test_parse_pos_val_handles_none_output_via_regex_fallback(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, None)),
+    )
+    assert _parse_pos_val("x:5.5 y:6.5") == (5, 6)
+
+
+def test_parse_pos_val_none_input_returns_none():
+    assert _parse_pos_val(None) is None
+
+
+def test_parse_size_val_zero_size_returns_none(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, _Size(0, 0))),
+    )
+    assert _parse_size_val(object()) is None

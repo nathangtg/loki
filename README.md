@@ -127,6 +127,7 @@ make dev          # starts the local server, waits for /health, launches the mac
 ```
 
 - **Optional, recommended (`make embeddings`):** UI element ranking uses EmbeddingGemma-300M (gated on Hugging Face: accept terms at https://huggingface.co/google/embeddinggemma-300m and run `make login`). Without it, LOKI still runs offline with keyword-based ranking.
+- **Optional torch extras (`make setup-full`):** the sentence-transformers embedding fallback and LLMLingua prompt compression are not installed by default. Run `make setup-full` to add the `torch-extras` group (pulls in torch); the default `make setup`/`make quickstart` stays torch-free.
 - **Persistent macOS permissions across rebuilds:** Run `make app-stable` to build `Loki.app` signed with a persistent local keychain identity so Accessibility, Screen Recording, and Microphone permissions survive rebuilds.
 - **Hotkeys:** Press **⌘⇧V** to speak, **⌘⇧Space** to type, or **Esc twice** within 1 second to stop everything.
 
@@ -144,7 +145,7 @@ Four models stay resident in one local Python process by default (~**4.6 GB** pe
 | **Moonshine Tiny + Small Streaming** | Draft + verifier speech-to-text | ONNX on CPU |
 | **EmbeddingGemma-300M** | UI element ranking & local Qdrant retrieval | llama.cpp GGUF (`make embeddings-gguf`) or sentence-transformers |
 
-Kokoro TTS (`LOKI_TTS_BACKEND=kokoro`), LLMLingua prompt compression (`LOKI_PROMPT_COMPRESSION=1`), and a draft LLM (`LOKI_SPECULATIVE_MODE=draft_model`) are opt-in.
+Kokoro TTS (`LOKI_TTS_BACKEND=kokoro`), LLMLingua prompt compression (`LOKI_PROMPT_COMPRESSION=1`), the sentence-transformers embedding fallback (`LOKI_EMBED_MODEL`), and a draft LLM (`LOKI_SPECULATIVE_MODE=draft_model`) are opt-in; LLMLingua and the torch embedding fallback need `make setup-full`.
 
 ---
 
