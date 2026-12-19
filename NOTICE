@@ -6,42 +6,61 @@ developed as a Final Year Project at Sunway University, Malaysia.
 
 Third-party software
 --------------------
-LOKI depends on the packages below. Each keeps its own licence. Licences were
-read from the package metadata of the versions pinned in orchestration/uv.lock;
-check the upstream project if you redistribute.
+LOKI depends on the packages below. Each keeps its own license. Licenses were
+read from the package metadata of the versions pinned in orchestration/uv.lock
+and runtime/Cargo.lock; check the upstream project if you redistribute.
 
-| Component              | Licence      | Used for                          |
-|:-----------------------|:-------------|:----------------------------------|
-| LangGraph              | MIT          | Agent graph                       |
-| langchain-core         | MIT          | Tool interface                    |
-| llama-cpp-python       | MIT          | Local LLM inference               |
-| mlx-lm (optional)      | MIT          | Alternative LLM backend           |
-| mlx-audio              | MIT          | Kokoro TTS runtime                |
-| Moonshine Voice        | MIT          | Speech-to-text                    |
-| misaki, spaCy          | Apache-2.0, MIT | TTS text processing            |
-| LLMLingua              | MIT          | Prompt compression                |
-| sentence-transformers  | Apache-2.0   | Embeddings                        |
-| Qdrant client          | Apache-2.0   | Local vector store                |
-| Playwright             | Apache-2.0   | Browser automation                |
-| PyObjC                 | MIT          | macOS Accessibility and Quartz    |
-| PyAutoGUI              | BSD-3-Clause | Input synthesis                   |
-| mss                    | MIT          | Screen capture                    |
-| NumPy, SciPy           | BSD-3-Clause | Signal processing                 |
-| Pillow                 | MIT-CMU      | Image handling                    |
-| python-dotenv          | BSD-3-Clause | Configuration                     |
-| requests               | Apache-2.0   | HTTP client                       |
-| huggingface-hub        | Apache-2.0   | Model download                    |
-| google-crc32c          | Apache-2.0   | Model checksum verification       |
-| PyTorch, Transformers  | Apache-2.0   | Pulled in by sentence-transformers|
+Python (orchestration/pyproject.toml & uv.lock):
 
-Model weights¡
+| Component              | License                | Used for                           |
+|:-----------------------|:-----------------------|:-----------------------------------|
+| LangGraph              | MIT                    | Agent graph                        |
+| langchain-core         | MIT                    | Tool interface                     |
+| llama-cpp-python       | MIT                    | Local LLM and GGUF embeddings      |
+| mlx-lm                 | MIT                    | Optional MLX LLM backend           |
+| mlx-audio              | MIT                    | Opt-in Kokoro TTS runtime          |
+| Moonshine Voice        | MIT                    | Streaming speech-to-text           |
+| misaki, spaCy          | Apache-2.0, MIT        | Kokoro TTS text processing         |
+| en-core-web-sm         | MIT                    | English spaCy model for Misaki     |
+| phonemizer-fork        | GPL-3.0-or-later       | Kokoro TTS phonemizer fallback     |
+| num2words              | LGPL-2.1-or-later      | Kokoro TTS number normalization    |
+| espeakng-loader        | Unlisted (loads GPL-3.0-or-later eSpeak NG) | Kokoro TTS phonemizer loader |
+| LLMLingua (optional)   | MIT                    | Prompt compression (torch-extras)  |
+| sentence-transformers (optional) | Apache-2.0   | PyTorch embeddings (torch-extras)  |
+| Qdrant client          | Apache-2.0             | Local vector store                 |
+| Playwright             | Apache-2.0             | Browser automation                 |
+| PyObjC                 | MIT                    | macOS Accessibility and Quartz     |
+| PyAutoGUI              | BSD-3-Clause           | Fallback input synthesis           |
+| mss                    | MIT                    | Fallback screen capture            |
+| NumPy, SciPy           | BSD-3-Clause           | Audio and signal processing        |
+| Pillow                 | MIT-CMU                | Image handling                     |
+| python-dotenv          | BSD-3-Clause           | Configuration                      |
+| requests               | Apache-2.0             | Local loopback HTTP client         |
+| huggingface-hub        | Apache-2.0             | Model downloads and auth           |
+| google-crc32c          | Apache-2.0             | Moonshine checksum verification    |
+
+Rust (runtime/Cargo.toml & Cargo.lock):
+
+| Component              | License                | Used for                           |
+|:-----------------------|:-----------------------|:-----------------------------------|
+| libc                   | MIT OR Apache-2.0      | POSIX signals and macOS syscalls   |
+| serde, serde_json      | MIT OR Apache-2.0      | Control API and worker IPC         |
+| cc (build)             | MIT OR Apache-2.0      | Objective-C macOS shim compiler    |
+
+Swift (interface/loki-macos/Package.swift):
+- Zero third-party Swift packages (Apple macOS SDK frameworks only).
+
+Fonts (site/fonts/):
+- Source Serif 4: Copyright 2014-2023 Adobe, SIL Open Font License 1.1 (see site/fonts/LICENSE.md).
+
+Model weights
 -------------
-Weights are not distributed with this repository. `make models` downloads them
-from their original sources, and you accept each licence when you do.
+Weights are not distributed with this repository. `make models` or Settings > Models
+downloads them from their original sources, and you accept each license when you do.
 
-| Model                       | Licence               | Source                                          |
-|:----------------------------|:----------------------|:------------------------------------------------|
-| Gemma 4 (E2B GGUF)          | Gemma Terms of Use    | https://ai.google.dev/gemma/terms               |
-| EmbeddingGemma-300M         | Gemma Terms of Use    | https://huggingface.co/google/embeddinggemma-300m |
+| Model                       | License               | Source                                              |
+|:----------------------------|:----------------------|:----------------------------------------------------|
+| Gemma 4 (E2B GGUF)          | Gemma Terms of Use    | https://ai.google.dev/gemma/terms                   |
+| EmbeddingGemma-300M         | Gemma Terms of Use    | https://huggingface.co/google/embeddinggemma-300m   |
 | Kokoro-82M (4-bit MLX)      | Apache-2.0            | https://huggingface.co/mlx-community/Kokoro-82M-4bit |
-| Moonshine (English)         | MIT                   | https://github.com/usefulsensors/moonshine       |
+| Moonshine (English)         | MIT                   | https://github.com/usefulsensors/moonshine          |

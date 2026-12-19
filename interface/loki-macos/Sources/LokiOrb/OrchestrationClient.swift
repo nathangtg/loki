@@ -351,6 +351,40 @@ final class OrchestrationClient {
         return try JSONDecoder().decode(OllamaPullJob.self, from: data)
     }
 
+    func inspectHFRepo(repoId: String, revision: String = "main") async throws -> HFRepoInspection {
+        let query = [
+            URLQueryItem(name: "repo_id", value: repoId),
+            URLQueryItem(name: "revision", value: revision),
+        ]
+        var req = try await request("models/hf/inspect", method: "GET", query: query)
+        req.timeoutInterval = 15
+        let data = try await send(req)
+        return try JSONDecoder().decode(HFRepoInspection.self, from: data)
+    }
+
+    func startHFDownload(_ body: HFDownloadRequest) async throws -> HFDownloadJob {
+        var req = try await request("models/hf/download", method: "POST")
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(body)
+        let data = try await send(req)
+        return try JSONDecoder().decode(HFDownloadJob.self, from: data)
+    }
+
+    func pollHFDownload(id: String) async throws -> HFDownloadJob {
+        var req = try await request("models/hf/download/\(id)", method: "GET")
+        req.timeoutInterval = 5
+        let data = try await send(req)
+        return try JSONDecoder().decode(HFDownloadJob.self, from: data)
+    }
+
+    func cancelHFDownload(id: String) async throws -> HFDownloadJob {
+        var req = try await request("models/hf/download/\(id)/cancel", method: "POST")
+        req.timeoutInterval = 5
+        let data = try await send(req)
+        return try JSONDecoder().decode(HFDownloadJob.self, from: data)
+    }
+
     func stopServerSpeech() {
         postInBackground("tts/stop")
     }

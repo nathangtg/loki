@@ -44,12 +44,22 @@ final class ModelsViewModel: ObservableObject {
     @Published var mmprojPathInput: String = ""
     @Published var mlxPathInput: String = ""
 
+    // Hugging Face GGUF puller
+    @Published var hfRepoInput: String = ""
+    @Published var includeVisionProjector: Bool = false
+    @Published private(set) var isInspectingHF = false
+    @Published private(set) var hfInspection: HFRepoInspection?
+    @Published private(set) var activeHFDownload: HFDownloadJob?
+    @Published private(set) var isStartingHFDownload = false
+
     private let client = OrchestrationClient()
     private var hasSyncedInitialInputs = false
     private var pullPollTask: Task<Void, Never>?
+    private var hfPollTask: Task<Void, Never>?
 
     deinit {
         pullPollTask?.cancel()
+        hfPollTask?.cancel()
     }
 
     var isStrictOffline: Bool { inventory?.strictOffline == true }
@@ -73,6 +83,25 @@ final class ModelsViewModel: ObservableObject {
             activePull == nil || activePull?.done == true
         else { return false }
         return ModelFormatting.isValidOllamaTag(pullTagInput)
+    }
+
+    var isHFDownloadRunning: Bool {
+        if isStartingHFDownload { return true }
+        if let job = activeHFDownload, !job.done { return true }
+        return false
+    }
+
+    var canInspectHFRepo: Bool {
+        !isStrictOffline && !isInspectingHF && ModelFormatting.isValidHFRepoId(hfRepoInput)
+    }
+
+    var curatedHFModels: [CuratedHFModel] {
+        inventory?.curatedHfModels ?? []
+    }
+
+    func isLocalFilenameInstalled(_ filename: String) -> Bool {
+        let base = URL(fileURLWithPath: filename).lastPathComponent.lowercased()
+        return (inventory?.localFiles ?? []).contains { $0.name.lowercased() == base }
     }
 
     var ggufPathStatus: PathStatus {
@@ -301,6 +330,133 @@ final class ModelsViewModel: ObservableObject {
                     break
                 }
             }
+        }
+    }
+
+    // MARK: - Hugging Face GGUF Puller
+
+    func inspectHFRepo() {
+        let repo = hfRepoInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ModelFormatting.isValidHFRepoId(repo) else {
+            feedback = .error("Enter a valid Hugging Face repo ID (owner/model-name).")
+            return
+        }
+        guard !isInspectingHF else { return }
+        isInspectingHF = true
+        feedback = nil
+        Task {
+            do {
+                let result = try await client.inspectHFRepo(repoId: repo)
+                hfInspection = result
+                if let err = result.error, !err.isEmpty {
+                    feedback = .error(err)
+                } else if result.weights.isEmpty {
+                    feedback = .error("No .gguf files found in \(repo).")
+                }
+            } catch {
+                hfInspection = nil
+                feedback = .error(Self.describe(error))
+            }
+            isInspectingHF = false
+        }
+    }
+
+    func downloadCuratedHF(_ model: CuratedHFModel) {
+        let mmproj = (!is8GBProfile && includeVisionProjector) ? (model.mmprojFilename ?? "") : ""
+        let mmprojSha = mmproj.isEmpty ? "" : (model.mmprojSha256 ?? "")
+        let req = HFDownloadRequest(
+            repoId: model.repoId,
+            filename: model.filename,
+            revision: model.revision,
+            mmprojFilename: mmproj,
+            expectedSha256: model.sha256,
+            mmprojSha256: mmprojSha,
+            autoSelect: true
+        )
+        startHFDownload(req)
+    }
+
+    func downloadInspectedHFFile(_ file: HFGGUFFile) {
+        guard let inspection = hfInspection else { return }
+        let mmproj = (!is8GBProfile && includeVisionProjector)
+            ? (inspection.projectors.first?.filename ?? "")
+            : ""
+        let mmprojSha = (!mmproj.isEmpty) ? (inspection.projectors.first?.sha256 ?? "") : ""
+        let req = HFDownloadRequest(
+            repoId: inspection.repoId,
+            filename: file.filename,
+            revision: inspection.revision,
+            mmprojFilename: mmproj,
+            expectedSha256: file.sha256,
+            mmprojSha256: mmprojSha,
+            autoSelect: true
+        )
+        startHFDownload(req)
+    }
+
+    private func startHFDownload(_ req: HFDownloadRequest) {
+        guard !isHFDownloadRunning else { return }
+        isStartingHFDownload = true
+        feedback = nil
+        Task {
+            do {
+                let job = try await client.startHFDownload(req)
+                activeHFDownload = job
+                beginPollingHFDownload(id: job.downloadId)
+            } catch {
+                feedback = .error(Self.describe(error))
+            }
+            isStartingHFDownload = false
+        }
+    }
+
+    func cancelActiveHFDownload() {
+        guard let id = activeHFDownload?.downloadId else { return }
+        Task {
+            if let updated = try? await client.cancelHFDownload(id: id) {
+                activeHFDownload = updated
+            }
+        }
+    }
+
+    private func beginPollingHFDownload(id: String) {
+        hfPollTask?.cancel()
+        hfPollTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled else { break }
+                do {
+                    let latest = try await self.client.pollHFDownload(id: id)
+                    self.activeHFDownload = latest
+                    if latest.done {
+                        if latest.cancelled {
+                            self.feedback = .error("Cancelled downloading \(latest.filename). Partial file kept to resume.")
+                        } else if let err = latest.error, !err.isEmpty {
+                            self.feedback = .error(err)
+                        } else if latest.selected {
+                            self.ggufPathInput = latest.savedPath
+                            self.mmprojPathInput = latest.savedMmprojPath
+                            let tag = latest.verifiedSha256 ? " (SHA-256 verified)" : ""
+                            self.feedback = .success("Downloaded and switched to \(latest.filename)\(tag)")
+                        } else {
+                            self.ggufPathInput = latest.savedPath
+                            self.feedback = .success("Downloaded \(latest.filename) to models/.")
+                        }
+                        await self.reloadQuietly()
+                        break
+                    }
+                } catch {
+                    self.feedback = .error(Self.describe(error))
+                    break
+                }
+            }
+        }
+    }
+
+    func openExternalURL(_ raw: String) {
+        if let url = URL(string: raw) {
+            NSWorkspace.shared.open(url)
         }
     }
 

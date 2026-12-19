@@ -92,4 +92,60 @@ func runModelSelectionChecks() {
     let pull = try? JSONDecoder().decode(OllamaPullJob.self, from: Data(pullJSON.utf8))
     check("OllamaPullJob decodes cleanly", pull != nil)
     check("OllamaPullJob formats byte progress", pull?.byteProgressLabel != nil)
+
+    check("valid HF repo ID accepted", ModelFormatting.isValidHFRepoId("unsloth/gemma-4-E2B-it-GGUF"))
+    check("invalid HF repo ID rejected", !ModelFormatting.isValidHFRepoId("not-a-repo"))
+    check("traversal HF repo ID rejected", !ModelFormatting.isValidHFRepoId("../secret"))
+
+    let hfInspectJSON = """
+    {
+      "status": "ok",
+      "repo_id": "unsloth/gemma-4-E2B-it-GGUF",
+      "revision": "0314792d7f1f7e229411f620751375812bb9faf2",
+      "gated": false,
+      "auth_required": false,
+      "terms_url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF",
+      "token_present": false,
+      "weights": [
+        {
+          "filename": "gemma-4-E2B-it-Q4_K_M.gguf",
+          "size_bytes": 3106738272,
+          "sha256": "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8"
+        }
+      ],
+      "projectors": [],
+      "error": null
+    }
+    """
+    let hfInspect = try? JSONDecoder().decode(HFRepoInspection.self, from: Data(hfInspectJSON.utf8))
+    check("HFRepoInspection decodes cleanly", hfInspect != nil)
+    check("HFRepoInspection exposes weight count", hfInspect?.weights.count == 1)
+
+    let hfJobJSON = """
+    {
+      "download_id": "dl123",
+      "repo_id": "unsloth/gemma-4-E2B-it-GGUF",
+      "revision": "main",
+      "filename": "gemma-4-E2B-it-Q4_K_M.gguf",
+      "mmproj_filename": "",
+      "status": "downloading",
+      "phase": "Downloading gemma-4-E2B-it-Q4_K_M.gguf…",
+      "completed_bytes": 1500000000,
+      "total_bytes": 3106738272,
+      "percent": 48.3,
+      "verified_sha256": false,
+      "saved_path": "",
+      "saved_mmproj_path": "",
+      "done": false,
+      "cancelled": false,
+      "auto_select": true,
+      "selected": false,
+      "gated": false,
+      "terms_url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF",
+      "error": null
+    }
+    """
+    let hfJob = try? JSONDecoder().decode(HFDownloadJob.self, from: Data(hfJobJSON.utf8))
+    check("HFDownloadJob decodes cleanly", hfJob != nil)
+    check("HFDownloadJob formats byte progress", hfJob?.byteProgressLabel != nil)
 }

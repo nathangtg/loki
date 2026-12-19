@@ -61,3 +61,5 @@ orchestration/screenshots/
 /SKILLS_DESIGN.md
 /DEMO.md
 /orchestration/STT_SETUP.md
+*.docx
+~$*
