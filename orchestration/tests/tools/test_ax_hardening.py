@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from src.graph.nodes.observe import _format_locator_elements
 from src.tools.macui_tools import _did_ax_insert
-from src.tools.utils.ax_locator import AXNode, verify_ax_node_fresh
+from src.tools.utils.ax_locator import AXNode, _parse_pos_val, _parse_size_val, verify_ax_node_fresh
 
 
 def _make_node(
@@ -115,3 +115,75 @@ def test_did_ax_insert_normalizes_nbsp_and_crlf():
     assert _did_ax_insert("same", "same", "same") is False
     assert _did_ax_insert("foo", "foo", "foo foo", require_count_increase=True) is True
     assert _did_ax_insert("foo", "foo", "foo bar", require_count_increase=True) is False
+
+
+class _Point:
+    def __init__(self, x: float, y: float):
+        self.x = x
+        self.y = y
+
+
+class _Size:
+    def __init__(self, w: float, h: float):
+        self.width = w
+        self.height = h
+
+
+_POINT_TYPE = "point"
+_SIZE_TYPE = "size"
+
+
+def _fake_ax_value_funcs(result):
+    def fake_get(value, type_, out):
+        return result
+
+    return (fake_get, _POINT_TYPE, _SIZE_TYPE)
+
+
+def test_parse_pos_val_prefers_axvaluegetvalue(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, _Point(12.4, 34.9))),
+    )
+    assert _parse_pos_val(object()) == (12, 34)
+
+
+def test_parse_size_val_prefers_axvaluegetvalue(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, _Size(80, 24))),
+    )
+    assert _parse_size_val(object()) == (80, 24)
+
+
+def test_parse_pos_val_falls_back_when_axvaluegetvalue_fails(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((False, None)),
+    )
+
+    class _PosObj:
+        x = 7
+        y = 9
+
+    assert _parse_pos_val(_PosObj()) == (7, 9)
+
+
+def test_parse_pos_val_handles_none_output_via_regex_fallback(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, None)),
+    )
+    assert _parse_pos_val("x:5.5 y:6.5") == (5, 6)
+
+
+def test_parse_pos_val_none_input_returns_none():
+    assert _parse_pos_val(None) is None
+
+
+def test_parse_size_val_zero_size_returns_none(monkeypatch):
+    monkeypatch.setattr(
+        "src.tools.utils.ax_locator._get_ax_value_funcs",
+        lambda: _fake_ax_value_funcs((True, _Size(0, 0))),
+    )
+    assert _parse_size_val(object()) is None
