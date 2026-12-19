@@ -56,8 +56,10 @@ sentence three times.
 | Standard (MLX default cache) | 406 MB | 2,655–2,750 MB | 2,922 MB |
 | 8 GB profile (`mx.set_cache_limit(256 MB)`, cache cleared after each synthesis) | 404 MB | 1,018–1,121 MB | 2,104 MB |
 
-- The first synthesis loads Kokoro's text pipeline (misaki → spaCy → thinc), which imports **torch and
-  transformers** and adds about 640 MB. This is still unresolved.
+- The first synthesis loads Kokoro's text-to-phonemes pipeline (misaki → spaCy), which adds about
+  330 MB. That pipeline imports torch and transformers without using them; they account for ~146 MB of
+  it (see the torch entry below). An earlier draft of this file attributed the whole increase to torch,
+  which was wrong.
 - MLX's peak memory during one synthesis depends on segment length: 1,317 MB for the 70-character
   sentence in one segment, 912 MB for the same text as two shorter sentences.
 
@@ -183,3 +185,49 @@ Load the tokenizer with `AutoTokenizer.from_pretrained("google/embeddinggemma-30
 `grammars._constrain_index_grammar(grammars.ACTION_GRAMMAR, ("[00]", …, "[24]"))`. Then time
 `SchemaConstraintState(grammar, initial_prefix='{"action":"').allowed_mask(text, vocab)` for each decoded
 prefix of the target action.
+
+## 2026-12-19: torch in the Kokoro voice path (port or remove?)
+
+Same machine and commit as above. Question: is it worth porting the part of the voice pipeline that pulls
+in torch?
+
+Where torch comes from (import traces):
+- `thinc/compat.py` runs `try: import torch` only to check whether torch is available. spaCy's small
+  English model (`en_core_web_sm`) runs on thinc's NumPy ops and never calls torch.
+- `spacy-curated-transformers` is installed only because `misaki[en]` lists it in its `en` extra. spaCy
+  loads it as a plugin and it imports `transformers`. Nothing in LOKI uses its transformer models
+  (Kokoro's pipeline runs misaki with `trf=False`).
+
+Text-to-phonemes step on its own (`misaki.en.G2P(trf=False)`), measured in a fresh process. "Absent"
+simulates an install without torch, transformers and the curated-transformers packages (imports fail and
+the plugin entry points are hidden):
+
+| | Footprint added | of which `import misaki` | of which spaCy model load | Time per sentence | Phonemes |
+| :-- | --: | --: | --: | --: | :-- |
+| torch installed | 333 MB | 193 MB | 139 MB | 1.1 ms | reference |
+| torch absent | 187 MB | 68 MB | 118 MB | 1.1 ms | identical |
+
+Full Kokoro with the 8 GB profile (70-character sentence, three syntheses):
+
+| | After synthesis | Peak | Synthesis works |
+| :-- | --: | --: | :-- |
+| torch installed | 980–1,050 MB | 2,093 MB | yes |
+| torch absent | 851–884 MB | 1,956 MB | yes |
+
+- Removing torch saves **~146 MB** of footprint and ~0.5 GB on disk (torch alone is 486 MB in
+  `site-packages`). Phonemes are identical. Kokoro's audio isn't bit-reproducible between runs even with
+  torch, so output was checked by successful synthesis and identical phonemes.
+- After that, the whole text-to-phonemes step costs 187 MB and 1.1 ms per sentence. Porting it to Swift,
+  Rust or Go would save at most that 187 MB, with phoneme-drift risk and a lexicon and POS-tagger rewrite.
+  Removing the unused packages captures the torch cost with no code changes.
+- Packages that require torch (from `uv.lock`): `sentence-transformers`, `llmlingua` (plus its
+  `accelerate`), and `misaki[en]` → `spacy-curated-transformers` → `curated-transformers`. `transformers`
+  itself stays, because `mlx-lm` and `mlx-audio` require it.
+
+### How to reproduce
+
+In a fresh process, install a `sys.meta_path` finder that raises `ModuleNotFoundError` for `torch`,
+`transformers`, `curated_transformers` and `spacy_curated_transformers`. Also wrap
+`importlib.metadata.entry_points` to drop entry points whose value starts with
+`spacy_curated_transformers`. Then construct `misaki.en.G2P(trf=False, british=False, fallback=None)` (or
+`KokoroStreamingAdapter`) and read `src.runtime_memory.phys_footprint()` before and after.
