@@ -13,8 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from src.graph.llm import call_llm_audio
+from src.inference.llm import LLMBusyError
+from src.inference.ollama import OllamaError
 from src.runtime_memory import is_constrained
 from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
+from src.server import models_api
 from src.server.config import (
     EVICT_TARGETS,
     LOGGER,
@@ -201,6 +204,13 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._handle_runtime_evict()
         if path == "/runtime/throttle":
             return self._handle_runtime_throttle()
+        if path == "/models/select":
+            return self._handle_models_select()
+        if path == "/models/ollama/pull":
+            return self._handle_models_ollama_pull()
+        pull_cancel_id = self._match_ollama_pull_path(path, expect_cancel=True)
+        if pull_cancel_id is not None:
+            return self._handle_models_ollama_pull_cancel(pull_cancel_id)
         voice_match = self._match_voice_session_path(path)
         if voice_match:
             session_id, action = voice_match
@@ -246,10 +256,26 @@ class LokiHandler(BaseHTTPRequestHandler):
 
         self._respond(202, {"status": "accepted", "job_id": job_id})
 
-    def _read_small_json(self) -> dict[str, Any] | None:
+    @staticmethod
+    def _match_ollama_pull_path(path: str, *, expect_cancel: bool) -> str | None:
+        prefix = "/models/ollama/pull/"
+        if not path.startswith(prefix):
+            return None
+        rest = path[len(prefix) :]
+        if expect_cancel:
+            if not rest.endswith("/cancel"):
+                return None
+            pull_id = rest[: -len("/cancel")]
+        else:
+            pull_id = rest
+        if not pull_id or "/" in pull_id:
+            return None
+        return pull_id
+
+    def _read_small_json(self, max_bytes: int = _RUNTIME_BODY_MAX_BYTES) -> dict[str, Any] | None:
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length <= _RUNTIME_BODY_MAX_BYTES:
+            if not 0 < length <= max_bytes:
                 raise ValueError
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
@@ -258,6 +284,55 @@ class LokiHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeError):
             self._respond(400, {"status": "error", "message": "Invalid JSON"})
             return None
+
+    def _handle_models_get(self, query: dict[str, list[str]]):
+        host = query.get("ollama_host", [""])[0].strip() or None
+        self._respond(200, models_api.get_models_inventory(ollama_host=host))
+
+    def _handle_models_select(self):
+        body = self._read_small_json(max_bytes=16_384)
+        if body is None:
+            return
+        try:
+            result = models_api.select_model(body)
+        except models_api.ModelValidationError as exc:
+            return self._respond(400, {"status": "error", "message": str(exc)})
+        except OfflinePolicyError as exc:
+            return self._respond(403, {"status": "error", "message": str(exc)})
+        except LLMBusyError as exc:
+            return self._respond(409, {"status": "error", "message": str(exc)})
+        except OllamaError as exc:
+            return self._respond(503, {"status": "error", "message": str(exc)})
+        self._respond(200, result)
+
+    def _handle_models_ollama_pull(self):
+        body = self._read_small_json(max_bytes=4096)
+        if body is None:
+            return
+        tag = str(body.get("tag") or "").strip()
+        host = str(body.get("ollama_host") or "").strip() or None
+        auto_select = bool(body.get("auto_select", True))
+        try:
+            job = models_api.start_ollama_pull(tag, host=host, auto_select=auto_select)
+        except models_api.ModelValidationError as exc:
+            return self._respond(400, {"status": "error", "message": str(exc)})
+        except OfflinePolicyError as exc:
+            return self._respond(403, {"status": "error", "message": str(exc)})
+        except OllamaError as exc:
+            return self._respond(503, {"status": "error", "message": str(exc)})
+        self._respond(202, job)
+
+    def _handle_models_ollama_pull_status(self, pull_id: str):
+        job = models_api.get_ollama_pull(pull_id)
+        if job is None:
+            return self._respond(404, {"status": "error", "message": "Pull job not found"})
+        self._respond(200, job)
+
+    def _handle_models_ollama_pull_cancel(self, pull_id: str):
+        job = models_api.cancel_ollama_pull(pull_id)
+        if job is None:
+            return self._respond(404, {"status": "error", "message": "Pull job not found"})
+        self._respond(200, job)
 
     def _handle_runtime_evict(self):
         body = self._read_small_json()
@@ -606,6 +681,11 @@ class LokiHandler(BaseHTTPRequestHandler):
             code, data = readiness()
             self._respond(code, data)
             return
+        if path == "/models":
+            return self._handle_models_get(query)
+        pull_status_id = self._match_ollama_pull_path(path, expect_cancel=False)
+        if pull_status_id is not None:
+            return self._handle_models_ollama_pull_status(pull_status_id)
 
         voice_match = self._match_voice_session_path(path)
         if voice_match:
@@ -686,7 +766,7 @@ class LokiHandler(BaseHTTPRequestHandler):
         msg = format % args if args else format
         if "GET /result/" in msg or "/voice/session/" in msg or "POST /reply/" in msg:
             return
-        if "GET /health " in msg or "GET /ready " in msg:
+        if "GET /health " in msg or "GET /ready " in msg or "GET /models/ollama/pull/" in msg:
             return
         LOGGER.info(format, *args)
 

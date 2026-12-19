@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
+import tempfile
+from pathlib import Path
+from typing import Any
 
 from src.runtime_memory import is_constrained, memory_profile
 
@@ -10,16 +14,73 @@ LOGGER = logging.getLogger(__name__)
 MEMORY_PROFILE = memory_profile()
 _CONSTRAINED = is_constrained()
 
+SUPPORTED_LLM_BACKENDS = frozenset({"llamacpp", "mlx", "ollama"})
+
 
 def _flag(name: str, default: str) -> bool:
     return os.getenv(name, default) in ("1", "true", "True")
 
 
-LLM_BACKEND = os.getenv("LOKI_LLM_BACKEND", "llamacpp").strip().lower()
-MODEL_PATH = os.getenv("LOKI_MODEL_PATH", "")
-MLX_MODEL_PATH = os.getenv("LOKI_MLX_MODEL_PATH", MODEL_PATH)
+def model_selection_path() -> Path:
+    override = os.getenv("LOKI_MODEL_CONFIG_PATH", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".config" / "loki" / "model_selection.json"
+
+
+def load_saved_model_selection() -> dict[str, Any]:
+    """Loads persisted user model selection from disk, or returns {} if absent/unreadable."""
+    if _flag("LOKI_IGNORE_SAVED_MODEL", "0"):
+        return {}
+    if os.getenv("PYTEST_CURRENT_TEST") and not os.getenv("LOKI_MODEL_CONFIG_PATH", "").strip():
+        return {}
+    path = model_selection_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError) as exc:
+        LOGGER.warning("Could not read saved model selection at %s: %s", path, exc)
+        return {}
+
+
+def save_model_selection(selection: dict[str, Any]) -> Path:
+    """Atomically persists the active LLM selection to disk (0600 permissions)."""
+    path = model_selection_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(selection, indent=2, sort_keys=True) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".model_selection.", suffix=".tmp", dir=str(path.parent))
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+_SAVED = load_saved_model_selection()
+
+LLM_BACKEND = str(_SAVED.get("backend") or os.getenv("LOKI_LLM_BACKEND", "llamacpp")).strip().lower()
+if LLM_BACKEND not in SUPPORTED_LLM_BACKENDS:
+    LOGGER.warning("Unknown LOKI_LLM_BACKEND=%r; using llamacpp", LLM_BACKEND)
+    LLM_BACKEND = "llamacpp"
+MODEL_PATH = str(_SAVED.get("model_path") if "model_path" in _SAVED else os.getenv("LOKI_MODEL_PATH", "")).strip()
+MLX_MODEL_PATH = str(
+    _SAVED.get("mlx_model_path") if "mlx_model_path" in _SAVED else os.getenv("LOKI_MLX_MODEL_PATH", MODEL_PATH)
+).strip()
 # The 8 GB profile has no room for the vision projector and a second llama context.
-MMPROJ_PATH = "" if _CONSTRAINED else os.getenv("LOKI_MMPROJ_PATH", "")
+_RAW_MMPROJ = str(_SAVED.get("mmproj_path") if "mmproj_path" in _SAVED else os.getenv("LOKI_MMPROJ_PATH", "")).strip()
+MMPROJ_PATH = "" if _CONSTRAINED else _RAW_MMPROJ
+OLLAMA_HOST = str(_SAVED.get("ollama_host") or os.getenv("LOKI_OLLAMA_HOST", "http://127.0.0.1:11434")).strip()
+OLLAMA_MODEL = str(_SAVED.get("ollama_model") if "ollama_model" in _SAVED else os.getenv("LOKI_OLLAMA_MODEL", "")).strip()
+OLLAMA_KEEP_ALIVE = os.getenv("LOKI_OLLAMA_KEEP_ALIVE", "5m").strip() or "5m"
 DRAFT_MODEL_PATH = os.getenv("LOKI_DRAFT_MODEL_PATH", "")
 LORA_ADAPTER_PATH = os.getenv("LOKI_LORA_PATH", "")
 

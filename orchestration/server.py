@@ -20,8 +20,8 @@ from src.runtime_policy import configure_offline_environment
 
 configure_offline_environment()
 
-from src.graph.config import LLM_BACKEND, MODEL_PATH, MLX_MODEL_PATH
 from src.inference.config import log_memory_profile
+from src.inference.llm import get_active_llm_state
 from src.server.config import LOGGER
 from src.server.handler import LokiHTTPServer
 from src.server.job_store import start_job_sweeper
@@ -42,7 +42,8 @@ def main() -> int:
 
     server = LokiHTTPServer(args.port, api_token)
     LOGGER.info("Loki orchestration server running on http://127.0.0.1:%d", server.server_port)
-    LOGGER.info("LLM backend: %s | model: %s", LLM_BACKEND, MLX_MODEL_PATH if LLM_BACKEND == "mlx" else MODEL_PATH or "(LOKI_MODEL_PATH not set)")
+    active_llm = get_active_llm_state()
+    LOGGER.info("LLM backend: %s | model: %s", active_llm["backend"], active_llm["display_name"])
     log_memory_profile()
     LOGGER.info("POST /assist  — run pipeline")
     LOGGER.info("GET  /health  — health check")

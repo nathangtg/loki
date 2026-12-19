@@ -12,6 +12,7 @@ final class OnboardingModel: ObservableObject {
     @Published var screenRecordingGranted = false
     @Published var serverReachable = false
     @Published var checkingServer = false
+    @Published var activeModelLabel: String?
 
     private let client = OrchestrationClient()
 
@@ -28,6 +29,12 @@ final class OnboardingModel: ObservableObject {
         Task {
             let ok = await client.checkHealth()
             serverReachable = ok
+            if ok, let ready = try? await client.checkReadiness(), let active = ready.activeLlm {
+                let prefix = active.backendKind?.shortBadge ?? active.backend
+                activeModelLabel = "\(prefix) · \(active.displayName)"
+            } else if !ok {
+                activeModelLabel = nil
+            }
             checkingServer = false
         }
     }
@@ -58,6 +65,7 @@ final class OnboardingModel: ObservableObject {
 struct OnboardingView: View {
     @StateObject private var model = OnboardingModel()
     let serverAddress: String
+    let onChooseModel: () -> Void
     let onFinish: () -> Void
 
     var body: some View {
@@ -114,7 +122,8 @@ struct OnboardingView: View {
                     icon: "cpu",
                     title: "Local Brain (\(serverAddress))",
                     subtitle: model.serverReachable
-                        ? "Connected to local orchestration server."
+                        ? (model.activeModelLabel.map { "Connected · \($0)" }
+                            ?? "Connected to local orchestration server.")
                         : "Start with 'make dev' or 'make server' in the LOKI folder.",
                     granted: model.serverReachable,
                     actionTitle: model.checkingServer ? "Checking…" : "Retry",
@@ -139,6 +148,11 @@ struct OnboardingView: View {
             HStack {
                 Button("Refresh Status") {
                     model.refresh()
+                }
+                .buttonStyle(.bordered)
+
+                Button("Choose Model…") {
+                    onChooseModel()
                 }
                 .buttonStyle(.bordered)
 
@@ -214,10 +228,12 @@ final class OnboardingWindowController {
     private var window: NSWindow?
     private let settings: LokiSettings
     private let serverAddress: String
+    private let onChooseModel: () -> Void
 
-    init(settings: LokiSettings, serverAddress: String) {
+    init(settings: LokiSettings, serverAddress: String, onChooseModel: @escaping () -> Void = {}) {
         self.settings = settings
         self.serverAddress = serverAddress
+        self.onChooseModel = onChooseModel
     }
 
     func show() {
@@ -226,7 +242,10 @@ final class OnboardingWindowController {
             existing.makeKeyAndOrderFront(nil)
             return
         }
-        let view = OnboardingView(serverAddress: serverAddress) { [weak self] in
+        let view = OnboardingView(
+            serverAddress: serverAddress,
+            onChooseModel: onChooseModel
+        ) { [weak self] in
             self?.settings.hasCompletedOnboarding = true
             self?.window?.close()
         }

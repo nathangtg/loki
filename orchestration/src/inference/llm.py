@@ -7,9 +7,10 @@ import logging
 import os
 import threading
 import time
+from pathlib import Path
 from typing import Any, Optional
 
-from src.inference import sidecar_client, telemetry
+from src.inference import ollama, sidecar_client, telemetry
 from src.inference.config import (
     CHAT_FORMAT,
     DRAFT_MODEL_PATH,
@@ -23,10 +24,14 @@ from src.inference.config import (
     N_BATCH,
     N_CTX,
     N_GPU_LAYERS,
+    OLLAMA_HOST,
+    OLLAMA_KEEP_ALIVE,
+    OLLAMA_MODEL,
     PROMPT_CACHE_MB,
     PROMPT_LOOKUP_NGRAM,
     PROMPT_LOOKUP_NUM_PRED,
     SPECULATIVE_MODE,
+    SUPPORTED_LLM_BACKENDS,
     USE_MLOCK,
 )
 from src.inference.grammar import (
@@ -49,6 +54,7 @@ _llm_lock = threading.Lock()
 _infer_lock = threading.RLock()
 _last_used_monotonic: Optional[float] = None
 _sidecar_llm_used = False
+_ollama_loaded_model: Optional[str] = None
 
 
 def _multimodal_unavailable(feature: str) -> RuntimeError:
@@ -400,7 +406,86 @@ def last_used_monotonic() -> Optional[float]:
 
 
 def is_llm_loaded() -> bool:
-    return _sidecar_llm_used or any(inst is not None for inst in (_llm_instance, _mm_llm_instance, _mlx_instance))
+    return (
+        _sidecar_llm_used
+        or _ollama_loaded_model is not None
+        or any(inst is not None for inst in (_llm_instance, _mm_llm_instance, _mlx_instance))
+    )
+
+
+def get_active_llm_state() -> dict[str, Any]:
+    """Returns a snapshot of the currently configured LLM backend and model."""
+    backend = LLM_BACKEND
+    if backend == "ollama":
+        display = OLLAMA_MODEL or "No Ollama model selected"
+    elif backend == "mlx":
+        target = MLX_MODEL_PATH or MODEL_PATH
+        display = Path(target).name if target else "No MLX model selected"
+    else:
+        display = Path(MODEL_PATH).name if MODEL_PATH else "No local GGUF selected"
+    return {
+        "backend": backend,
+        "model_path": MODEL_PATH,
+        "mmproj_path": MMPROJ_PATH,
+        "mlx_model_path": MLX_MODEL_PATH,
+        "ollama_model": OLLAMA_MODEL,
+        "ollama_host": OLLAMA_HOST,
+        "display_name": display,
+        "loaded": is_llm_loaded(),
+    }
+
+
+def configure_active_llm(
+    *,
+    backend: str,
+    model_path: Optional[str] = None,
+    mmproj_path: Optional[str] = None,
+    mlx_model_path: Optional[str] = None,
+    ollama_model: Optional[str] = None,
+    ollama_host: Optional[str] = None,
+    wait_s: float = 2.0,
+) -> dict[str, Any]:
+    """Switches the active LLM backend/model at runtime, evicting any loaded weights first."""
+    global LLM_BACKEND, MODEL_PATH, MMPROJ_PATH, MLX_MODEL_PATH, OLLAMA_MODEL, OLLAMA_HOST
+    global _llm_instance, _mm_llm_instance, _mlx_instance, _mlx_prompt_cache, _sidecar_llm_used, _ollama_loaded_model
+
+    normalized = backend.strip().lower()
+    if normalized not in SUPPORTED_LLM_BACKENDS:
+        raise ValueError(f"Unsupported LLM backend: {backend!r}")
+    if strict_offline() and normalized != "llamacpp":
+        raise OfflinePolicyError("Set LOKI_LLM_BACKEND=llamacpp for strict offline mode.")
+
+    if not _infer_lock.acquire(timeout=max(0.0, wait_s)):
+        raise LLMBusyError("Cannot switch models while a request is in progress.")
+    try:
+        with _llm_lock:
+            if INFER_MODE == "sidecar":
+                _evict_sidecar_llm()
+            if _ollama_loaded_model:
+                ollama.unload_model(_ollama_loaded_model, host=OLLAMA_HOST)
+            _llm_instance = _mm_llm_instance = _mlx_instance = _mlx_prompt_cache = None
+            _sidecar_llm_used = False
+            _ollama_loaded_model = None
+
+            LLM_BACKEND = normalized
+            if model_path is not None:
+                MODEL_PATH = model_path.strip()
+            if mmproj_path is not None:
+                MMPROJ_PATH = "" if is_constrained() else mmproj_path.strip()
+            if mlx_model_path is not None:
+                MLX_MODEL_PATH = mlx_model_path.strip()
+            if ollama_model is not None:
+                OLLAMA_MODEL = ollama_model.strip()
+            if ollama_host is not None and ollama_host.strip():
+                OLLAMA_HOST = ollama.normalize_ollama_host(ollama_host)
+    finally:
+        _infer_lock.release()
+
+    gc.collect()
+    release_mlx_cache()
+    state = get_active_llm_state()
+    LOGGER.info("llm: switched active backend=%s model=%s", state["backend"], state["display_name"])
+    return state
 
 
 def _evict_sidecar_llm() -> None:
@@ -469,7 +554,7 @@ def unload_llm(wait_s: float = 0.0) -> bool:
 
     Raises LLMBusyError if an in-flight generation does not release the inference lock within wait_s.
     """
-    global _llm_instance, _mm_llm_instance, _mlx_instance, _mlx_prompt_cache, _sidecar_llm_used
+    global _llm_instance, _mm_llm_instance, _mlx_instance, _mlx_prompt_cache, _sidecar_llm_used, _ollama_loaded_model
     if not _infer_lock.acquire(timeout=max(0.0, wait_s)):
         raise LLMBusyError("LLM inference is active")
     try:
@@ -477,8 +562,11 @@ def unload_llm(wait_s: float = 0.0) -> bool:
             was_loaded = is_llm_loaded()
             if INFER_MODE == "sidecar":
                 _evict_sidecar_llm()
+            if _ollama_loaded_model:
+                ollama.unload_model(_ollama_loaded_model, host=OLLAMA_HOST)
             _llm_instance = _mm_llm_instance = _mlx_instance = _mlx_prompt_cache = None
             _sidecar_llm_used = False
+            _ollama_loaded_model = None
     finally:
         _infer_lock.release()
     gc.collect()
@@ -529,6 +617,42 @@ def _read_llama_perf(llm_obj: object) -> Optional[dict]:
         return None
 
 
+def _call_llm_ollama(
+    chat_messages: list[dict],
+    num_predict: int,
+    temperature: float,
+    json_format: bool,
+    grammar: Optional[object],
+    images: Optional[list[str]],
+) -> str:
+    global _ollama_loaded_model
+    if strict_offline():
+        raise OfflinePolicyError("Set LOKI_LLM_BACKEND=llamacpp for strict offline mode.")
+    if not OLLAMA_MODEL:
+        raise RuntimeError("No Ollama model selected. Choose or pull a model in Settings > Models.")
+    want_json = json_format or grammar is not None
+    with _infer_lock:
+        started = time.perf_counter()
+        text, usage = ollama.chat(
+            OLLAMA_MODEL,
+            chat_messages,
+            host=OLLAMA_HOST,
+            num_predict=num_predict,
+            temperature=temperature,
+            num_ctx=N_CTX,
+            json_format=want_json,
+            images=images,
+            keep_alive=OLLAMA_KEEP_ALIVE,
+        )
+        _ollama_loaded_model = OLLAMA_MODEL
+        telemetry.record_llm(time.perf_counter() - started, usage)
+    if want_json and text:
+        parsed = extract_json(text)
+        if parsed:
+            text = json.dumps(parsed, separators=(",", ":"))
+    return text
+
+
 def call_llm(
     system: str,
     user: str,
@@ -541,7 +665,7 @@ def call_llm(
 ) -> str:
     if images and MMPROJ_PATH:
         LOGGER.debug("llm: images param present — multimodal handler will process them")
-    elif images:
+    elif images and LLM_BACKEND != "ollama":
         LOGGER.debug("llm: images param ignored (no MMPROJ_PATH set)")
 
     global _last_used_monotonic
@@ -557,6 +681,20 @@ def call_llm(
             {"role": "user", "content": user},
         ]
     )
+
+    if LLM_BACKEND == "ollama":
+        try:
+            return _call_llm_ollama(
+                chat_messages=chat_messages,
+                num_predict=num_predict,
+                temperature=temperature,
+                json_format=json_format,
+                grammar=grammar,
+                images=images,
+            )
+        except Exception as exc:
+            LOGGER.error("llm: Ollama generation failed: %s", exc)
+            raise
 
     if LLM_BACKEND == "mlx" and not images:
         try:

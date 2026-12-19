@@ -13,6 +13,17 @@ struct AcceptedJobResponse: Decodable {
     }
 }
 
+struct OrchestrationServerError: LocalizedError {
+    let statusCode: Int
+    let message: String
+
+    var errorDescription: String? { message }
+}
+
+private struct ServerErrorEnvelope: Decodable {
+    let message: String?
+}
+
 struct ServerReadiness: Decodable {
     struct Component: Decodable {
         let state: String
@@ -22,6 +33,8 @@ struct ServerReadiness: Decodable {
     let profile: String
     /// "8gb" or "standard"; older servers omit it.
     let memoryProfile: String?
+    /// Active LLM backend and display name; older servers omit it.
+    let activeLlm: ActiveLLMSummary?
     let components: [String: Component]
     /// Which models are resident (`llm`, `embeddings`, `tts`, `stt`); older servers omit it.
     let loadedModels: [String: Bool]?
@@ -33,6 +46,7 @@ struct ServerReadiness: Decodable {
     enum CodingKeys: String, CodingKey {
         case profile
         case memoryProfile = "memory_profile"
+        case activeLlm = "active_llm"
         case components
         case loadedModels = "loaded_models"
         case physFootprintMb = "phys_footprint_mb"
@@ -214,9 +228,24 @@ final class OrchestrationClient {
     {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        if http.statusCode == 401 || http.statusCode == 403 { throw LocalAPIError.unauthorized }
-        guard (200..<300).contains(http.statusCode) || http.statusCode == expectedStatus
-        else { throw URLError(.badServerResponse) }
+        if http.statusCode == 401 { throw LocalAPIError.unauthorized }
+        if http.statusCode == 403 {
+            if let envelope = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data),
+                let msg = envelope.message, !msg.isEmpty,
+                msg != "Local native clients only"
+            {
+                throw OrchestrationServerError(statusCode: 403, message: msg)
+            }
+            throw LocalAPIError.unauthorized
+        }
+        guard (200..<300).contains(http.statusCode) || http.statusCode == expectedStatus else {
+            if let envelope = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data),
+                let msg = envelope.message, !msg.isEmpty
+            {
+                throw OrchestrationServerError(statusCode: http.statusCode, message: msg)
+            }
+            throw URLError(.badServerResponse)
+        }
         return data
     }
 
@@ -273,6 +302,55 @@ final class OrchestrationClient {
         return try JSONDecoder().decode(ServerReadiness.self, from: data)
     }
 
+    func fetchModels(ollamaHost: String? = nil) async throws -> ModelInventory {
+        var query: [URLQueryItem] = []
+        if let host = ollamaHost?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
+            query.append(URLQueryItem(name: "ollama_host", value: host))
+        }
+        var req = try await request("models", method: "GET", query: query)
+        req.timeoutInterval = 8
+        let data = try await send(req)
+        return try JSONDecoder().decode(ModelInventory.self, from: data)
+    }
+
+    func selectModel(_ selection: ModelSelectRequest) async throws -> ActiveLLMConfig {
+        var req = try await request("models/select", method: "POST")
+        req.timeoutInterval = 10
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(selection)
+        let data = try await send(req)
+        return try JSONDecoder().decode(ModelSelectResponse.self, from: data).active
+    }
+
+    func startOllamaPull(tag: String, host: String? = nil, autoSelect: Bool = true) async throws
+        -> OllamaPullJob
+    {
+        var req = try await request("models/ollama/pull", method: "POST")
+        req.timeoutInterval = 10
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["tag": tag, "auto_select": autoSelect]
+        if let host = host?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
+            body["ollama_host"] = host
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send(req)
+        return try JSONDecoder().decode(OllamaPullJob.self, from: data)
+    }
+
+    func pollOllamaPull(id: String) async throws -> OllamaPullJob {
+        var req = try await request("models/ollama/pull/\(id)", method: "GET")
+        req.timeoutInterval = 5
+        let data = try await send(req)
+        return try JSONDecoder().decode(OllamaPullJob.self, from: data)
+    }
+
+    func cancelOllamaPull(id: String) async throws -> OllamaPullJob {
+        var req = try await request("models/ollama/pull/\(id)/cancel", method: "POST")
+        req.timeoutInterval = 5
+        let data = try await send(req)
+        return try JSONDecoder().decode(OllamaPullJob.self, from: data)
+    }
+
     func stopServerSpeech() {
         postInBackground("tts/stop")
     }
@@ -317,6 +395,8 @@ final class OrchestrationClient {
         do {
             _ = try await send(req)
         } catch LocalAPIError.unauthorized {
+            return false
+        } catch let err as OrchestrationServerError where err.statusCode == 403 {
             return false
         } catch {}
         return true

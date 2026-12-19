@@ -9,6 +9,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private let settings: LokiSettings
     private let hotkeys: HotkeyManager
+    private let navigation = SettingsNavigation()
     private let serverAddress: String
     private var window: NSWindow?
     private var previousApp: NSRunningApplication?
@@ -20,7 +21,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    func show() {
+    func show(tab: SettingsTab? = nil) {
+        if let tab {
+            navigation.selectedTab = tab
+        }
         let window = window ?? makeWindow()
         self.window = window
         if !window.isVisible {
@@ -31,7 +35,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     private func makeWindow() -> NSWindow {
-        let view = SettingsView(settings: settings, hotkeys: hotkeys, serverAddress: serverAddress)
+        let view = SettingsView(
+            settings: settings,
+            hotkeys: hotkeys,
+            navigation: navigation,
+            serverAddress: serverAddress
+        )
         let window = NSWindow(contentViewController: NSHostingController(rootView: view))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = "Loki Settings"

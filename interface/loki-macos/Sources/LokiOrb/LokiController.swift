@@ -121,6 +121,8 @@ final class LokiController: ObservableObject {
     var onResetPosition: (() -> Void)?
     /// Opens the Settings window. Unset until a settings window exists; menus disable Settings then.
     var onShowSettings: (() -> Void)?
+    /// Opens Settings directly on the Models tab.
+    var onShowModelsSettings: (() -> Void)?
     /// Opens the Permissions & Health onboarding window.
     var onShowOnboarding: (() -> Void)?
 
@@ -503,6 +505,14 @@ final class LokiController: ObservableObject {
 
     func showSettings() {
         onShowSettings?()
+    }
+
+    func showModelsSettings() {
+        if let onShowModelsSettings {
+            onShowModelsSettings()
+        } else {
+            onShowSettings?()
+        }
     }
 
     func clearConversation() {

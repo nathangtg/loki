@@ -4,6 +4,7 @@ import Foundation
 runSmokeChecks()
 runCoreSafetyChecks()
 runLocalAPIChecks()
+runModelSelectionChecks()
 await runVoiceStreamChecks()
 
 if recordedFailures.isEmpty {
