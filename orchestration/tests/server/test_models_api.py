@@ -259,3 +259,34 @@ def test_hf_inspect_download_and_offline_block(local_server, tmp_path, monkeypat
     with models_api._hf_lock:
         models_api._hf_downloads.clear()
         models_api._hf_cancel_events.clear()
+
+
+def test_select_apple_fm_persists_and_blocks_in_strict_offline(local_server, isolated_model_state, monkeypatch):
+    from src.inference import apple_fm
+
+    monkeypatch.setattr(
+        apple_fm,
+        "probe_apple_fm",
+        lambda: {
+            "available": True,
+            "reason": None,
+            "model": "Apple Foundation Model (On-Device)",
+            "macos_version": "27.3.0",
+            "helper_path": "/tmp/LokiAppleFM",
+        },
+    )
+
+    status, inv = _request(local_server, "GET", "/models")
+    assert status == 200
+    assert inv["apple_fm"]["available"] is True
+
+    status, res = _request(local_server, "POST", "/models/select", {"backend": "apple_fm"})
+    assert status == 200
+    assert res["active"]["backend"] == "apple_fm"
+    assert res["active"]["display_name"] == "Apple Foundation Model (On-Device)"
+    saved = json.loads(isolated_model_state.read_text(encoding="utf-8"))
+    assert saved["backend"] == "apple_fm"
+
+    monkeypatch.setattr("src.runtime_policy._STRICT_OFFLINE", True)
+    status, blocked = _request(local_server, "POST", "/models/select", {"backend": "apple_fm"})
+    assert status == 403

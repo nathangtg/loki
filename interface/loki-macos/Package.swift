@@ -7,7 +7,8 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "LokiOrb", targets: ["LokiOrb"])
+        .executable(name: "LokiOrb", targets: ["LokiOrb"]),
+        .executable(name: "LokiAppleFM", targets: ["LokiAppleFM"]),
     ],
     // No external dependencies of any kind.
     targets: [
@@ -20,6 +21,11 @@ let package = Package(
             name: "LokiOrb",
             dependencies: ["LokiOrbCore"],
             path: "Sources/LokiOrb"
+        ),
+        // Zero-download Apple Foundation Models bridge (macOS 26+ Apple Intelligence).
+        .executableTarget(
+            name: "LokiAppleFM",
+            path: "Sources/LokiAppleFM"
         ),
         // Plain executable, run with `swift run LokiOrbChecks`. No test framework.
         .executableTarget(

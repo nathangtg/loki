@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from src.inference import ollama, sidecar_client, telemetry
+from src.inference import apple_fm, ollama, sidecar_client, telemetry
 from src.inference.config import (
     CHAT_FORMAT,
     DRAFT_MODEL_PATH,
@@ -409,6 +409,7 @@ def is_llm_loaded() -> bool:
     return (
         _sidecar_llm_used
         or _ollama_loaded_model is not None
+        or apple_fm.is_loaded()
         or any(inst is not None for inst in (_llm_instance, _mm_llm_instance, _mlx_instance))
     )
 
@@ -416,7 +417,9 @@ def is_llm_loaded() -> bool:
 def get_active_llm_state() -> dict[str, Any]:
     """Returns a snapshot of the currently configured LLM backend and model."""
     backend = LLM_BACKEND
-    if backend == "ollama":
+    if backend == "apple_fm":
+        display = "Apple Foundation Model (On-Device)"
+    elif backend == "ollama":
         display = OLLAMA_MODEL or "No Ollama model selected"
     elif backend == "mlx":
         target = MLX_MODEL_PATH or MODEL_PATH
@@ -463,6 +466,7 @@ def configure_active_llm(
                 _evict_sidecar_llm()
             if _ollama_loaded_model:
                 ollama.unload_model(_ollama_loaded_model, host=OLLAMA_HOST)
+            apple_fm.unload()
             _llm_instance = _mm_llm_instance = _mlx_instance = _mlx_prompt_cache = None
             _sidecar_llm_used = False
             _ollama_loaded_model = None
@@ -564,6 +568,7 @@ def unload_llm(wait_s: float = 0.0) -> bool:
                 _evict_sidecar_llm()
             if _ollama_loaded_model:
                 ollama.unload_model(_ollama_loaded_model, host=OLLAMA_HOST)
+            apple_fm.unload()
             _llm_instance = _mm_llm_instance = _mlx_instance = _mlx_prompt_cache = None
             _sidecar_llm_used = False
             _ollama_loaded_model = None
@@ -615,6 +620,32 @@ def _read_llama_perf(llm_obj: object) -> Optional[dict]:
         }
     except Exception:
         return None
+
+
+def _call_llm_apple_fm(
+    chat_messages: list[dict],
+    num_predict: int,
+    temperature: float,
+    json_format: bool,
+    grammar: Optional[object],
+) -> str:
+    if strict_offline():
+        raise OfflinePolicyError("Set LOKI_LLM_BACKEND=llamacpp for strict offline mode.")
+    want_json = json_format or grammar is not None
+    with _infer_lock:
+        started = time.perf_counter()
+        text, usage = apple_fm.chat(
+            chat_messages,
+            num_predict=num_predict,
+            temperature=temperature,
+            json_format=want_json,
+        )
+        telemetry.record_llm(time.perf_counter() - started, usage)
+    if want_json and text:
+        parsed = extract_json(text)
+        if parsed:
+            text = json.dumps(parsed, separators=(",", ":"))
+    return text
 
 
 def _call_llm_ollama(
@@ -681,6 +712,19 @@ def call_llm(
             {"role": "user", "content": user},
         ]
     )
+
+    if LLM_BACKEND == "apple_fm":
+        try:
+            return _call_llm_apple_fm(
+                chat_messages=chat_messages,
+                num_predict=num_predict,
+                temperature=temperature,
+                json_format=json_format,
+                grammar=grammar,
+            )
+        except Exception as exc:
+            LOGGER.error("llm: Apple Foundation Model generation failed: %s", exc)
+            raise
 
     if LLM_BACKEND == "ollama":
         try:

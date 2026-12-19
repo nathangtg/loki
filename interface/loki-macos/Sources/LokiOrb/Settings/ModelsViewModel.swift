@@ -28,7 +28,7 @@ final class ModelsViewModel: ObservableObject {
     @Published var feedback: Feedback?
 
     // Top-level source choice & sub-controls
-    @Published var sourceChoice: ModelSourceChoice = .ollama
+    @Published var sourceChoice: ModelSourceChoice = .apple
     @Published var localBackend: LLMBackendKind = .llamacpp
 
     // Ollama inputs
@@ -136,9 +136,17 @@ final class ModelsViewModel: ObservableObject {
             case .validDirectory, .validFile, .remoteIdentifier: return true
             case .empty, .invalid: return false
             }
-        case .ollama:
+        case .ollama, .appleFm:
             return false
         }
+    }
+
+    var isAppleFMActive: Bool {
+        inventory?.active.backendKind == .appleFm
+    }
+
+    var canSelectAppleFM: Bool {
+        !isStrictOffline && !isSwitching && inventory?.appleFm?.available == true && !isAppleFMActive
     }
 
     func isOllamaModelActive(_ name: String) -> Bool {
@@ -181,10 +189,16 @@ final class ModelsViewModel: ObservableObject {
         mlxPathInput = inv.active.mlxModelPath
 
         switch inv.active.backendKind {
+        case .appleFm:
+            sourceChoice = .apple
         case .ollama:
             sourceChoice = .ollama
         case .llamacpp:
-            sourceChoice = inv.ollama.running && inv.active.modelPath.isEmpty ? .ollama : .localFile
+            if inv.active.modelPath.isEmpty {
+                sourceChoice = inv.appleFm?.available == true ? .apple : (inv.ollama.running ? .ollama : .localFile)
+            } else {
+                sourceChoice = .localFile
+            }
             localBackend = .llamacpp
         case .mlx:
             sourceChoice = .localFile
@@ -193,6 +207,30 @@ final class ModelsViewModel: ObservableObject {
     }
 
     // MARK: - Selection
+
+    func selectAppleFM() {
+        guard !isSwitching else { return }
+        isSwitching = true
+        switchingTarget = LLMBackendKind.appleFm.rawValue
+        feedback = nil
+        Task {
+            do {
+                let updated = try await client.selectModel(ModelSelectRequest(backend: .appleFm))
+                feedback = .success("Switched to \(updated.displayName)")
+                await reloadQuietly()
+            } catch {
+                feedback = .error(Self.describe(error))
+            }
+            isSwitching = false
+            switchingTarget = nil
+        }
+    }
+
+    func openAppleIntelligenceSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     func selectOllamaModel(_ name: String) {
         guard !isSwitching else { return }

@@ -43,7 +43,7 @@ struct ModelsSettingsTab: View {
                     }
                 }
 
-                // Primary two-way source selector: Ollama vs Local File
+                // Primary three-way source selector: Apple vs Local File vs Ollama
                 Picker("Model source", selection: $model.sourceChoice) {
                     ForEach(ModelSourceChoice.allCases) { choice in
                         Text(choice.title).tag(choice)
@@ -52,10 +52,13 @@ struct ModelsSettingsTab: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
 
-                if model.sourceChoice == .ollama {
-                    ollamaSection
-                } else {
+                switch model.sourceChoice {
+                case .apple:
+                    appleFMSection
+                case .localFile:
                     localFileSection
+                case .ollama:
+                    ollamaSection
                 }
             }
             .padding(18)
@@ -140,9 +143,101 @@ struct ModelsSettingsTab: View {
 
     private var activeIconName: String {
         switch model.inventory?.active.backendKind {
+        case .appleFm: return "sparkles"
         case .ollama: return "shippingbox.fill"
         case .mlx: return "bolt.horizontal.circle.fill"
         case .llamacpp, .none: return "cpu"
+        }
+    }
+
+    // MARK: - Apple Foundation Model Section
+
+    private var appleFMSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.isStrictOffline {
+                strictOfflineNotice
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(
+                            model.inventory?.appleFm?.available == true
+                                ? LokiDesign.Palette.mint.color
+                                : Color.orange
+                        )
+                        .frame(width: 8, height: 8)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let fm = model.inventory?.appleFm {
+                            Text(fm.model)
+                                .font(.system(size: 13, weight: .semibold))
+                            if fm.available {
+                                let ver = fm.macosVersion.isEmpty ? "" : " · macOS \(fm.macosVersion)"
+                                Text("Ready on this Mac\(ver) · 0 GB download")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            } else {
+                                Text(fm.reason ?? "Apple Foundation Models requires macOS 26+ with Apple Intelligence.")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } else {
+                            Text("Checking Apple Foundation Models…")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if model.isAppleFMActive {
+                        Label("Active", systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(LokiDesign.Palette.mint.color)
+                    } else if model.inventory?.appleFm?.available == true {
+                        Button("Use Apple Model") {
+                            model.selectAppleFM()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(!model.canSelectAppleFM)
+                    } else if model.inventory?.appleFm != nil {
+                        Button("Open Settings") {
+                            model.openAppleIntelligenceSettings()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Why use Apple Foundation Models")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(
+                        "Uses macOS's built-in on-device model managed by the system daemon: zero model download, minimal LOKI RAM footprint, and automatic Apple Silicon scheduling."
+                    )
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Trade-offs")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(
+                        "4,096-token combined context window, text-only (no Vision frames), and Apple system guardrails apply. Switch to Local File for strict offline SHA-256 verification or Vision."
+                    )
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(12)
+            .background(cardBackground)
         }
     }
 
@@ -920,7 +1015,7 @@ struct ModelsSettingsTab: View {
                 .font(.system(size: 11.5))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            if model.sourceChoice == .ollama {
+            if model.sourceChoice != .localFile {
                 Button("Local File") {
                     model.sourceChoice = .localFile
                     model.localBackend = .llamacpp
