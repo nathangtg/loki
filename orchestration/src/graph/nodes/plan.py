@@ -12,6 +12,7 @@ from src.graph.prompts import AUTOMATION_PLAN_SYSTEM, PLAN_SYSTEM
 from src.skills import iter_goal_matches
 from src.knowledge.app_knowledge import AppKnowledge, canonicalize_app_name
 from src.knowledge.site_knowledge import SiteKnowledge
+from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -174,21 +175,24 @@ def _build_plan_prompt(state: LokiState, goal: str) -> str:
 
     user_parts.append(f"\nGoal: {goal}")
 
-    try:
-        sk = SiteKnowledge()
-        known_url = sk.resolve_site_url(goal)
-        if known_url:
-            user_parts.append(
-                f"\nKNOWN SITE: The target is {known_url} — navigate directly, no need to Google."
-            )
-            domain = sk._extract_domain(known_url)
-            creds = sk._find_credentials(domain)
-            if creds and creds.get("username"):
+    if strict_offline():
+        user_parts.append("\nStrict offline mode: answer from local knowledge or inspect the visible AX tree; do not plan app or web actions.")
+    else:
+        try:
+            sk = SiteKnowledge()
+            known_url = sk.resolve_site_url(goal)
+            if known_url:
                 user_parts.append(
-                    "CREDENTIALS: Stored locally — the agent has credentials for this site."
+                    f"\nKNOWN SITE: The target is {known_url} — navigate directly, no need to Google."
                 )
-    except Exception:
-        pass
+                domain = sk._extract_domain(known_url)
+                creds = sk._find_credentials(domain)
+                if creds and creds.get("username"):
+                    user_parts.append(
+                        "CREDENTIALS: Stored locally — the agent has credentials for this site."
+                    )
+        except Exception:
+            pass
 
     session_ctx = state.get("session_context", "")
     if session_ctx:
@@ -325,6 +329,8 @@ def plan_node(state: LokiState) -> dict[str, Any]:
             LOGGER.info("plan: deterministic installed-apps answer — skipping LLM call entirely")
             mode, steps, reply = "chat", [], _answer_installed_apps(state)
         elif extract_direct_web_search_query(goal):
+            if strict_offline():
+                return {"done": True, "result": OFFLINE_BLOCKED, "error": OFFLINE_BLOCKED}
             LOGGER.info("plan: direct web search detected — fast-tracking to skill_node")
             return _fast_track_plan(goal, "Direct web search via Safari skill")
         elif is_safari_status_query(goal):
@@ -372,6 +378,8 @@ def plan_node(state: LokiState) -> dict[str, Any]:
             "plan_step": 0,
             "plan_reasoning": f"Initial plan with {len(steps)} steps",
         }
+    except OfflinePolicyError as exc:
+        return {"done": True, "result": str(exc), "error": str(exc)}
     except Exception as exc:
         LOGGER.error("plan_node failed: %s", exc)
         return _fast_track_plan(goal, f"Planning failed ({exc}), using goal as single step")

@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 import requests
 
 from src.graph.llm import call_llm
+from src.runtime_policy import reject_network_in_offline
 from src.skills.applescript_utils import run_applescript
 from src.skills.base import Skill, SkillIntent
 from src.skills.registry import register_skill
@@ -26,6 +27,7 @@ _USER_AGENT = (
 
 
 def open_in_safari(url: str) -> None:
+    reject_network_in_offline()
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
     try:
@@ -119,6 +121,7 @@ def _fetch_web_snippets(query: str, max_snippets: int = 4) -> list[str]:
 
 
 def execute_web_search(query: str, *, open_browser: bool = True) -> str:
+    reject_network_in_offline()
     clean_query = " ".join((query or "").split()).strip().rstrip(".!?")
     if not clean_query:
         raise ValueError("Missing search query")

@@ -9,6 +9,8 @@ from src.graph.llm import call_llm
 from src.knowledge.vector_store import get_embedding_model, VectorStore
 from src.knowledge.site_knowledge import SiteKnowledge
 from src.knowledge.app_knowledge import AppKnowledge
+from src.runtime_policy import OfflinePolicyError, strict_offline
+from src.server.readiness import set_component
 
 
 def warmup() -> None:
@@ -29,9 +31,17 @@ def _warmup_stt() -> None:
     LOGGER.info("Warmup: pre-loading STT speculative engine")
     try:
         engine = get_stt_engine()
+        if strict_offline():
+            from src.audio.stt.artifacts import MoonshineVariant, verify_artifacts, verify_crc32c
+
+            variant = MoonshineVariant.SMALL_STREAMING
+            if verify_artifacts(variant) or verify_crc32c(variant):
+                raise OfflinePolicyError("Prepare and verify both Moonshine artifacts before going offline.")
         engine.load()
+        set_component("voice_input", ready=True)
         LOGGER.info("Warmup: STT speculative engine loaded and resident in Unified Memory.")
     except Exception as exc:
+        set_component("voice_input", ready=False, detail="Prepare and verify Moonshine with make stt and make verify.")
         LOGGER.warning("Warmup: STT engine init failed — %s", exc)
 
 
@@ -40,8 +50,12 @@ def _warmup_system_tts() -> None:
     try:
         adapter = get_system_tts_adapter()
         adapter.load()
+        if os.getenv("LOKI_TTS_BACKEND", TTS_BACKEND).strip().lower() != "kokoro":
+            set_component("voice_output", ready=True)
         LOGGER.info("Warmup: macOS system speech fallback ready.")
     except Exception as exc:
+        if os.getenv("LOKI_TTS_BACKEND", TTS_BACKEND).strip().lower() != "kokoro":
+            set_component("voice_output", ready=False, detail="Install a macOS speech voice before going offline.")
         LOGGER.warning("Warmup: system speech init failed — %s", exc)
 
 
@@ -50,8 +64,10 @@ def _warmup_tts() -> None:
     try:
         adapter = get_tts_adapter()
         adapter.load()
+        set_component("voice_output", ready=True)
         LOGGER.info("Warmup: Kokoro TTS model loaded and resident in Unified Memory.")
     except Exception as exc:
+        set_component("voice_output", ready=False, detail="Prepare Kokoro with make tts or choose macOS system speech.")
         LOGGER.warning("Warmup: TTS adapter init failed — %s", exc)
 
 
@@ -59,8 +75,13 @@ def _warmup_llm() -> None:
     LOGGER.info("Warmup: initialising LLM")
     try:
         call_llm("You are a test.", "hi", num_predict=1, temperature=0.0)
+        set_component("text", ready=True)
         LOGGER.info("Warmup: LLM loaded and resident in-process.")
+    except OfflinePolicyError as exc:
+        set_component("text", ready=False, detail=str(exc))
+        LOGGER.warning("Warmup: %s", exc)
     except Exception as exc:
+        set_component("text", ready=False, detail="Check the installed LLM and backend settings.")
         LOGGER.warning("Warmup: LLM init failed — %s", exc)
 
 
@@ -82,6 +103,8 @@ def _warmup_apps() -> None:
     try:
         ak = AppKnowledge()
         apps = ak.get_installed_apps()
+        set_component("app_inventory", ready=True)
         LOGGER.info("Warmup: AppKnowledge initialized with %d applications", len(apps))
     except Exception as exc:
+        set_component("app_inventory", ready=False, detail="Could not read the local application inventory.")
         LOGGER.warning("Warmup: AppKnowledge init failed — %s", exc)

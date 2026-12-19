@@ -38,7 +38,7 @@ Loki's primary desktop interface is a lightweight, native macOS Swift/SwiftUI fl
   | General (Appearance) | *Conversation appearance*: Match System (default), Light or Dark (`loki.appearance`). |
   | Shortcuts | The two global shortcuts and the in-app shortcuts. Each global shortcut shows **Active**, or **Unavailable: another app already uses this shortcut** when macOS refused the registration. |
   | Accessibility | *When VoiceOver is running*: Let VoiceOver read replies (default) or Use Loki voice as well (`loki.spokenRepliesWithVoiceOver`). |
-  | About | Version, server address, and a *Check Server* button (read-only `GET /health`) that reports Reachable or Unreachable. |
+  | About | Version, server address, and a *Check Server* button that reports authenticated model readiness and missing permissions. |
 - **Listening cues**: with the sound preference on, the system sounds *Tink* (start) and *Pop* (stop) play quietly. The first moments of capture are discarded after the start cue, so the cue is never sent to the server as speech. This gives listening an audible state in addition to the visible one.
 - **Focus return**: when the conversation takes keyboard focus, Loki remembers the app that was frontmost, and refreshes it when the conversation is focused again from another app (Ask Loki, a drop, Focus Input). `Esc`, `Cmd+W` or the collapse button hands focus back to that app, unless you have already switched to another one. A pending follow-up question keeps focus.
 - **Single instance**: starting a second copy of Loki exits immediately with a one-line message on stderr, so there is never a duplicate status item or a failed second hotkey registration.

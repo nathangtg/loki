@@ -55,6 +55,13 @@ def test_health_is_public_and_browser_preflight_is_denied(api):
     assert request("OPTIONS", "/assist", ("Origin", "https://example.test"))[0] == 405
 
 
+def test_authorized_readiness_is_distinct_from_liveness(api, monkeypatch):
+    request, _ = api
+    monkeypatch.setattr(handler, "readiness", lambda: (503, {"status": "starting"}))
+    assert request("GET", "/ready", AUTH) == (503, {"status": "starting"})
+    assert request("GET", "/health") == (200, {"status": "ok"})
+
+
 @pytest.mark.parametrize("method,path", [
     ("POST", "/assist"),
     ("POST", "/assist/audio"),
@@ -67,6 +74,7 @@ def test_health_is_public_and_browser_preflight_is_denied(api):
     ("POST", "/voice/session/fixture/reply"),
     ("POST", "/voice/session/fixture/cancel"),
     ("GET", "/result/fixture"),
+    ("GET", "/ready"),
     ("GET", "/voice/session/fixture/events"),
     ("GET", "/voice/session/fixture/audio"),
 ])

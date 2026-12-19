@@ -20,6 +20,7 @@ from src.agents.content_agent import ContentAgent
 from src.skills import find_skill_by_name
 from src.knowledge.app_knowledge import AppKnowledge
 from src.memory import SessionMemory
+from src.runtime_policy import LOCAL_GRAPH_ACTIONS, OFFLINE_BLOCKED, strict_offline
 from src.knowledge.site_knowledge import SiteKnowledge
 
 LOGGER = logging.getLogger(__name__)
@@ -495,6 +496,8 @@ def _dispatch(
     if action == "click":
         return _handle_click(decision, state, updates, bt, nt), False
     if action == "read_page":
+        if strict_offline():
+            return f"Read {len(state.get('page_text') or '')} characters from local Accessibility.", False
         return _handle_read_page(updates, nt), False
     if action == "web_search":
         return _handle_web_search(decision, state, updates), False
@@ -624,6 +627,8 @@ def act_node(state: LokiState) -> dict[str, Any]:
 
     decision = state.get("next_action", {})
     action = decision.get("action", "done")
+    if strict_offline() and action not in LOCAL_GRAPH_ACTIONS:
+        return {"done": True, "error": OFFLINE_BLOCKED, "result": OFFLINE_BLOCKED}
     history = list(state.get("history", []))
     nt = get_native_tools()
     bt: dict[str, Any] = {}

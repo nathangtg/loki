@@ -7,6 +7,7 @@ from src.graph.config import LokiState
 from src.graph.grammars import grammar_for_skill_candidates
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import STEP_ROUTE_SYSTEM
+from src.runtime_policy import OfflinePolicyError
 from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills_loaded, iter_goal_matches
 
 LOGGER = logging.getLogger(__name__)
@@ -114,6 +115,8 @@ def route_node(state: LokiState) -> dict[str, Any]:
             "route_node: step '%s' dispatched to %s.%s → %s",
             step_text[:_LOG_STEP_CHARS], skill_name, intent_name, result_msg,
         )
+    except OfflinePolicyError as exc:
+        return {"done": True, "result": str(exc), "error": str(exc)}
     except Exception as exc:
         LOGGER.warning(
             "route_node: execution failed (%s.%s): %s", skill_name, intent_name, exc

@@ -7,6 +7,7 @@ from src.graph.answers import goal_needs_spoken_answer, synthesize_answer_or_com
 from src.graph.config import LokiState
 from src.audio.tts.system import humanize_goal_completion
 from src.knowledge.site_knowledge import SiteKnowledge
+from src.runtime_policy import strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ def finish_node(state: LokiState) -> dict[str, Any]:
         msg = humanize_goal_completion(goal, history=history)
 
     is_web_session = bool(state.get("current_url")) or any(h.get("url") for h in history)
-    if not is_web_session:
+    if strict_offline() or not is_web_session:
         return {"result": msg}
 
     import os

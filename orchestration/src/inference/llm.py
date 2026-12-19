@@ -32,7 +32,9 @@ from src.inference.grammar import (
     deterministic_json_prefix,
     load_grammar,
 )
+from src.inference.local_artifacts import require_verified_gguf
 from src.inference.mlx_grammar import build_mlx_logits_processor
+from src.runtime_policy import OfflinePolicyError, strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +47,8 @@ _mlx_prompt_cache: Optional[dict] = None
 
 
 def _get_mlx_llm() -> tuple:
+    if strict_offline():
+        raise OfflinePolicyError("Set LOKI_LLM_BACKEND=llamacpp for strict offline mode.")
     global _mlx_instance, _mlx_backend_kind, _mlx_prompt_cache
     if _mlx_instance is not None:
         return _mlx_instance
@@ -248,6 +252,13 @@ def _apply_chat_format(kwargs: dict) -> None:
 
 
 def _build_base_llama_kwargs() -> dict:
+    model_path = MODEL_PATH
+    if strict_offline():
+        if LLM_BACKEND != "llamacpp":
+            raise OfflinePolicyError("Set LOKI_LLM_BACKEND=llamacpp for strict offline mode.")
+        if LORA_ADAPTER_PATH or SPECULATIVE_MODE == "draft_model":
+            raise OfflinePolicyError("Disable LoRA and external draft models in strict offline mode.")
+        model_path = require_verified_gguf(MODEL_PATH, "LOKI_MODEL_PATH")
     if not MODEL_PATH:
         raise RuntimeError(
             "LOKI_MODEL_PATH is not set. Point it at a local GGUF file, "
@@ -255,7 +266,7 @@ def _build_base_llama_kwargs() -> dict:
         )
 
     kwargs: dict = dict(
-        model_path=MODEL_PATH,
+        model_path=model_path,
         n_ctx=N_CTX,
         n_gpu_layers=N_GPU_LAYERS,
         n_batch=N_BATCH,
@@ -332,7 +343,10 @@ def _get_mm_llm():
     if _mm_llm_instance is not None:
         return _mm_llm_instance
 
-    if not (MMPROJ_PATH and os.path.isfile(MMPROJ_PATH)):
+    projector_path = MMPROJ_PATH
+    if strict_offline():
+        projector_path = require_verified_gguf(MMPROJ_PATH, "LOKI_MMPROJ_PATH")
+    if not (projector_path and os.path.isfile(projector_path)):
         return _get_llm()
 
     with _llm_lock:
@@ -344,7 +358,7 @@ def _get_mm_llm():
 
         kwargs = _build_base_llama_kwargs()
         kwargs["chat_handler"] = Gemma4ChatHandler(
-            clip_model_path=MMPROJ_PATH,
+            clip_model_path=projector_path,
             verbose=False,
         )
         LOGGER.info("llm: loading multimodal GGUF handler with mmproj %s", MMPROJ_PATH)

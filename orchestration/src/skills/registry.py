@@ -4,6 +4,7 @@ import importlib
 import logging
 from typing import Iterable, Iterator
 
+from src.runtime_policy import strict_offline
 from src.skills.base import Skill
 from src.skills.sdef_skill_builder import build_skill_from_sdef
 
@@ -72,6 +73,8 @@ def find_skill_by_name(skill_name: str) -> Skill | None:
 
 
 def discover_skill_for_app(app_name: str) -> Skill | None:
+    if strict_offline():
+        return None
     key = (app_name or "").strip().lower()
     if not key:
         return None
