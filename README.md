@@ -166,6 +166,10 @@ runtime/         Optional Rust memory-pressure supervisor & sidecar router
 - [SECURITY.md](SECURITY.md) — Threat model and vulnerability reporting
 - [CHANGELOG.md](CHANGELOG.md) — Release history
 
+## AI usage attribution
+
+Coding assistants were used during development under the author's direction: **Devin (DeepSeek V4 Pro)** assisted with GitHub Actions CI/CD integration, and **Antigravity (Gemini 3.8 and Neon)** assisted with feature development, reasoning, and ablation study workflows. Architecture decisions, on-device hardware benchmarks, and final code review were performed and verified by the author.
+
 ## Contributing and license
 
 Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Licensed under [Apache 2.0](LICENSE) — third-party notices in [NOTICE](NOTICE), citation in [CITATION.cff](CITATION.cff), references in [REFERENCES.md](REFERENCES.md).
