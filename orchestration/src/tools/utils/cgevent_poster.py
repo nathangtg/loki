@@ -43,7 +43,6 @@ _KEY_CODES: dict[str, int] = {
     "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
 }
 
-# CGEventFlags bitmasks
 _MOD_FLAGS: dict[str, int] = {
     "shift": 0x00020000,       # kCGEventFlagMaskShift
     "control": 0x00040000,     # kCGEventFlagMaskControl
@@ -102,8 +101,6 @@ def find_target_window_id(
     px: float,
     py: float,
 ) -> int | None:
-    """Return the layer-0 CGWindowID owned by ``target_pid`` containing (px, py),
-    falling back to its frontmost layer-0 window."""
     fallback: int | None = None
     for w in windows:
         if w.owner_pid != target_pid or w.layer != 0 or w.alpha <= 0:
@@ -123,12 +120,6 @@ def find_blocking_window(
     *,
     exclude_pids: frozenset[int] = frozenset(),
 ) -> WindowEntry | None:
-    """Walk on-screen windows front-to-back to check if another app occludes (px, py).
-
-    Returns None when ``target_pid`` owns the topmost visible window at (px, py),
-    otherwise returns the blocking ``WindowEntry`` (or a synthetic off-window entry
-    if no window of ``target_pid`` is under the point).
-    """
     for w in windows:
         if w.alpha <= 0 or w.owner_pid in exclude_pids:
             continue
@@ -150,11 +141,6 @@ def find_blocking_window(
 
 
 def _carbon_keycode_for_char(ch: str) -> int | None:
-    """Resolve a single ASCII character to its virtual keycode on the active macOS keyboard layout
-    via Carbon's TISCopyCurrentKeyboardLayoutInputSource + UCKeyTranslate.
-
-    Falls back to None when off macOS or if Carbon APIs are unavailable.
-    """
     if platform.system() != "Darwin" or len(ch) != 1:
         return None
     try:
@@ -232,7 +218,6 @@ def _carbon_keycode_for_char(ch: str) -> int | None:
 
 
 def resolve_key_combo(combo: str, *, use_layout: bool = True) -> tuple[int | None, int]:
-    """Parse a combo string like 'cmd+shift+t' into (virtual_keycode, flags_mask)."""
     parts = [p.strip().lower() for p in re.split(r"[+\s]+", combo or "") if p.strip()]
     flags = 0
     keycode: int | None = None
@@ -248,11 +233,7 @@ def resolve_key_combo(combo: str, *, use_layout: bool = True) -> tuple[int | Non
 
 
 def ax_select_all_focused(pid: int) -> tuple[bool, str]:
-    """Verify and perform Cmd+A via AXSelectedTextRange in background mode.
-
-    Background apps often ignore synthetic Cmd+A keystrokes. Setting and reading back
-    AXSelectedTextRange guarantees the full text is selected before a subsequent type.
-    """
+    # Background apps often ignore synthetic Cmd+A; AXSelectedTextRange readback verifies selection.
     if platform.system() != "Darwin" or not pid:
         return False, "unsupported"
     try:
@@ -328,10 +309,6 @@ def list_on_screen_windows() -> list[WindowEntry]:
 
 
 class CGEventPoster:
-    """Native macOS Quartz event poster with LOKI event tagging, Background
-    (CGEventPostToPid + WindowServer window fields) and Drive (HID + occlusion
-    check) modes, and HeldState tracking for clean abort/release."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._held = HeldState()
@@ -556,7 +533,6 @@ class CGEventPoster:
             return PostResult(False, "none", error=str(exc))
 
     def release_all(self) -> int:
-        """Release any held keys or mouse button (returning to pressed_at)."""
         released = 0
         if platform.system() != "Darwin":
             with self._lock:

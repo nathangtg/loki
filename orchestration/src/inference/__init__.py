@@ -1,5 +1,3 @@
-"""Standalone local inference engine: LLM backends, GBNF grammars, embeddings, and telemetry."""
-
 from src.inference import config, embeddings, grammar, llm, telemetry
 from src.inference.embeddings import (
     embed_document,

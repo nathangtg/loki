@@ -69,12 +69,7 @@ def downscale_to_logical(
     window_w: float | None = None,
     max_edge: int = 1280,
 ) -> float:
-    """Downscale a captured window image to logical points (or cap long edge at ``max_edge``).
-
-    Uses the window's own logical width (``window_w``) when provided so mixed-DPI
-    multi-display setups and non-fullscreen windows scale accurately instead of
-    dividing by the main display width.
-    """
+    # Use the window's own logical width so mixed-DPI and non-fullscreen windows scale correctly.
     try:
         from PIL import Image
 
@@ -128,7 +123,6 @@ def redact_secure_fields(
     secure_rects: list[tuple[float, float, float, float]],
     margin_px: int = 2,
 ) -> int:
-    """Black out password-field rectangles (Quartz global points) on the saved image."""
     if not secure_rects or window_w <= 0 or window_h <= 0:
         return 0
     try:
@@ -159,7 +153,6 @@ def redact_secure_fields(
 
 
 def get_latest_frame_b64(*, max_age_s: float = 5.0) -> str:
-    """Return the newest redacted ScreenCaptureKit JPEG (base64) pushed by LokiOrb, or ''."""
     try:
         from src.server.screen_buffer import get_screen_buffer
 

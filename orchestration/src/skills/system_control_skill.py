@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import re
 import subprocess
 from typing import Any
@@ -8,8 +7,6 @@ from typing import Any
 from src.skills.applescript_utils import run_applescript
 from src.skills.base import Skill, SkillIntent
 from src.skills.registry import register_skill
-
-LOGGER = logging.getLogger(__name__)
 
 _SETTINGS_PANE_URLS: dict[str, str] = {
     "wifi": "x-apple.systempreferences:com.apple.wifi-settings-extension",

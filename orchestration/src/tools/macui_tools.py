@@ -523,7 +523,7 @@ class AXLocatorSetValueTool(BaseTool):
             before_raw = "" if is_secure else ax_attr(node._ax_ref, "AXValue")
             before = before_raw if isinstance(before_raw, str) else ""
 
-            # 1) Try AXSelectedText first (inserts at caret without clobbering existing text).
+            # Prefer AXSelectedText: inserts at caret without clobbering existing text.
             sel_code = set_attr(node._ax_ref, "AXSelectedText", text)
             if sel_code == 0:
                 if is_secure or not text or _wait_for_ax_insert(node._ax_ref, text, before):
@@ -534,7 +534,7 @@ class AXLocatorSetValueTool(BaseTool):
                     _memory.record_action("native", "AXLocatorSetValueTool", node.locator_path, result)
                     return result
 
-            # 2) Fall back to AXValue, stripping Chromium/Electron empty-block "\n" sentinel.
+            # Fall back to AXValue, stripping Chromium/Electron empty-block "\n" sentinel.
             next_val = text if (before in ("", "\n", "\r\n") and not text.startswith("\n")) else text
             code = set_attr(node._ax_ref, "AXValue", next_val)
             if code != 0 and "/" in target_str and "[" in target_str:
