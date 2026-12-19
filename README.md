@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="assets/loki.svg" alt="LOKI logo" width="140" />
+<img src="assets/loki.svg" alt="LOKI logo" width="128" />
 
 # LOKI
 
 **Local Orchestration Kernel Interface**
 
-A macOS assistant that operates your apps by voice or text, with the language model, speech recognition and speech synthesis all running on your Mac.
+A macOS assistant that operates your apps by voice or text — LLM, speech-to-text, and speech synthesis all running on your Mac.
 
 <p>
   <a href="https://github.com/nathangtg/loki/actions/workflows/ci.yml"><img src="https://github.com/nathangtg/loki/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -17,44 +17,30 @@ A macOS assistant that operates your apps by voice or text, with the language mo
 
 </div>
 
-LOKI listens for a spoken or typed request and carries it out in the apps you already use: reading mail, scheduling events, searching the web, adjusting system settings, or clicking through an interface it has no dedicated integration for. No account, API key or subscription is involved, and after setup it works without a network connection.
+LOKI listens for a spoken or typed request and carries it out in your macOS apps — Mail, Calendar, Reminders, Notes, Safari, Finder, Spotify, Shortcuts, or any Accessibility-enabled interface. No account, API key, or cloud calls; works offline after setup.
 
-It is a research prototype, developed as a Final Year Project at Sunway University. Read [SECURITY.md](SECURITY.md) before pointing it at accounts you care about.
+> Research prototype developed as a Final Year Project at Sunway University. Read [SECURITY.md](SECURITY.md) before pointing it at accounts you care about.
 
 ## Highlights
 
-- **Fully on-device.** Gemma 4 E2B plans and acts, Moonshine transcribes speech, Kokoro or macOS speech replies, and EmbeddingGemma ranks interface elements. Nothing is sent to a cloud service.
-- **Native control first.** LOKI prefers deterministic AppleScript and Shortcuts skills and replayed macros, then the live Accessibility tree, and uses screen capture only as an optional fallback for apps with sparse Accessibility trees.
-- **Does not take over your Mac by default.** Background mode drives apps through Accessibility and per-process events, leaving your pointer and active window alone. Drive mode uses real input events and hands control back the moment you touch the mouse or keyboard.
-- **Built-in safety.** A deterministic SafetyGate blocks dangerous actions and asks before irreversible ones. Pressing **Esc** twice stops everything in every mode.
-- **Strict offline profile.** A restricted mode that verifies the local model file and blocks anything that could reach the network.
-- **Fits in small memory budgets.** An 8 GB profile and an optional memory-pressure supervisor keep the footprint low. Measured numbers are in [BENCHMARKS.md](BENCHMARKS.md).
-
-## How it works
-
-```text
-LokiOrb (SwiftUI)  ── HTTP/JSON, 127.0.0.1:9820 + bearer token ──▶  Orchestration server (Python)
-  voice and text input                                                LangGraph: plan → skill → route →
-  Esc-Esc kill switch                                                  observe → reason → act → reflect → finish
-  input-takeover detection                                            native skills + AppleScript from .sdef files
-  optional screen capture                                             Gemma 4 E2B (grammar-constrained JSON)
-                                                                      Moonshine STT · Kokoro / macOS TTS
-                                                                      EmbeddingGemma element ranking
-```
-
-The Swift app owns the orb, hotkeys, microphone and speech output. The Python server owns planning and app control. The local API accepts only loopback connections and requires a bearer token stored in your login Keychain. See [ARCHITECTURE.md](ARCHITECTURE.md) for the module map, HTTP API and how to add a skill.
+- **100% on-device.** Gemma 4 E2B plans and acts, Moonshine transcribes speech, Kokoro or macOS speech replies, and EmbeddingGemma ranks UI elements.
+- **In-app Model Selector.** Switch live in **Settings → Models** (or 1-click from the menu-bar popover) between a **Local File** (`llama.cpp` GGUF / `MLX`) and a local **Ollama** daemon — including browsing local files and pulling Ollama tags with progress.
+- **Native control first.** Prefers deterministic AppleScript/Shortcuts skills and replayed macros, then the live Accessibility tree, with optional password-redacted screen capture only as a fallback.
+- **Background mode by default.** Drives apps via Accessibility and per-process events without touching your cursor. **Drive mode** uses real input events and yields immediately when you move the mouse or type.
+- **Built-in safety & offline lock.** A deterministic `SafetyGate` blocks dangerous actions and confirms irreversible ones; double-tap **Esc** stops everything in any mode; `LOKI_OFFLINE_STRICT=1` verifies local GGUF SHA-256 and blocks all network paths.
+- **Low memory footprint.** Auto-detects ≤ 8 GB Macs (`LOKI_MEMORY_PROFILE=8gb`) and includes an optional Rust memory-pressure supervisor ([BENCHMARKS.md](BENCHMARKS.md)).
 
 ## Quick start
 
-**Requirements:** macOS 13 or later (macOS 14 for the screen-capture fallback), Apple Silicon recommended, [`uv`](https://docs.astral.sh/uv/), Python 3.12, Xcode Command Line Tools (`xcode-select --install`), and about 5 GB of disk space.
+**Requirements:** macOS 13+ (macOS 14+ for vision fallback), Apple Silicon recommended, [`uv`](https://docs.astral.sh/uv/), Python 3.12, Xcode Command Line Tools (`xcode-select --install`), and ~5 GB disk space.
 
 ```bash
 git clone https://github.com/nathangtg/loki.git && cd loki
-make quickstart   # installs dependencies, downloads the models, writes .env
-make dev          # starts the server, waits for /health, launches the app
+make quickstart   # installs deps, downloads Gemma 4 + Moonshine + Kokoro, writes .env
+make dev          # starts the local server, waits for /health, launches Loki
 ```
 
-Grant Accessibility, Microphone and (if you use the vision fallback) Screen Recording access when macOS asks.
+Grant **Accessibility**, **Microphone**, and (optional) **Screen Recording** when macOS prompts.
 
 | Action          | Shortcut                      |
 | :-------------- | :---------------------------- |
@@ -62,112 +48,96 @@ Grant Accessibility, Microphone and (if you use the vision fallback) Screen Reco
 | Type a request  | `⌘⇧Space`                     |
 | Stop everything | `Esc` twice within one second |
 
-Optional setup:
+### Choosing a model (Local File vs. Ollama)
 
-- **Dense UI ranking:** `make embeddings-gguf` downloads a pinned EmbeddingGemma GGUF that runs on llama.cpp. Without it LOKI falls back to keyword ranking. `make embeddings` uses the gated Hugging Face model instead; accept its terms and run `make login` first.
-- **Torch extras:** `make setup-full` adds the sentence-transformers embedding backend and LLMLingua prompt compression. The default install is torch-free.
-- **Stable permissions across rebuilds:** `make app-stable` signs `Loki.app` with a persistent local identity so macOS keeps your permission grants.
+Open **Settings → Models** (`⌘,`) or click the active model chip in the menu-bar popover to switch at any time without restarting the server:
 
-### Strict offline
+- **Local File (`llama.cpp` / `MLX`) — lowest RAM & default:** Auto-discovers `.gguf` weights and `mmproj` projectors in `models/` and `~/.loki/models`, or lets you paste/browse to any file. Zero Ollama overhead when using local files.
+- **Ollama (local daemon at `127.0.0.1:11434`):** Lists your installed Ollama models for 1-click switching, or pulls a new tag with live progress and cancellation (`Pull & Use`). Already using Ollama? You can skip `make models` and run `make setup && make dev`, then pick an Ollama model in the app.
 
-After the assets are downloaded:
+Choices made in **Settings → Models** are persisted automatically to `~/.config/loki/model_selection.json`.
 
-```bash
-LOKI_OFFLINE_STRICT=1 UV_OFFLINE=1 make dev
-```
+<details>
+<summary><strong>Optional setup &amp; strict offline mode</strong></summary>
 
-This verifies the Gemma GGUF by SHA-256, uses local speech and lexical ranking, and allows local chat, the app inventory, read-only Accessibility and volume/mute skills. Web tools, general app automation, Shortcuts, macro replay and frame ingestion are blocked. See [strict offline setup](orchestration/README.md#strict-offline-runtime).
+- **Dense UI ranking (no torch):** `make embeddings-gguf` downloads the pinned EmbeddingGemma Q8_0 GGUF (~335 MB). Without it, LOKI falls back to keyword ranking. (`make embeddings` uses the gated HF repo after `make login`.)
+- **Torch extras:** `make setup-full` adds sentence-transformers and LLMLingua prompt compression.
+- **Stable permissions across rebuilds:** `make app-stable` signs `Loki.app` with a persistent local identity so macOS keeps TCC grants.
+- **Strict offline mode:**
+  ```bash
+  LOKI_OFFLINE_STRICT=1 UV_OFFLINE=1 make dev
+  ```
+  Verifies the local GGUF by SHA-256, blocks Ollama pulls/network tools/web automation, and restricts execution to local chat, app inventory, read-only Accessibility, and volume/mute skills. See [orchestration/README.md](orchestration/README.md#strict-offline-runtime).
+
+</details>
 
 ## What you can ask
 
-LOKI routes a request to a built-in skill when one fits, generates skills for other scriptable apps from their `.sdef` dictionaries, replays learned macros without calling the model, and otherwise falls back to the general UI loop.
+| Area       | Example                                                                   |
+| :--------- | :------------------------------------------------------------------------ |
+| Screen/Web | *"What is open on my Safari right now?"* · *"Search up cats on Safari"*   |
+| Mail       | *"How many unread emails do I have?"* · *"Draft an email to sam@example.com about Friday"* |
+| Calendar   | *"Check my Calendar for a free 30 minute slot tomorrow"* · *"Schedule Project Sync tomorrow at 3pm"* |
+| Notes & Tasks | *"Remind me in Reminders to call mom tomorrow at 9am"* · *"Create a note in Notes called Groceries"* |
+| Files & PDFs | *"Show me a plan to organize my Downloads folder, don't move anything"* · *"Read the PDF called resume"* |
+| Music & System | *"What song is playing on Spotify?"* · *"Set volume to 20%"* · *"Turn off Wi-Fi"* |
+| Shortcuts  | *"Run the shortcut named Good Morning"*                                   |
 
-| Area      | Example                                                                   | Result                                                            |
-| :-------- | :------------------------------------------------------------------------ | :---------------------------------------------------------------- |
-| Screen    | "What is open on my Safari right now?"                                    | Reads the active page and open tabs.                              |
-| Web       | "Search up cats on Safari"                                                | Opens the results in Safari.                                      |
-| Mail      | "How many unread emails do I have?"                                       | Reads the unread count.                                           |
-| Mail      | "Draft an email to sam@example.com with the subject Friday"               | Opens an unsent draft for review.                                 |
-| Calendar  | "Check my Calendar for a free 30 minute slot tomorrow"                    | Finds the first open slot.                                        |
-| Calendar  | "Schedule a meeting called Project Sync tomorrow at 3pm"                  | Creates a one-hour event.                                         |
-| Reminders | "Remind me in Reminders to call mom tomorrow at 9am"                      | Adds a reminder with a due time.                                  |
-| Notes     | "Create a note in Notes called Groceries with milk and eggs"              | Creates the note.                                                 |
-| Files     | "Show me a plan to organize my Downloads folder, but don't move anything" | Proposes moves without touching files.                            |
-| Contacts  | "What is Sam's email in Contacts?"                                        | Reads the address.                                                |
-| Music     | "What song is playing on Spotify?"                                        | Reads the current track; also pause, next and previous.           |
-| System    | "Set my Mac's volume to 20 percent"                                       | Sets the volume; also mute, Wi-Fi, clipboard and System Settings. |
-| Shortcuts | "Run the shortcut named Good Morning"                                     | Runs that Shortcut.                                               |
-| Documents | "Read the PDF called resume"                                              | Extracts and summarizes the text.                                 |
+*Tip:* With a 2B model, naming the app (*"in Reminders"*) and using exact titles/times (*"12pm"*) improves reliability.
 
-With a 2B-parameter model it helps to name the app ("in Reminders"), use exact titles for notes and Shortcuts, and say "12pm" rather than "noon".
+## Architecture & safety
 
-## Safety and privacy
+```text
+LokiOrb (SwiftUI)  ── 127.0.0.1:9820 + Keychain Bearer ──▶  Orchestration Server (Python)
+  orb, hotkeys, mic, TTS                                      LangGraph: plan → skill → route →
+  Settings > Models (Local File / Ollama)                      observe → reason → act → reflect
+  Double-Esc kill switch & input takeover                     llama.cpp / MLX / Ollama (loopback)
+  optional redacted ScreenCaptureKit                          Moonshine STT · Kokoro / macOS TTS
+```
 
-- **Background mode** (`LOKI_EXECUTION_MODE=background`, the default) uses Accessibility actions and per-process keyboard events, so your real pointer and active window are untouched.
-- **Drive mode** (`LOKI_EXECUTION_MODE=drive`) uses real input events, refuses to click a target that another window covers, and stops when it detects you moving the pointer or typing.
-- **Kill switch:** a listen-only event tap watches for Esc pressed twice within a second in every mode. It stops speech, releases held keys and buttons, and cancels the active run.
-- **SafetyGate** is deterministic and takes microseconds. It denies session chords such as `Ctrl+Cmd+Q` and destructive shell payloads, and asks before `Cmd+Q`/`Cmd+W`, multi-line typing, risky buttons (Send, Delete, Pay, Submit) and buttons inside destructive dialogs.
-- **Screen capture is opt-in** (`LOKI_VISION_FALLBACK=1`). Password fields are blacked out before a frame leaves the app, and capture fails closed if redaction is not possible.
-- **Credentials** such as website logins are kept in the macOS Keychain.
+- **Local-only API:** Rejects non-loopback hosts and browser `Origin` headers; requires a bearer token stored in your login Keychain.
+- **SafetyGate:** Deterministically blocks session-ending chords (`Ctrl+Cmd+Q`) and destructive shell payloads, and confirms `Cmd+Q`/`Cmd+W`, multi-line typing, and risky actions (Send, Delete, Pay, Submit).
+- **Vision fallback (`LOKI_VISION_FALLBACK=1`):** Opt-in; password fields are blacked out before frames leave the app, failing closed if redaction isn't possible.
 
-Some skills, such as sending mail or messages, run as soon as they are matched. Test with your own address first. Details and the reporting process are in [SECURITY.md](SECURITY.md).
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [SECURITY.md](SECURITY.md) for full details.
 
 ## Memory and performance
 
-Measured on an Apple M4 Mac with 16 GB of RAM (details, commands and caveats in [BENCHMARKS.md](BENCHMARKS.md)). Acceptance on a real 8 GB Mac is still pending.
+Measured on an Apple M4 Mac (16 GB RAM, `8gb` profile forced — see [BENCHMARKS.md](BENCHMARKS.md) for reproduction steps; real 8 GB Mac acceptance pending):
 
-| Measurement                                                      | Result                                                    |
-| :--------------------------------------------------------------- | :-------------------------------------------------------- |
-| Server plus LokiOrb, idle with the LLM loaded (`phys_footprint`) | 535 MB. The 3.1 GB GGUF is memory-mapped and not counted. |
-| Pipeline run: peak `phys_footprint` / peak RSS                   | 2.2 GB / 4.8 GB                                           |
-| Chat request, median / p95                                       | 1.29 s / 1.33 s                                           |
-| Read-only skill (Mail unread count), median                      | 0.18 s                                                    |
-| Instant command, no model call, median                           | 0.10 s                                                    |
+| Metric                                                           | Measured                  |
+| :--------------------------------------------------------------- | :------------------------ |
+| Server + LokiOrb idle with LLM loaded (`phys_footprint`)         | **535 MB** (+ 3.1 GB mmap GGUF) |
+| Pipeline run peak (`phys_footprint` / RSS)                       | **2.2 GB** / **4.8 GB**   |
+| Chat request (median / p95)                                      | **1.29 s** / **1.33 s**   |
+| Read-only skill / instant command (median)                       | **0.18 s** / **0.10 s**   |
 
-The 8 GB target is a combined peak `phys_footprint` of 4.5 GB or less. The 8 GB profile (`LOKI_MEMORY_PROFILE=8gb`, picked automatically on Macs with 8 GB or less) turns off mlock, the prompt cache, vision, LLMLingua and the torch embedding backend. On the test machine it kept the LLM process at 313 MB after ten calls (2.75 GB with the old defaults) and cut the embedding model from 1.5 GB to 335 MB.
+| Model                                     | Role                         | Runtime                                 |
+| :---------------------------------------- | :--------------------------- | :-------------------------------------- |
+| Gemma 4 E2B (`Q4_K_M`, optional `mmproj`) | Planning, routing, UI, vision | `llama.cpp` (default), `MLX`, or `Ollama` |
+| Moonshine Tiny & Small Streaming          | Speech-to-text               | ONNX on CPU                             |
+| EmbeddingGemma-300M (optional)            | UI ranking & local retrieval | `llama.cpp` GGUF or sentence-transformers |
+| Kokoro-82M (opt-in) / macOS `say`         | Speech synthesis             | MLX / native macOS                      |
 
-Resident models:
-
-| Model                                          | Role                                           | Runtime                                 |
-| :--------------------------------------------- | :--------------------------------------------- | :-------------------------------------- |
-| Gemma 4 E2B (`Q4_K_M`, optional `mmproj`)      | Planning, routing, UI actions, optional vision | llama.cpp on Metal                      |
-| Moonshine Tiny and Small Streaming             | Draft and verifier speech-to-text              | ONNX on CPU                             |
-| EmbeddingGemma-300M                            | UI element ranking and local retrieval         | llama.cpp GGUF or sentence-transformers |
-| Kokoro-82M (opt-in, `LOKI_TTS_BACKEND=kokoro`) | Speech synthesis                               | MLX                                     |
-
-### loki-runtime (optional)
-
-`runtime/` contains a small Rust daemon that supervises the server and reacts to the Mac's state instead of relying only on the startup memory profile.
-
-- It restarts the server with backoff if it crashes or stops answering `/health`.
-- It watches macOS memory pressure, thermal state and idle time, and asks the server to unload models (`POST /runtime/evict`) or throttle (`POST /runtime/throttle`).
-- With `LOKI_INFER_MODE=sidecar` it also runs the LLM and the embedding model as separate `llama-server` processes behind a Unix socket (`~/.loki/run/infer.sock`, mode `0600`). Idle workers exit and return all of their memory to the OS, and a model crash cannot take the server down. This needs llama.cpp installed (`brew install llama.cpp`) or `LOKI_LLAMA_SERVER_PATH`.
-
-`make dev` uses it automatically when Rust is installed and otherwise falls back to running the server directly. Run `make runtime` to start it on its own, or `./runtime/target/release/loki-runtime status` to inspect it. The default inference mode stays `inprocess`.
+**Optional `loki-runtime` (`runtime/`):** When Rust is installed, `make dev` automatically runs a lightweight supervisor that restarts the server on crash, evicts idle/pressured models (`POST /runtime/evict`), and supports isolated `llama-server` sidecar workers (`LOKI_INFER_MODE=sidecar`).
 
 ## Configuration
 
-Settings live in `.env` at the repository root; copy `.env.example` to start. The most useful ones:
+Copy `.env.example` to `.env` (written automatically by `make quickstart`). Most model settings can also be changed live in **Settings → Models**.
 
-| Variable                                   | Default                       | Purpose                                                                                                                                        |
-| :----------------------------------------- | :---------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LOKI_MODEL_PATH`, `LOKI_MMPROJ_PATH`      | set by `make quickstart`      | Local GGUF model and multimodal projector.                                                                                                     |
-| `LOKI_EXECUTION_MODE`                      | `background`                  | `background` or `drive`.                                                                                                                       |
-| `LOKI_SAFETY_CONFIRMATIONS`                | `1`                           | Ask before irreversible UI actions. `0` keeps only the hard denies and `Cmd+Q`/`Cmd+W` prompts.                                                |
-| `LOKI_VISION_FALLBACK`                     | `0`                           | Attach redacted screen frames when Accessibility trees are sparse.                                                                             |
-| `LOKI_OFFLINE_STRICT`                      | `0`                           | Enable the strict offline profile.                                                                                                             |
-| `LOKI_LLM_BACKEND`                         | `llamacpp`                    | `llamacpp` or `mlx`.                                                                                                                           |
-| `LOKI_TTS_BACKEND`                         | `system`                      | `system` (macOS `say`) or `kokoro`.                                                                                                            |
-| `LOKI_MEMORY_PROFILE`                      | `auto`                        | `auto`, `8gb` or `standard`.                                                                                                                   |
-| `LOKI_N_CTX`                               | `4096`                        | Context window for the language model.                                                                                                         |
-| `LOKI_MLOCK`                               | `1` (`0` on `8gb`)            | Pin model weights in RAM.                                                                                                                      |
-| `LOKI_PROMPT_CACHE_MB`                     | `0`                           | llama-cpp prompt cache. Each cached prompt also keeps a logits copy of up to about 512 MB, so leave it off unless you have measured a benefit. |
-| `LOKI_EMBED_GGUF_PATH`                     | set by `make embeddings-gguf` | EmbeddingGemma GGUF for dense ranking without torch.                                                                                           |
-| `LOKI_INFER_MODE`                          | `inprocess`                   | `sidecar` runs llama.cpp in `loki-runtime` workers.                                                                                            |
-| `LOKI_EMBED_IDLE_S`, `LOKI_TTS_IDLE_S`     | `180`, `300` on `8gb`         | Idle seconds before `loki-runtime` unloads a model. `0` disables.                                                                              |
-| `LOKI_MEM_WARN_MB`, `LOKI_MEM_CRITICAL_MB` | `3800`, `4300` on `8gb`       | Footprint thresholds at which `loki-runtime` unloads models.                                                                                   |
+| Variable                                         | Default          | Purpose                                                               |
+| :----------------------------------------------- | :--------------- | :-------------------------------------------------------------------- |
+| `LOKI_LLM_BACKEND`                               | `llamacpp`       | `llamacpp`, `mlx`, or `ollama`.                                       |
+| `LOKI_MODEL_PATH`, `LOKI_MMPROJ_PATH`            | set by quickstart | Local GGUF model and optional vision projector.                       |
+| `LOKI_OLLAMA_HOST`, `LOKI_OLLAMA_MODEL`          | `127.0.0.1:11434` | Local Ollama endpoint and model tag (when using `ollama` backend).    |
+| `LOKI_OLLAMA_KEEP_ALIVE`                         | `5m`             | How long Ollama keeps weights in RAM (`0` unloads right after reply). |
+| `LOKI_EXECUTION_MODE`                            | `background`     | `background` (cursor untouched) or `drive` (real HID + takeover).     |
+| `LOKI_MEMORY_PROFILE`                            | `auto`           | `auto`, `8gb`, or `standard`.                                         |
+| `LOKI_TTS_BACKEND`                               | `system`         | `system` (macOS `say`) or `kokoro` (MLX).                             |
+| `LOKI_OFFLINE_STRICT`                            | `0`              | `1` enforces SHA-256 verified GGUF and blocks all network paths.      |
+| `LOKI_VISION_FALLBACK`, `LOKI_SAFETY_CONFIRMATIONS` | `0`, `1`      | Toggle redacted screen capture and irreversible-action prompts.       |
 
-If your `.env` was copied from an older `.env.example`, remove any `LOKI_MLOCK=1` and `LOKI_PROMPT_CACHE_MB=512` lines. Together they cause prompt-cache memory growth of about 250 MB per call.
+See [.env.example](.env.example) for advanced tuning (`LOKI_N_CTX`, `LOKI_MLOCK`, `LOKI_PROMPT_CACHE_MB`, `LOKI_INFER_MODE`, and `loki-runtime` thresholds).
 
 ## Development
 
@@ -175,42 +145,27 @@ If your `.env` was copied from an older `.env.example`, remove any `LOKI_MLOCK=1
 make test             # Python tests (pytest)
 make lint             # Ruff
 make build            # Swift: LokiOrb, LokiOrbCore, LokiOrbChecks
-make test-runtime     # Rust tests for loki-runtime (needs Rust)
-cd interface/loki-macos && swift run LokiOrbChecks   # Swift safety, geometry and arbiter checks
+make test-runtime     # Rust supervisor tests
+cd interface/loki-macos && swift run LokiOrbChecks
 ```
 
-`make help` lists every target. Other useful ones: `make server` (server only), `make interface` (app only), `make app` and `make open-app` (build `Loki.app`; `LOKI_BUNDLE_RUNTIME=1` also ships `loki-runtime` as a helper), `make verify` (check downloaded models against their manifests).
+Run `make help` for all targets (`make server`, `make interface`, `make app`, `make open-app`, `make verify`).
 
 ```text
-orchestration/   Python server: LangGraph pipeline, skills, tools, models, tests
-interface/       macOS app (SwiftUI): LokiOrb, LokiOrbCore, LokiOrbChecks
-runtime/         Optional Rust supervisor and inference router
+orchestration/   Python server: LangGraph pipeline, skills, models, HTTP API, tests
+interface/       macOS SwiftUI app: LokiOrb, LokiOrbCore, LokiOrbChecks
+runtime/         Optional Rust memory-pressure supervisor & sidecar router
 ```
-
-Benchmark and probe scripts are in `orchestration/scripts/benchmarks/` and `orchestration/scripts/probes/`.
-
-## Known limitations
-
-- **macOS only.** The app, Accessibility engine, event posting and screen capture are Apple-specific.
-- **Small local model.** Long multi-step tasks in unfamiliar apps fail more often than with frontier cloud models. LOKI compensates by preferring deterministic skills, `.sdef` scripts and recorded macros.
-- **Custom-drawn interfaces.** Games and canvas-only apps expose little or nothing to Accessibility. They need `LOKI_VISION_FALLBACK=1` or `LOKI_OCR_FALLBACK=1`.
-- **Sidecar mode** does not yet support LoRA adapters, speculative decoding or multimodal requests.
 
 ## Documentation
 
-|                                                    |                                                      |
-| :------------------------------------------------- | :--------------------------------------------------- |
-| [ARCHITECTURE.md](ARCHITECTURE.md)                 | Request flow, module map, HTTP API, adding a skill   |
-| [DIAGRAMS.md](DIAGRAMS.md)                         | System diagrams                                      |
-| [BENCHMARKS.md](BENCHMARKS.md)                     | Measured memory and latency, with reproduction steps |
-| [ROADMAP.md](ROADMAP.md)                           | Planned work and the measurements that gate it       |
-| [orchestration/README.md](orchestration/README.md) | Models, inference settings, strict offline setup     |
-| [interface/README.md](interface/README.md)         | The macOS app                                        |
-| [SECURITY.md](SECURITY.md)                         | Threat model and vulnerability reporting             |
-| [CHANGELOG.md](CHANGELOG.md)                       | Release history                                      |
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Request flow, module map, HTTP API, adding a skill
+- [BENCHMARKS.md](BENCHMARKS.md) — Measured memory and latency with reproduction steps
+- [orchestration/README.md](orchestration/README.md) — Models, inference backends, strict offline setup
+- [interface/README.md](interface/README.md) — macOS SwiftUI app
+- [SECURITY.md](SECURITY.md) — Threat model and vulnerability reporting
+- [CHANGELOG.md](CHANGELOG.md) — Release history
 
 ## Contributing and license
 
-Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-LOKI is licensed under the [Apache License 2.0](LICENSE). Third-party components and model licenses are listed in [NOTICE](NOTICE). To cite LOKI, use [CITATION.cff](CITATION.cff); related work is in [REFERENCES.md](REFERENCES.md).
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Licensed under [Apache 2.0](LICENSE) — third-party notices in [NOTICE](NOTICE), citation in [CITATION.cff](CITATION.cff), references in [REFERENCES.md](REFERENCES.md).
