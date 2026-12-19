@@ -29,6 +29,7 @@ from src.server.config import (
     jobs_lock,
     set_thermal_level,
 )
+from src.server.job_store import evict_expired_jobs
 from src.server.pipeline import run_pipeline_async, stop_system_speech
 from src.server.readiness import readiness
 from src.server.screen_buffer import get_screen_buffer
@@ -127,6 +128,7 @@ def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: di
     job_id = str(uuid.uuid4())
     cancel_ev = threading.Event()
     _prune_old_jobs()
+    evict_expired_jobs()
     with jobs_lock:
         job_done_events[job_id] = threading.Event()
         job_cancel_events[job_id] = cancel_ev
@@ -137,6 +139,7 @@ def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: di
             "messages": messages,
             "question": None,
             "started_at": time.monotonic(),
+            "finished_at": None,
         }
 
     LOGGER.info("Accepted %s", label)

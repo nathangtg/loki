@@ -24,6 +24,7 @@ from src.graph.config import LLM_BACKEND, MODEL_PATH, MLX_MODEL_PATH
 from src.inference.config import log_memory_profile
 from src.server.config import LOGGER
 from src.server.handler import LokiHTTPServer
+from src.server.job_store import start_job_sweeper
 from src.server.local_auth import LocalAuthError, load_local_api_token
 from src.server.warmup import warmup
 
@@ -53,6 +54,7 @@ def main() -> int:
     LOGGER.info("POST /voice/session/<id>/cancel       — cancel a session")
 
     threading.Thread(target=warmup, daemon=True, name="loki-warmup").start()
+    start_job_sweeper()
 
     with server:
         server.serve_forever()

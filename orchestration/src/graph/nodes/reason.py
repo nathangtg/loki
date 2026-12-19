@@ -15,6 +15,7 @@ from src.graph.config import (
     LokiState,
 )
 from src.graph.grammars import extract_element_indices, grammar_for_step
+from src.graph.history import is_summary_entry, summarize_if_needed
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompt_utils import (
     compress_elements,
@@ -49,11 +50,17 @@ _ACTION_NUM_PREDICT = 512
 
 
 def _build_history_summary(history: list[HistoryEntry]) -> tuple[str, set[str]]:
+    summary_entries = [h for h in history if is_summary_entry(h)]
+    history = [h for h in history if not is_summary_entry(h)]
+
     history_lines = []
     for i, h in enumerate(history[-_HISTORY_WINDOW:]):
         res_short = str(h.get("result", ""))[:_HISTORY_RESULT_CHARS]
         history_lines.append(f"  {i+1}. {h.get('action')} {h.get('target', '')[:_HISTORY_TARGET_CHARS]} → {res_short}")
     history_block = "\n".join(history_lines) if history_lines else "  (none)"
+    if summary_entries:
+        earlier = str(summary_entries[0].get("result", "")).replace("\n", "; ")
+        history_block = f"  EARLIER: {earlier}\n{history_block}"
 
     failed_targets: set[str] = set()
     if len(history) >= _LOOP_REPEATS:
@@ -270,7 +277,8 @@ def reason_node(state: LokiState) -> dict[str, Any]:
     current_step = plan[plan_step] if plan and plan_step < len(plan) else ""
 
     history = state.get("history", [])
-    history_block, failed_targets = _build_history_summary(history)
+    summarized = summarize_if_needed(history)
+    history_block, failed_targets = _build_history_summary(summarized)
 
     cur_url = state.get("current_url", "")
     is_native = not bool(cur_url)
@@ -343,6 +351,8 @@ def reason_node(state: LokiState) -> dict[str, Any]:
         update: dict[str, Any] = {"next_action": decision, "done": is_done, "turn": turn + 1}
         if is_done:
             update["result"] = str(decision.get("summary") or decision.get("reason") or "")
+        if summarized is not history:
+            update["history"] = summarized
         return update
 
     except OfflinePolicyError as exc:

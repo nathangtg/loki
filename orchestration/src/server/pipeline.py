@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any, Callable
 
 from src.server.config import (
     LOGGER,
+    MAX_MESSAGES_PER_JOB,
+    MAX_STEPS_PER_JOB,
     get_system_tts_adapter,
     job_cancel_events,
     job_done_events,
@@ -14,6 +17,7 @@ from src.server.config import (
     job_progress,
     pipeline_lock,
 )
+from src.server.job_store import append_bounded
 from src.audio.tts.system import format_for_speech
 from src.graph.runner import run_graph
 
@@ -79,23 +83,27 @@ def run_pipeline_async(
         with jobs_lock:
             job = jobs.get(job_id)
             if job is not None:
-                job["steps"].append(
+                append_bounded(
+                    job["steps"],
                     {
                         "action": action,
                         "target": target[:80],
                         "result": result[:120],
-                    }
+                    },
+                    MAX_STEPS_PER_JOB,
                 )
 
     def _on_message(msg_type: str, content: str) -> None:
         with jobs_lock:
             job = jobs.get(job_id)
             if job is not None:
-                job["messages"].append(
+                append_bounded(
+                    job["messages"],
                     {
                         "type": msg_type,
                         "content": content,
-                    }
+                    },
+                    MAX_MESSAGES_PER_JOB,
                 )
                 job_progress.notify_all()
 
@@ -107,7 +115,7 @@ def run_pipeline_async(
             job = jobs.get(job_id)
             if job is not None:
                 job["question"] = question
-                job["messages"].append({"type": "question", "content": question})
+                append_bounded(job["messages"], {"type": "question", "content": question}, MAX_MESSAGES_PER_JOB)
                 job_progress.notify_all()
             done_ev = job_done_events.get(job_id)
             if done_ev is not None:
@@ -124,7 +132,7 @@ def run_pipeline_async(
             job = jobs.get(job_id)
             answer = job.get("answer", "") if job else ""
             if job and answer:
-                job["messages"].append({"type": "answer", "content": answer})
+                append_bounded(job["messages"], {"type": "answer", "content": answer}, MAX_MESSAGES_PER_JOB)
 
         job_events.pop(job_id, None)
         return answer
@@ -149,6 +157,7 @@ def run_pipeline_async(
                     result["message"] = result["spoken_message"]
             with jobs_lock:
                 jobs[job_id]["status"] = "done"
+                jobs[job_id]["finished_at"] = time.time()
                 jobs[job_id]["result"] = result
                 job_progress.notify_all()
                 done_ev = job_done_events.get(job_id)
@@ -162,6 +171,7 @@ def run_pipeline_async(
             LOGGER.exception("Pipeline failed")
             with jobs_lock:
                 jobs[job_id]["status"] = "error"
+                jobs[job_id]["finished_at"] = time.time()
                 jobs[job_id]["result"] = {"status": "error", "message": "Loki couldn't complete the command."}
                 job_progress.notify_all()
                 done_ev = job_done_events.get(job_id)

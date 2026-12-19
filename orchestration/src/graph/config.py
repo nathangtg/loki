@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from typing_extensions import TypedDict
@@ -28,6 +29,9 @@ from src.inference.config import (  # noqa: F401
 )
 
 MAX_TURNS = 25
+
+HISTORY_KEEP_RECENT = int(os.getenv("LOKI_HISTORY_KEEP_RECENT", "4"))
+HISTORY_SUMMARY_MAX_CHARS = int(os.getenv("LOKI_HISTORY_SUMMARY_MAX_CHARS", "600"))
 
 
 class Action(TypedDict, total=False):
