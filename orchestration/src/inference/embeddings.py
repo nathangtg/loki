@@ -24,8 +24,6 @@ _DOC_CACHE_MAX = 512
 
 
 class _OnnxEmbeddingBackend:
-    """Lightweight ONNX Runtime embedding backend (no PyTorch dependency)."""
-
     def __init__(self, model_dir: str) -> None:
         import onnxruntime as ort
         from tokenizers import Tokenizer
@@ -81,7 +79,7 @@ class _OnnxEmbeddingBackend:
 
 
 def _apply_mrl(vec: Any) -> Any:
-    """Truncate to _EMBED_DIM (Matryoshka Representation Learning) and L2-normalize."""
+    # Matryoshka Representation Learning: truncate to _EMBED_DIM, then L2-normalize.
     import numpy as np
 
     arr = np.asarray(vec, dtype=np.float32)

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import logging
-
 from src.agents.base_agent import BaseAgent
 from src.tools.browser_tools import (
     BrowserClickTool,
@@ -13,8 +11,6 @@ from src.tools.browser_tools import (
     BrowserTypeTool,
     BrowserWaitTool,
 )
-
-LOGGER = logging.getLogger(__name__)
 
 
 class BrowserAgent(BaseAgent):

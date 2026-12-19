@@ -193,13 +193,7 @@ def evaluate_action(
     element_snapshot: dict[str, Any] | None = None,
     confirm_enabled: bool | None = None,
 ) -> GateVerdict:
-    """Evaluate a graph UI action deterministically before execution.
-
-    Order of checks:
-    1. Hard deny (system session chords, destructive shell commands) — never bypassed.
-    2. Close/quit chords (Cmd+Q / Cmd+W) — always ask even if confirmations are off.
-    3. Multi-line typing and risky click targets / destructive dialogs — ask when confirmations are on.
-    """
+    # Close/quit chords are always confirmed, even when confirmations are off.
     use_confirm = confirmations_enabled() if confirm_enabled is None else confirm_enabled
 
     if action == "key_combo":

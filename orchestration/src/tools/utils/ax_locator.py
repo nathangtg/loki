@@ -82,8 +82,6 @@ class AXNode:
         return ""
 
     def transient_layer(self) -> tuple[str, str]:
-        """Return (layer_name, dialog_text) if this node sits inside an open menu,
-        popover, sheet, or dialog; otherwise ("", "")."""
         curr: AXNode | None = self
         hops = 0
         layer = ""
@@ -757,11 +755,6 @@ def snapshot(pid: int | None = None) -> list[dict[str, Any]]:
 
 
 def verify_ax_node_fresh(node: AXNode, *, tolerance_pt: float = 2.0) -> str | None:
-    """Re-read live AX attributes of a cached node before acting on it.
-
-    Returns a short staleness reason string if the element disappeared, became
-    disabled, changed role, or moved beyond ``tolerance_pt`` points; else None.
-    """
     ref = node._ax_ref
     if ref is None:
         return None

@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import enum
-import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
-LOGGER = logging.getLogger("loki.stt_artifacts")
 
 class MoonshineVariant(enum.Enum):
     SMALL_STREAMING = "small_streaming"

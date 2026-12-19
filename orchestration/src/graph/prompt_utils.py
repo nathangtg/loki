@@ -129,7 +129,6 @@ def propose_speculative_click(
     min_score: float = 0.85,
     min_margin: float = 0.25,
 ) -> dict[str, str] | None:
-    """Propose a 0-LLM-call click action when a unique interactive element matches with high margin."""
     step = (current_step or "").strip()
     if not step or not elements_str.strip():
         return None
@@ -226,7 +225,7 @@ def narrow_elements_iterative(
     group_size: int = 15,
     use_fast_gate: bool = True,
 ) -> list[str]:
-    del group_size  # Kept for signature compatibility; flat ranking uses per-element _DOC_VEC_CACHE + RRF.
+    del group_size  # retained for caller compatibility
     return rank_elements(elements, current_step, goal, top_k=top_k, use_fast_gate=use_fast_gate)
 
 
