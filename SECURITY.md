@@ -1,6 +1,6 @@
 # Security Policy
 
-LOKI is a research prototype developed as an academic Final Year Project.
+LOKI is an actively developed open-source project that can operate desktop applications on your behalf.
 Security updates are provided on a best-effort basis.
 
 ## Reporting a Vulnerability

@@ -23,7 +23,7 @@ An on-device macOS assistant that operates your native apps by voice or text usi
 
 LOKI pairs a native SwiftUI menu-bar app (`LokiOrb`) with a local Python orchestration server (`127.0.0.1:9820`, Keychain bearer auth) and an optional Rust memory-pressure supervisor (`loki-runtime`). Everything runs on your Mac: planning, speech-to-text, speech synthesis, and Accessibility-first app control.
 
-> Research prototype developed as a Final Year Project at Sunway University. Review [SECURITY.md](SECURITY.md) before using it with sensitive accounts.
+> LOKI operates desktop applications on your behalf. Review [SECURITY.md](SECURITY.md) before using it with sensitive accounts.
 
 ## Highlights
 

@@ -76,7 +76,7 @@ def _resolve_initial_backend(saved: dict[str, Any]) -> str:
         LOGGER.warning("Unknown LOKI_LLM_BACKEND=%r; using auto", raw)
 
     # Keep unit tests deterministic unless LOKI_LLM_BACKEND=auto is explicitly requested.
-    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("LOKI_LLM_BACKEND", "").strip().lower() != "auto":
+    if "pytest" in sys.modules and os.getenv("LOKI_LLM_BACKEND", "").strip().lower() != "auto":
         return "llamacpp"
 
     if not strict_offline():
