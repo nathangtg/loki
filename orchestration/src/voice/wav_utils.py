@@ -7,6 +7,8 @@ import wave
 from pathlib import Path
 from typing import BinaryIO, Union
 
+import numpy as np
+
 VOICE_SAMPLE_RATE_HZ = 16_000
 
 
@@ -22,32 +24,26 @@ def read_wav_as_16k_mono_f32(source: Union[str, Path, BinaryIO, bytes, bytearray
         raw = wav.readframes(n_frames)
 
     if sample_width == 2:
-        samples = struct.unpack(f"<{len(raw) // 2}h", raw)
-        floats = [s / 32768.0 for s in samples]
+        floats = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
     elif sample_width == 4:
-        samples = struct.unpack(f"<{len(raw) // 4}i", raw)
-        floats = [s / 2147483648.0 for s in samples]
+        floats = np.frombuffer(raw, dtype="<i4").astype(np.float32) / 2147483648.0
     elif sample_width == 1:
-        samples = struct.unpack(f"<{len(raw)}B", raw)
-        floats = [(s - 128) / 128.0 for s in samples]
+        floats = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     else:
         raise ValueError(f"Unsupported WAV sample width: {sample_width * 8}-bit")
 
     if n_channels > 1:
-        floats = [
-            sum(floats[i : i + n_channels]) / n_channels
-            for i in range(0, len(floats), n_channels)
-        ]
+        floats = floats.reshape(-1, n_channels).mean(axis=1)
 
-    if frame_rate != VOICE_SAMPLE_RATE_HZ and floats:
+    if frame_rate != VOICE_SAMPLE_RATE_HZ and floats.size:
         from scipy.signal import resample_poly
 
         divisor = math.gcd(frame_rate, VOICE_SAMPLE_RATE_HZ)
         floats = resample_poly(
             floats, VOICE_SAMPLE_RATE_HZ // divisor, frame_rate // divisor
-        ).tolist()
+        )
 
-    return floats
+    return floats.tolist()
 
 
 def write_pcm16_wav_bytes(samples: list[float], sample_rate: int) -> bytes:

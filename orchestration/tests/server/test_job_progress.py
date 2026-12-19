@@ -44,3 +44,32 @@ def test_cursor_poll_returns_progress_while_the_job_is_still_running(monkeypatch
         done = _request(port, token, "GET", f"{path}?after=1&wait_ms=2000")
         assert done["status"] == "done"
         assert done["result"]["message"] == "Fixture result"
+
+
+def test_prune_old_jobs_removes_stale_done_jobs(monkeypatch):
+    with handler.jobs_lock:
+        handler.jobs.clear()
+        handler.job_done_events.clear()
+        handler.job_cancel_events.clear()
+        handler.job_events.clear()
+        handler.jobs["stale"] = {"status": "done", "started_at": 0.0}
+        handler.jobs["fresh"] = {"status": "done", "started_at": 10_000.0}
+        handler.jobs["running"] = {"status": "running", "started_at": 0.0}
+        handler.job_done_events["stale"] = threading.Event()
+        handler.job_done_events["fresh"] = threading.Event()
+
+    monkeypatch.setattr(handler.time, "monotonic", lambda: 10_000.0)
+    try:
+        handler._prune_old_jobs()
+        with handler.jobs_lock:
+            assert "stale" not in handler.jobs
+            assert "fresh" in handler.jobs
+            assert "running" in handler.jobs
+            assert "stale" not in handler.job_done_events
+            assert "fresh" in handler.job_done_events
+    finally:
+        with handler.jobs_lock:
+            handler.jobs.clear()
+            handler.job_done_events.clear()
+            handler.job_cancel_events.clear()
+            handler.job_events.clear()
