@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import re
 from typing import Iterable, Optional
 
@@ -12,8 +11,6 @@ from src.inference.grammar import (  # noqa: F401
     grammar_cache_stats,
     load_grammar,
 )
-
-LOGGER = logging.getLogger(__name__)
 
 ACTION_GRAMMAR = (
     _COMMON
@@ -124,8 +121,6 @@ adjust-val  ::= "\"none\"" | "\"insert\"" | "\"replace\"" | "\"skip\""
 step-list   ::= string (ws "," ws string)*
 """
 )
-
-# Generic JSON grammar, compilation cache, and prefix fast-forwarding live in src.inference.grammar.
 
 SKILL_ROUTE_GRAMMAR = (
     _COMMON

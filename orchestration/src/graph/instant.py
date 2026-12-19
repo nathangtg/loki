@@ -76,7 +76,7 @@ def _focused_browser_pid() -> int | None:
 
 
 def execute_instant_action(decision: Action, *, cancelled: Callable[[], bool] | None = None) -> str:
-    """Called only after the graph's cancellation and SafetyGate checks."""
+    # Only call after the graph's cancellation and SafetyGate checks.
     if decision == _COMMANDS["open calculator"]:
         _open_calculator()
         return "Opened Calculator."

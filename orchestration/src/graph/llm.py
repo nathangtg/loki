@@ -1,5 +1,3 @@
-"""Compatibility re-export of ``src.inference.llm``."""
-
 from src.inference.llm import (  # noqa: F401
     LOGGER,
     _apply_chat_format,

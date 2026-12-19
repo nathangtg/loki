@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-import logging
-
 from src.graph.llm import call_llm
-
-LOGGER = logging.getLogger(__name__)
 
 
 class BaseAgent:

@@ -39,8 +39,6 @@ class ScreenFrame:
 
 
 class ScreenFrameBuffer:
-    """Thread-safe in-memory ring buffer of redacted screen frames pushed from LokiOrb."""
-
     def __init__(self, capacity: int = 16) -> None:
         self._lock = threading.Lock()
         self._frames: deque[ScreenFrame] = deque(maxlen=max(1, capacity))
@@ -89,7 +87,7 @@ class ScreenFrameBuffer:
         radius: int = 48,
         stale_ms: float = 1500.0,
     ) -> bool:
-        """Spatial stale-target check mirroring Swift FrameHistory.isStale."""
+        # Mirrors Swift FrameHistory.isStale.
         with self._lock:
             snapshot = list(self._frames)
         base = next((f for f in snapshot if f.seq == seq), None)
