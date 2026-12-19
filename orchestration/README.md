@@ -72,13 +72,17 @@ Each chunk is one 20 ms frame containing 480 mono little-endian `f32` samples at
 
 The fallback launches `/usr/bin/say` directly with an argument vector and writes response text to the child's standard input. It never invokes a shell, logs the text, or creates an audio file. Cancellation terminates only the `Popen` instance owned by the active generation, waits 250 ms, and kills that same child if it does not exit.
 
-## Speculative Decoding
+## Inference Settings
 
-Enabled by default via `LOKI_SPECULATIVE_MODE=prompt_lookup` — n-gram
-self-speculation with **no extra model required**, well-suited to LOKI's
-repetitive JSON action output. Set `LOKI_DRAFT_MODEL_PATH` +
-`LOKI_SPECULATIVE_MODE=draft_model` to use a classic draft model instead
-(e.g. Gemma 2B alongside a larger main model).
+llama.cpp reuses its live KV prefix and retains a 512 MB RAM snapshot cache for returning to older prompt prefixes. Keep `LOKI_PROMPT_CACHE_MB=512` for mixed workloads like the benchmark below. Set it to `0` to skip snapshots; llama.cpp can still reuse its current prefix. The MLX prefix-cache default is unchanged.
+
+`LOKI_SPECULATIVE_MODE=prompt_lookup` enables optional n-gram self-speculation without a second model. Ordinary decoding is the default unless `LOKI_DRAFT_MODEL_PATH` is set. A separate draft model requires standard mode; it remains disallowed in strict offline mode.
+
+If your existing `.env` still enables prompt lookup, try ordinary decoding without editing the file:
+
+```bash
+LOKI_SPECULATIVE_MODE=none make dev
+```
 
 ## Model Benchmarking (SLM specialization)
 
@@ -115,7 +119,7 @@ In the standard profile, `open Calculator`, `scroll up`, `scroll down`, `next ta
 
 ## Pipeline timing and benchmark
 
-The authenticated HTTP benchmark has two separate lanes. The first uses a simulated desktop, a synthetic WAV, and no models; it times submission, transcript availability, first feedback at the client, a simulated action with a verified postcondition, text reply, completion, and cancellation. Its `instant_calculator` case exercises the real instant route and SafetyGate with only the macOS launch simulated, and verifies one dispatch and zero LLM calls. Use the standard profile with instant commands enabled for that case. The second lane uses actual verified local inference for a synthetic math question plus a read-only inventory check, without posting desktop input. Both retain failed runs and keep request/response content out of the report:
+The authenticated HTTP benchmark has two separate lanes. The first uses a simulated desktop, a synthetic WAV, and no models; it times submission, transcript availability, first feedback at the client, a simulated action with a verified postcondition, text reply, completion, and cancellation. Its `instant_calculator` case exercises the real instant route and SafetyGate with only the macOS launch simulated, and verifies one dispatch and zero LLM calls. Use the standard profile with instant commands enabled for that case. The second lane uses the installed local model for interleaved synthetic chat questions (math, conversion, factual recall, translation, and explanation) and a read-only inventory check. It verifies the expected answers and model call counts and never posts desktop input. Both retain failed runs and keep request/response content out of the report:
 
 ```bash
 cd orchestration
@@ -123,6 +127,17 @@ uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --http-fixture -
 uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --http-fixture --only instant_calculator --runs 31
 LOKI_OFFLINE_STRICT=1 uv run --offline --frozen python scripts/benchmarks/benchmark_pipeline.py --http-local --runs 31
 ```
+
+To compare ordinary decoding to prompt lookup, run this once with `none` and once with `prompt_lookup`, on the same Mac with the same model and context settings:
+
+```bash
+LOKI_OFFLINE_STRICT=1 LOKI_PROMPT_CACHE_MB=512 LOKI_SPECULATIVE_MODE=none \
+  uv run --offline --frozen python scripts/benchmarks/benchmark_pipeline.py --http-local --runs 7
+```
+
+The first round warms up the model and is excluded. Compare answer checks, `completion_ms` and `llm_ms`; the engine can count speculative batches under prefill, so its prefill and decode counters are not directly comparable across modes. These cases don't measure microphone or desktop latency.
+
+On an Apple M4 with 16 GB RAM, using Gemma 4 E2B Q4 with an 8,192-token context, median HTTP reply times across the five chat cases ranged from 3.55 to 5.42 s with prompt lookup, and from 0.46 to 1.72 s with ordinary decoding. Both modes passed all 15 measured chat checks (three per case) and all 12 separate structured-action checks. The structured checks validate model output without executing it; this is not a benchmark of real desktop automation or other model configurations.
 
 `--out` saves raw timings and p50/p95. The first run per scenario is printed in the raw report and excluded from percentiles; the first model-backed sample includes model initialization. These are headless HTTP timings, not microphone endpointing, audible speech, SwiftUI rendering, or real OS input latency.
 

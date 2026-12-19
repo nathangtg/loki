@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.graph import instant, runner
-from src.inference.telemetry import last_run, summarize
+from src.inference.telemetry import RunTrace, last_run, summarize
 from src.knowledge.app_knowledge import AppKnowledge
 from src.runtime_policy import strict_offline
 from src.server import handler
@@ -30,6 +30,16 @@ _ANSWER = "The fixture is ready."
 _LOCAL_CASES = {
     "apps_list": "What apps do I have installed?",
     "chat_math": "What is the sum of 21 and 21? Give the numeric result.",
+    "chat_units": "How many minutes are in three hours? Give only the number.",
+    "chat_capital": "What is the capital of Japan? Give only the city name.",
+    "chat_translation": "Translate 'good morning' into Spanish. Give only the translation.",
+    "chat_explanation": "In one sentence, explain why the sky looks blue. Mention light scattering.",
+}
+_CHAT_EXPECTED = {
+    "chat_math": ("42", "the sum of 21 and 21 is 42", "21 plus 21 equals 42", "21 + 21 = 42"),
+    "chat_units": ("180",),
+    "chat_capital": ("tokyo",),
+    "chat_translation": ("buenos d\u00edas", "buenos dias"),
 }
 
 
@@ -231,31 +241,61 @@ def run_http_benchmark(runs: int, only: set[str] | None = None) -> dict:
     }
 
 
+def _verified_local_reply(case: str, reply: str, expected_app: str) -> bool:
+    if case == "apps_list":
+        return bool(expected_app and expected_app in reply)
+    normalized = reply.strip().casefold().rstrip(".!").strip()
+    if case == "chat_explanation":
+        return all(re.search(word, normalized) for word in (r"\bblue\b", r"\blight\b", r"\bscatter\w*\b")) and "." not in normalized
+    return normalized.removeprefix("the answer is ") in _CHAT_EXPECTED[case]
+
+
+def _add_inference_metrics(trace: RunTrace, marks: dict[str, float]) -> dict:
+    calls = trace.llm_calls
+    metrics = {"llm_calls": len(calls)}
+    if calls:
+        marks["llm_ms"] = sum(call.seconds for call in calls) * 1000
+        for name in ("prefill_ms", "decode_ms", "prompt_tokens", "completion_tokens", "evaluated_prompt_tokens"):
+            values = [getattr(call, name) for call in calls]
+            if all(value is not None for value in values):
+                if name.endswith("_ms"):
+                    marks[name] = sum(values)
+                else:
+                    metrics[name] = sum(values)
+    return metrics
+
+
 def _run_local_case(port: int, token: str, case: str, expected_app: str) -> dict:
-    body = json.dumps({"command": _LOCAL_CASES[case]}).encode()
+    goal = _LOCAL_CASES[case]
+    body = json.dumps({"command": goal}).encode()
     started = time.perf_counter()
     accepted = _request(port, token, "POST", "/assist", body, "application/json")
     marks = {"accepted_ms": (time.perf_counter() - started) * 1000}
+    cursor = 0
     while time.perf_counter() - started < 120:
-        job = _request(port, token, "GET", f"/result/{accepted['job_id']}?wait_ms={_POLL_WAIT_MS}")
+        job = _request(port, token, "GET", f"/result/{accepted['job_id']}?wait_ms={_POLL_WAIT_MS}&after={cursor}")
         elapsed = (time.perf_counter() - started) * 1000
         if job["messages"]:
             marks.setdefault("first_client_feedback_ms", elapsed)
+        cursor = len(job["messages"])
         if job["status"] != "running":
             result = job.get("result") or {}
             reply = result.get("message") or ""
             if reply:
                 marks["first_text_reply_ms"] = elapsed
             marks["completion_ms"] = elapsed
-            verified = bool(expected_app and expected_app in reply) if case == "apps_list" else bool(re.search(r"\b42\b", reply))
             trace = last_run()
+            metrics = _add_inference_metrics(trace, marks) if trace and trace.goal == goal else {"llm_calls": None}
             return {
                 "status": result.get("status", job["status"]),
-                "verified": verified and result.get("status") == "ok",
-                "llm_calls": len(trace.llm_calls) if trace else None,
+                "verified": (
+                    result.get("status") == "ok"
+                    and _verified_local_reply(case, reply, expected_app)
+                    and metrics["llm_calls"] == (0 if case == "apps_list" else 1)
+                ),
                 "clocks_ms": marks,
+                **metrics,
             }
-        time.sleep(_RESUBMIT_DELAY_S)
     return {"status": "timeout", "verified": False, "clocks_ms": marks}
 
 
@@ -266,29 +306,29 @@ def run_local_http_benchmark(runs: int, only: set[str] | None = None) -> dict:
         raise ValueError("Use at least two runs and select: " + ", ".join(_LOCAL_CASES))
 
     token = secrets.token_hex(32)
-    cases = {}
+    selected = [case for case in _LOCAL_CASES if not only or case in only]
+    raw = {case: [] for case in selected}
     started = time.perf_counter()
     with _serve(token) as port:
         _request(port, "", "GET", "/health")
         http_ready_ms = (time.perf_counter() - started) * 1000
-        apps = AppKnowledge().get_canonical_names()
-        for case in _LOCAL_CASES:
-            if only and case not in only:
-                continue
-            raw = []
-            for index in range(runs):
+        apps = AppKnowledge().get_canonical_names() if "apps_list" in selected else []
+        for index in range(runs):
+            for case in selected:
                 try:
                     run = _run_local_case(port, token, case, apps[0] if apps else "")
                 except (OSError, ValueError, RuntimeError, KeyError) as exc:
                     run = {"status": type(exc).__name__, "verified": False, "clocks_ms": {}}
-                raw.append({**run, "warmup_run": index == 0})
+                raw[case].append({**run, "warmup_run": index == 0})
                 if run["status"] == "timeout":
                     break
-            cases[case] = {"summary": _summarize(raw[1:]), "raw": raw}
+            else:
+                continue
+            break
     return {
         "lane": "real_offline_http_read_only",
-        "start_reference": "client submission; first sample includes initialization; no Orb rendering measured",
+        "start_reference": "client submission; scenarios interleaved; first round is warm-up; no Orb rendering measured",
         "audio_reply": "not measured",
         "http_ready_ms": http_ready_ms,
-        "cases": cases,
+        "cases": {case: {"summary": _summarize(rows[1:]), "raw": rows} for case, rows in raw.items()},
     }
