@@ -209,6 +209,7 @@ _NODE_ATTR_NAMES: tuple[str, ...] = (
 _AS_CACHE: tuple[Any, Any, Any, Any] | None = None
 _LAST_LOCATOR_CACHE: dict[str, Any] = {}
 _MANUAL_AX_PIDS: set[int] = set()
+_DEFAULT_NODE_BUDGET = 1500
 
 
 def enable_manual_accessibility(pid: int, settle_s: float = 0.06) -> bool:
@@ -399,6 +400,7 @@ def build_locator_tree(
     max_depth: int = 22,
     use_batch_ipc: bool = True,
     prune_menus: bool = True,
+    node_budget: int | None = _DEFAULT_NODE_BUDGET,
 ) -> AXNode | None:
     if platform.system() != "Darwin":
         return None
@@ -434,12 +436,14 @@ def build_locator_tree(
     if pid is not None and int(pid) not in _MANUAL_AX_PIDS:
         enable_manual_accessibility(int(pid))
 
+    remaining = None if node_budget is None else [max(0, node_budget)]
     root = _build_node(
         ax_app,
         depth=0,
         max_depth=max_depth,
         use_batch_ipc=use_batch_ipc,
         prune_menus=prune_menus,
+        remaining=remaining,
     )
     if root is None:
         return None
@@ -529,8 +533,11 @@ def _build_node(
     max_depth: int,
     use_batch_ipc: bool = True,
     prune_menus: bool = True,
+    remaining: list[int] | None = None,
 ) -> AXNode | None:
     if depth > max_depth:
+        return None
+    if remaining is not None and remaining[0] <= 0:
         return None
 
     if use_batch_ipc:
@@ -586,10 +593,13 @@ def _build_node(
         _ax_ref=element,
     )
 
+    if remaining is not None:
+        remaining[0] -= 1
+
     if prune_menus and role_str in ("AXMenuBarItem", "AXMenu") and not is_focused:
         return node
 
-    if children_raw:
+    if children_raw and (remaining is None or remaining[0] > 0):
         for child_ref in children_raw:
             child_node = _build_node(
                 child_ref,
@@ -597,6 +607,7 @@ def _build_node(
                 max_depth,
                 use_batch_ipc=use_batch_ipc,
                 prune_menus=prune_menus,
+                remaining=remaining,
             )
             if child_node is not None:
                 child_node.parent = node
