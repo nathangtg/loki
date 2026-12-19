@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- (2026-12-19) Torch removed from the default install: `misaki[en]` replaced with `misaki` plus pinned `espeakng-loader`, `num2words`, `phonemizer-fork` and `spacy`, and `sentence-transformers` + `llmlingua` moved to the optional `torch-extras` group. Run `make setup-full` to install the torch embedding backend and LLMLingua; `make setup` stays torch-free (~146 MB less Kokoro footprint, ~0.5 GB less disk).
 - (2026-12-19) llama-cpp prompt cache now defaults to `0` (off) instead of `512` MB; `.env.example` updated with mlock and prompt-cache guidance. This removes the ~250 MB per-call logits-copy growth measured in `BENCHMARKS.md`.
 - (2026-12-17) Hardened Accessibility observation and execution (`ax_locator.py`, `observe.py`, `macui_tools.py`): per-app `AXUIElementSetMessagingTimeout` (0.12s), `AXSecureTextField` value masking, transient-layer prioritization (`AXMenu`, `AXPopover`, `AXSheet`, `AXDialog`), pre-action `verify_ax_node_fresh` staleness checks, and `AXSelectedText` insertion with 200ms settling poll.
 - (2026-12-17) Refined SwiftUI design system (`LokiDesign.swift`, `ExpandedCardView.swift`, `BubbleView.swift`) to a neutral monochrome Liquid Glass aesthetic, removing purple/blue gradients.

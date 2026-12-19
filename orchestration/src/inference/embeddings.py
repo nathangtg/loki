@@ -169,7 +169,16 @@ def get_embedding_model():
                 "Dense embeddings on the 8 GB memory profile need the GGUF backend. Run `make embeddings-gguf`."
             )
         else:
-            from sentence_transformers import SentenceTransformer
+            try:
+                from sentence_transformers import SentenceTransformer
+            except ImportError as exc:
+                LOGGER.warning(
+                    "embeddings: sentence-transformers is not installed; the torch embedding backend "
+                    "needs the optional `torch-extras` group (run `make setup-full`)."
+                )
+                raise RuntimeError(
+                    "sentence-transformers backend unavailable; run `make setup-full` to install torch-extras."
+                ) from exc
 
             LOGGER.info("Loading embedding model %s (dim=%d) ...", _EMBED_MODEL, _EMBED_DIM)
             _embedding_model = SentenceTransformer(_EMBED_MODEL)
