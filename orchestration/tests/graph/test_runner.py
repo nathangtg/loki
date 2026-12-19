@@ -105,6 +105,69 @@ def test_compound_instant_like_goal_reaches_the_graph(monkeypatch):
     assert h.graph.invocations[0][0]["goal"] == goal
 
 
+@pytest.mark.parametrize("goal", [
+    "Can you click the first? Search suggestion the managed tabs in chrome",
+    "Click the first result in Chrome",
+    "Select the second search suggestion",
+    "Click the third search result in Chrome",
+])
+def test_ordinal_search_selection_does_not_run_a_macro_or_planner(monkeypatch, goal):
+    h = _Harness(monkeypatch)
+    h.macro = {"steps": [1]}
+
+    result = h.run(goal)
+
+    assert result["status"] == "error"
+    assert "I didn't click anything or open a tab." in result["message"]
+    assert h.macro_replays == []
+    assert h.graph.invocations == []
+
+
+@pytest.mark.parametrize(("goal", "expected"), [
+    ("Click the first result", 1),
+    ("Click the second result", 2),
+    ("Could you click the third search result in Safari?", 3),
+    ("Open the 2nd result", 2),
+    ("Click the 3rd result", 3),
+])
+def test_numbered_result_routes_to_safari_not_macro_or_planner(monkeypatch, goal, expected):
+    h = _Harness(monkeypatch)
+    h.macro = {"steps": [1]}
+    monkeypatch.setattr(runner_mod, "strict_offline", lambda: False)
+    seen = []
+
+    def select(position, *, authorize, cancelled):
+        assert not cancelled()
+        assert authorize("Manage tabs in Chrome") is None
+        seen.append(position)
+        return f"Opened result {position}."
+
+    monkeypatch.setattr(runner_mod, "select_safari_result", select)
+
+    assert h.run(goal) == {"status": "ok", "message": f"Opened result {expected}.", "turns": 0}
+    assert seen == [expected]
+    assert not h.macro_replays and not h.graph.invocations
+
+
+def test_numbered_result_is_blocked_in_strict_offline(monkeypatch):
+    h = _Harness(monkeypatch)
+    monkeypatch.setattr(runner_mod, "strict_offline", lambda: True)
+    monkeypatch.setattr(runner_mod, "select_safari_result", lambda *_, **kw: pytest.fail("Must not access Safari"))
+    assert h.run("Click the third result in Safari")["status"] == "error"
+    assert not h.graph.invocations
+
+
+@pytest.mark.parametrize("goal", [
+    "Search the web for Chrome managed tabs",
+    "Click the link titled Managed tabs in Chrome",
+    "Click the first link titled Search Results in Chrome",
+])
+def test_search_and_named_browser_click_still_reach_existing_route(monkeypatch, goal):
+    h = _Harness(monkeypatch)
+    assert h.run(goal)["status"] == "ok"
+    assert h.graph.invocations[0][0]["goal"] == goal
+
+
 def test_graph_gets_the_initial_state_and_recursion_limit(monkeypatch):
     h = _Harness(monkeypatch)
     h.run("open the portal")
