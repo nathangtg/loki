@@ -64,9 +64,11 @@ _INFO_QUESTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-_FIRST_SELECTION_RE = re.compile(
+_RESULT_POSITIONS = {"first": 1, "top": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3}
+_ORDINAL_SELECTION_RE = re.compile(
     r"^(?:(?:hey\s+)?loki[,\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
-    r"(?:click(?:\s+on)?|tap(?:\s+on)?|select|choose|pick|open)\s+(?:the\s+)?(?:first|top)\b",
+    r"(?:click(?:\s+on)?|tap(?:\s+on)?|select|choose|pick|open)\s+(?:the\s+)?"
+    rf"({'|'.join(_RESULT_POSITIONS)})\b",
     re.IGNORECASE,
 )
 _SEARCH_LIST_RE = re.compile(
@@ -82,15 +84,17 @@ _SAFARI_PAGE_RESULT_RE = re.compile(
 )
 
 
-def is_first_safari_page_result(goal: str) -> bool:
+def safari_result_position(goal: str) -> int | None:
     clean = " ".join(goal.split())
-    match = _FIRST_SELECTION_RE.match(clean)
-    return bool(match and _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end()))
+    match = _ORDINAL_SELECTION_RE.match(clean)
+    if match and _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end()):
+        return _RESULT_POSITIONS[match.group(1).lower()]
+    return None
 
 
 def is_ordinal_search_selection(goal: str) -> bool:
     clean = " ".join(goal.split())
-    match = _FIRST_SELECTION_RE.match(clean)
+    match = _ORDINAL_SELECTION_RE.match(clean)
     return bool(match and (_SEARCH_LIST_RE.match(clean, match.end())
                            or _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end())))
 
