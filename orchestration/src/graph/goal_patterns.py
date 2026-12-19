@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 
 _DIRECT_WEB_SEARCH_RE = re.compile(
@@ -63,6 +64,44 @@ _INFO_QUESTION_RE = re.compile(
     r"(?:tell\s+me|what|which|who|where|how\s+many|is\s+there|are\s+there|describe|read\s+out)\b",
     re.IGNORECASE,
 )
+
+_RESULT_POSITIONS = {"first": 1, "top": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3}
+_ORDINAL_SELECTION_RE = re.compile(
+    r"^(?:(?:hey\s+)?loki[,\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:click(?:\s+on)?|tap(?:\s+on)?|select|choose|pick|open)\s+(?:the\s+)?"
+    rf"({'|'.join(_RESULT_POSITIONS)})\b",
+    re.IGNORECASE,
+)
+_SEARCH_LIST_RE = re.compile(
+    r"\s*(?:[.!?,]\s*)?(?:visible\s+)?"
+    r"(?:(?:chrome\s+|google\s+)?search\s+(?:suggestions?|results?)\b"
+    r"|(?:suggestions?|results?|one)\s+(?:in|on)\s+(?:google\s+chrome|chrome|safari|(?:the\s+)?browser)\b)",
+    re.IGNORECASE,
+)
+_SAFARI_PAGE_RESULT_RE = re.compile(
+    r"\s+(?:(?:visible|regular|organic)\s+)?(?:(?:google\s+)?search\s+)?result"
+    r"(?:\s+(?:in\s+(?:safari|this\s+tab)|on\s+(?:this|the)\s+page))?(?:\s+please)?[.!?]*$",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class SearchSelection:
+    position: int
+    page_result: bool
+
+
+def match_search_selection(goal: str) -> SearchSelection | None:
+    clean = " ".join(goal.split())
+    match = _ORDINAL_SELECTION_RE.match(clean)
+    if match is None:
+        return None
+    position = _RESULT_POSITIONS[match.group(1).lower()]
+    if _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end()):
+        return SearchSelection(position, page_result=True)
+    if _SEARCH_LIST_RE.match(clean, match.end()):
+        return SearchSelection(position, page_result=False)
+    return None
 
 
 def is_safari_status_query(goal: str) -> bool:

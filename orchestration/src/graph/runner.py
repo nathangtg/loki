@@ -6,10 +6,11 @@ from typing import Any, Callable
 from src.graph import telemetry
 from src.graph.builder import build_loki_graph
 from src.graph.config import LokiState
+from src.graph.goal_patterns import match_search_selection
 from src.graph.instant import match_instant_command
-from src.graph.nodes.act import act_node
-from src.knowledge.app_knowledge import AppKnowledge
+from src.graph.nodes.act import act_node, check_safety_gate
 from src.graph.replay import extract_credentials_from_goal, replay_login, replay_native_macro
+from src.knowledge.app_knowledge import AppKnowledge
 from src.knowledge.playbook import (
     extract_domain,
     get_native_macro,
@@ -19,7 +20,8 @@ from src.knowledge.playbook import (
 )
 from src.knowledge.site_knowledge import SiteKnowledge
 from src.memory import SessionMemory
-from src.runtime_policy import strict_offline
+from src.runtime_policy import OFFLINE_BLOCKED, strict_offline
+from src.tools.utils.safari_results import SafariResultError, select_safari_result
 
 LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +53,22 @@ def _run(
         return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
 
     offline = strict_offline()
+    selection = match_search_selection(goal)
+    if selection is not None:
+        # An unsupported search surface must not fall through to a new search.
+        if not selection.page_result:
+            return {
+                "status": "error",
+                "message": (
+                    "I can't reliably identify the requested item in that search list. "
+                    "I didn't click anything or open a tab. If it's a link on the page, tell me its exact title."
+                ),
+                "turns": 0,
+            }
+        if offline:
+            return {"status": "error", "message": OFFLINE_BLOCKED, "turns": 0}
+        return _run_safari_selection(selection.position, ask_user, cancel_event)
+
     if not offline:
         instant = match_instant_command(goal)
         if instant is not None:
@@ -100,6 +118,25 @@ def _run(
         "message": final.get("result", ""),
         "turns": final.get("turn", 0),
     }
+
+
+def _run_safari_selection(
+    position: int, ask_user: Callable[..., Any] | None, cancel_event: Any
+) -> dict[str, Any]:
+    def cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    def authorize(title: str) -> str | None:
+        return check_safety_gate("click", {"action": "click", "target": title}, {"ask_user": ask_user})
+
+    with telemetry.stage("safari_result_selection"):
+        try:
+            message = select_safari_result(position, authorize=authorize, cancelled=cancelled)
+        except SafariResultError as exc:
+            if cancelled():
+                return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
+            return {"status": "error", "message": str(exc), "turns": 0}
+    return {"status": "ok", "message": message, "turns": 0}
 
 
 def _replay_known_macro(goal: str, on_step: Callable[..., Any] | None) -> str | None:
