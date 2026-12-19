@@ -6,6 +6,7 @@ from typing import Any, Callable
 from src.graph import telemetry
 from src.graph.builder import build_loki_graph
 from src.graph.config import LokiState
+from src.graph.goal_patterns import is_ordinal_search_selection
 from src.graph.instant import match_instant_command
 from src.graph.nodes.act import act_node
 from src.knowledge.app_knowledge import AppKnowledge
@@ -49,6 +50,18 @@ def _run(
 
     if cancel_event is not None and cancel_event.is_set():
         return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
+
+    # The current observers don't reliably establish the order of browser search lists.
+    # Don't reinterpret a request to pick an existing item as permission to start a new search.
+    if is_ordinal_search_selection(goal):
+        return {
+            "status": "error",
+            "message": (
+                "I can't reliably identify the first item in that search list. "
+                "I didn't click anything or open a tab. If it's a link on the page, tell me its exact title."
+            ),
+            "turns": 0,
+        }
 
     offline = strict_offline()
     if not offline:
