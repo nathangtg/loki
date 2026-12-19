@@ -12,6 +12,7 @@ struct MenuBarPopoverView: View {
     let onClose: () -> Void
 
     @StateObject private var draft = PopoverDraft()
+    @StateObject private var runtime = ServerCheckModel()
 
     private var recentSteps: [ChatMessage] {
         Array(controller.messages.filter { $0.role == .activity }.suffix(4))
@@ -53,7 +54,10 @@ struct MenuBarPopoverView: View {
                     .font(LokiDesign.Typography.body)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(LokiDesign.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(
+                        LokiDesign.Colors.surfaceRaised,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(LokiDesign.Colors.hairline, lineWidth: 1)
@@ -63,16 +67,18 @@ struct MenuBarPopoverView: View {
                 Button {
                     controller.toggleVoice()
                 } label: {
-                    Image(systemName: controller.phase == .listening ? "stop.circle.fill" : "mic.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(
-                            controller.phase == .listening
-                                ? LokiDesign.Palette.ember.color
-                                : LokiDesign.Colors.textPrimary
-                        )
-                        .frame(width: 30, height: 30)
-                        .background(LokiDesign.Colors.surfaceRaised, in: Circle())
-                        .overlay(Circle().stroke(LokiDesign.Colors.hairline, lineWidth: 1))
+                    Image(
+                        systemName: controller.phase == .listening ? "stop.circle.fill" : "mic.fill"
+                    )
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(
+                        controller.phase == .listening
+                            ? LokiDesign.Palette.ember.color
+                            : LokiDesign.Colors.textPrimary
+                    )
+                    .frame(width: 30, height: 30)
+                    .background(LokiDesign.Colors.surfaceRaised, in: Circle())
+                    .overlay(Circle().stroke(LokiDesign.Colors.hairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .help("Toggle voice (⌘⇧V)")
@@ -131,7 +137,16 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(LokiDesign.Colors.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(
+                    LokiDesign.Colors.surface,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+
+            if let summary = runtime.readiness?.runtimeSummary {
+                Text(summary)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(LokiDesign.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()
@@ -171,6 +186,7 @@ struct MenuBarPopoverView: View {
         }
         .padding(14)
         .frame(width: 340)
+        .onAppear { runtime.check() }
     }
 
     private func sendDraft() {

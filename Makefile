@@ -8,10 +8,13 @@ PORT ?= 9820
 LLM_REPO   ?= unsloth/gemma-4-E2B-it-GGUF
 LLM_FILES  ?= gemma-4-E2B-it-Q4_K_M.gguf mmproj-BF16.gguf
 
+RUNTIME_DIR := runtime
+RUNTIME_BIN := $(RUNTIME_DIR)/target/release/loki-runtime
+
 UV := uv run --frozen --project $(ORCH_DIR)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup setup-full quickstart login models llm tts stt embeddings embeddings-gguf verify test lint build server interface app app-stable open-app dev
+.PHONY: help setup setup-full quickstart login models llm tts stt embeddings embeddings-gguf verify test lint build build-runtime test-runtime runtime server interface app app-stable open-app dev
 
 help:
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -81,11 +84,27 @@ app-stable: ## Build Loki.app signed with a persistent local identity (keeps TCC
 open-app: app ## Build Loki.app and open it
 	open $(INTERFACE_DIR)/.build/Loki.app
 
-dev: ## Start the server, wait for /health, then run the macOS app
+build-runtime: ## Build the loki-runtime supervisor (needs Rust)
+	cd $(RUNTIME_DIR) && cargo build --release
+
+test-runtime: ## Run the loki-runtime tests (needs Rust)
+	cd $(RUNTIME_DIR) && cargo test
+
+runtime: build-runtime ## Run loki-runtime, which supervises the server (PORT=9820; LOKI_INFER_MODE=sidecar for workers)
+	LOKI_PORT=$(PORT) $(RUNTIME_BIN) serve
+
+dev: ## Start the server (under loki-runtime when Rust is installed), wait for /health, then run the macOS app
 	@set -e; \
-	(cd $(ORCH_DIR) && exec uv run --frozen python server.py --port $(PORT)) & \
-	pid=$$!; \
-	trap 'pkill -P $$pid 2>/dev/null || true; kill $$pid 2>/dev/null || true' EXIT INT TERM; \
+	if command -v cargo >/dev/null 2>&1; then \
+		$(MAKE) --no-print-directory build-runtime; \
+		LOKI_PORT=$(PORT) $(RUNTIME_BIN) serve & \
+		pid=$$!; supervised=1; \
+	else \
+		echo "cargo not found: starting the server without loki-runtime (no memory-pressure supervision)"; \
+		(cd $(ORCH_DIR) && exec uv run --frozen python server.py --port $(PORT)) & \
+		pid=$$!; supervised=0; \
+	fi; \
+	trap 'if [ "$$supervised" = 1 ]; then kill $$pid 2>/dev/null || true; wait $$pid 2>/dev/null || true; else pkill -P $$pid 2>/dev/null || true; kill $$pid 2>/dev/null || true; fi' EXIT INT TERM; \
 	echo "Waiting for http://$(HOST):$(PORT)/health ..."; \
 	for i in $$(seq 1 120); do \
 		curl -sf http://$(HOST):$(PORT)/health >/dev/null && break; \

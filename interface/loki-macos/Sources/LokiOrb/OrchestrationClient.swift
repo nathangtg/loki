@@ -23,11 +23,40 @@ struct ServerReadiness: Decodable {
     /// "8gb" or "standard"; older servers omit it.
     let memoryProfile: String?
     let components: [String: Component]
+    /// Which models are resident (`llm`, `embeddings`, `tts`, `stt`); older servers omit it.
+    let loadedModels: [String: Bool]?
+    /// Physical footprint of the server process in MB; nil off macOS or on older servers.
+    let physFootprintMb: Double?
+    /// Last thermal level pushed by the runtime supervisor.
+    let thermalLevel: String?
 
     enum CodingKeys: String, CodingKey {
         case profile
         case memoryProfile = "memory_profile"
         case components
+        case loadedModels = "loaded_models"
+        case physFootprintMb = "phys_footprint_mb"
+        case thermalLevel = "thermal_level"
+    }
+
+    private static let modelTitles = [
+        ("llm", "Language model"),
+        ("embeddings", "Search"),
+        ("stt", "Speech recognition"),
+        ("tts", "Voice"),
+    ]
+
+    /// One line for the UI, e.g. "Server memory 312 MB · Resident: Language model · Thermal: nominal".
+    /// Nil when the server reports none of these fields.
+    var runtimeSummary: String? {
+        var parts: [String] = []
+        if let mb = physFootprintMb { parts.append("Server memory \(Int(mb.rounded())) MB") }
+        if let loaded = loadedModels {
+            let names = Self.modelTitles.filter { loaded[$0.0] == true }.map(\.1)
+            parts.append("Resident: " + (names.isEmpty ? "none" : names.joined(separator: ", ")))
+        }
+        if let thermal = thermalLevel { parts.append("Thermal: \(thermal)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -115,7 +144,9 @@ private final class LocalAPICredential: @unchecked Sendable {
 
     private func load() throws -> String {
         if let override = ProcessInfo.processInfo.environment["LOKI_API_TOKEN"] {
-            guard LocalAPIEndpoint.validToken(override) else { throw LocalAPIError.missingCredential }
+            guard LocalAPIEndpoint.validToken(override) else {
+                throw LocalAPIError.missingCredential
+            }
             return override
         }
 
@@ -126,7 +157,8 @@ private final class LocalAPICredential: @unchecked Sendable {
             .appendingPathComponent("Library/Keychains/login.keychain-db").path
         process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         process.arguments = [
-            "find-generic-password", "-s", "com.loki.assistant.local-api", "-a", "orchestration", "-w", keychain,
+            "find-generic-password", "-s", "com.loki.assistant.local-api", "-a", "orchestration",
+            "-w", keychain,
         ]
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -142,7 +174,8 @@ private final class LocalAPICredential: @unchecked Sendable {
             throw LocalAPIError.missingCredential
         }
         guard process.terminationStatus == 0,
-            var token = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+            var token = String(
+                data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
         else { throw LocalAPIError.missingCredential }
         if token.hasSuffix("\n") { token.removeLast() }
         guard LocalAPIEndpoint.validToken(token) else { throw LocalAPIError.missingCredential }
@@ -153,25 +186,32 @@ private final class LocalAPICredential: @unchecked Sendable {
 final class OrchestrationClient {
     private let endpoint: LocalAPIEndpoint?
     private let session = URLSession(
-        configuration: LocalAPITransport.configuration(), delegate: LocalAPITransport(), delegateQueue: nil
+        configuration: LocalAPITransport.configuration(), delegate: LocalAPITransport(),
+        delegateQueue: nil
     )
 
     var baseURLString: String { endpoint?.url.absoluteString ?? "Invalid local server address" }
 
     init() {
-        let baseStr = ProcessInfo.processInfo.environment["LOKI_ORCHESTRATION_BASE"] ?? "http://127.0.0.1:9820"
+        let baseStr =
+            ProcessInfo.processInfo.environment["LOKI_ORCHESTRATION_BASE"]
+            ?? "http://127.0.0.1:9820"
         endpoint = try? LocalAPIEndpoint(baseStr)
     }
 
     deinit { session.invalidateAndCancel() }
 
-    private func request(_ path: String, method: String, query: [URLQueryItem] = []) async throws -> URLRequest {
+    private func request(_ path: String, method: String, query: [URLQueryItem] = []) async throws
+        -> URLRequest
+    {
         guard let endpoint else { throw LocalAPIError.invalidEndpoint }
         let token = try await LocalAPICredential.shared.token()
         return try endpoint.authorizedRequest(path, method: method, token: token, query: query)
     }
 
-    private func send(_ request: URLRequest, accepting expectedStatus: Int? = nil) async throws -> Data {
+    private func send(_ request: URLRequest, accepting expectedStatus: Int? = nil) async throws
+        -> Data
+    {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 || http.statusCode == 403 { throw LocalAPIError.unauthorized }
@@ -200,7 +240,9 @@ final class OrchestrationClient {
         return try JSONDecoder().decode(AcceptedJobResponse.self, from: data)
     }
 
-    func pollResult(jobId: String, waitMs: Int = 400, after: Int = 0) async throws -> JobPollResponse {
+    func pollResult(jobId: String, waitMs: Int = 400, after: Int = 0) async throws
+        -> JobPollResponse
+    {
         let query = [
             URLQueryItem(name: "wait_ms", value: String(waitMs)),
             URLQueryItem(name: "after", value: String(after)),
@@ -319,7 +361,9 @@ extension OrchestrationClient: VoiceTransport {
         req.httpBody = pcm
         let response = try await send(req)
         let ack = try JSONDecoder().decode(VoiceAudioAck.self, from: response)
-        guard ack.accepted, ack.nextSequence == sequence + 1 else { throw VoiceStreamError.invalidResponse }
+        guard ack.accepted, ack.nextSequence == sequence + 1 else {
+            throw VoiceStreamError.invalidResponse
+        }
     }
 
     func pollVoiceEvents(sessionID: String, after: Int) async throws -> VoiceUpdate {
@@ -343,7 +387,8 @@ extension OrchestrationClient: VoiceTransport {
 
     func cancelVoiceSession(sessionID: String) async {
         guard let path = try? voicePath(sessionID, "cancel"),
-            var req = try? await request(path, method: "POST") else { return }
+            var req = try? await request(path, method: "POST")
+        else { return }
         req.timeoutInterval = 2
         _ = try? await send(req)
     }

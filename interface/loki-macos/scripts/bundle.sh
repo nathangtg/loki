@@ -6,6 +6,8 @@
 #   SWIFT_BUILD_FLAGS  extra flags for `swift build` (for example --disable-sandbox in a
 #                      restricted environment). Empty by default.
 #   CODESIGN_IDENTITY  signing identity; "-" (ad hoc) by default. No Developer ID is needed.
+#   LOKI_BUNDLE_RUNTIME  set to 1 to build runtime/ (needs Rust) and ship loki-runtime in
+#                      Contents/Helpers. It is not started by the app yet. Off by default.
 set -euo pipefail
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +28,14 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/LokiOrb" "$APP/Contents/MacOS/LokiOrb"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+HELPER="$APP/Contents/Helpers/loki-runtime"
+if [ "${LOKI_BUNDLE_RUNTIME:-0}" = "1" ]; then
+    RUNTIME_MANIFEST="$PKG_DIR/../../runtime/Cargo.toml"
+    cargo build --release --manifest-path "$RUNTIME_MANIFEST"
+    mkdir -p "$APP/Contents/Helpers"
+    cp "$(dirname "$RUNTIME_MANIFEST")/target/release/loki-runtime" "$HELPER"
+fi
+
 # The icon is drawn by the app itself (the same renderer as the live bubble), then packed.
 "$APP/Contents/MacOS/LokiOrb" --export-icon "$ICONSET"
 iconutil --convert icns "$ICONSET" --output "$APP/Contents/Resources/AppIcon.icns"
@@ -36,10 +46,17 @@ if BUILD_NUMBER="$(git -C "$PKG_DIR" rev-list --count HEAD 2>/dev/null)" && [ -n
 fi
 
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
-if [ -n "${CODESIGN_KEYCHAIN:-}" ]; then
-    codesign --force --deep --keychain "$CODESIGN_KEYCHAIN" --sign "$IDENTITY" "$APP"
-else
-    codesign --force --deep --sign "$IDENTITY" "$APP"
+sign() {
+    if [ -n "${CODESIGN_KEYCHAIN:-}" ]; then
+        codesign --force --keychain "$CODESIGN_KEYCHAIN" --sign "$IDENTITY" "$@"
+    else
+        codesign --force --sign "$IDENTITY" "$@"
+    fi
+}
+# The helper is signed first so the bundle seal covers an already-signed executable.
+if [ -f "$HELPER" ]; then
+    sign "$HELPER"
 fi
+sign --deep "$APP"
 
 echo "$APP"

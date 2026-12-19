@@ -14,7 +14,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use worker::{EvictResult, Kind, Lease, SpawnEnv, Worker, WorkerError, WorkerSpec};
+use worker::{Kind, Lease, SpawnEnv, Worker, WorkerError, WorkerSpec};
 
 const FALLBACK_BINARY: &str = "/opt/homebrew/bin/llama-server";
 

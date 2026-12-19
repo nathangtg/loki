@@ -26,12 +26,16 @@ final class ServerCheckModel: ObservableObject {
                     let label = result.profile == "strict_offline" ? "Strict offline" : "Text ready"
                     state = .ready(label)
                 } else {
-                    state = .notReady(result.components["text"]?.detail ?? "The text model is starting. Check again shortly.")
+                    state = .notReady(
+                        result.components["text"]?.detail
+                            ?? "The text model is starting. Check again shortly.")
                 }
                 readiness = result
             } catch {
                 readiness = nil
-                state = .notReady((error as? LocalAPIError)?.localizedDescription ?? "Could not check the local server.")
+                state = .notReady(
+                    (error as? LocalAPIError)?.localizedDescription
+                        ?? "Could not check the local server.")
             }
         }
     }
@@ -127,7 +131,9 @@ private struct GeneralSettingsTab: View {
                     }
                 }
                 Toggle("Confirm irreversible actions", isOn: $settings.safetyConfirmationsEnabled)
-                Toggle("Share screen frames on sparse UI (Vision fallback)", isOn: $settings.visionFallbackEnabled)
+                Toggle(
+                    "Share screen frames on sparse UI (Vision fallback)",
+                    isOn: $settings.visionFallbackEnabled)
             } header: {
                 Text("Automation & Safety")
             } footer: {
@@ -369,9 +375,14 @@ private struct AboutSettingsTab: View {
                     statusView
                 }
                 if check.readiness?.memoryProfile == "8gb" {
-                    Text("8 GB memory profile: screen frames (Vision fallback) are off to keep memory use low.")
-                        .font(.callout)
-                        .foregroundColor(.secondary)
+                    Text(
+                        "8 GB memory profile: screen frames (Vision fallback) are off to keep memory use low."
+                    )
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+                }
+                if let summary = check.readiness?.runtimeSummary {
+                    Text(summary).font(.callout).foregroundColor(.secondary)
                 }
                 if let components = check.readiness?.components {
                     ForEach(["voice_input", "voice_output", "accessibility"], id: \.self) { key in

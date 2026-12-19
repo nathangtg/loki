@@ -305,3 +305,30 @@ In a fresh process, install a `sys.meta_path` finder that raises `ModuleNotFound
 `importlib.metadata.entry_points` to drop entry points whose value starts with
 `spacy_curated_transformers`. Then construct `misaki.en.G2P(trf=False, british=False, fallback=None)` (or
 `KokoroStreamingAdapter`) and read `src.runtime_memory.phys_footprint()` before and after.
+
+## 2026-12-19: Merged fixes re-measured on `main` (`4e14a52`)
+
+Same machine. These values are cited in CP2 §4.2.6 (Table 4.3, Figure 4.5).
+
+**Accessibility walk, same-session comparison.** One process alternated the pre-fix position/size decoder
+(exception + regex) with the merged `AXValueGetValue` decoder, two rounds each. Values are the better
+round's median of eight warm walks. The Swift walker ran immediately after, on the same trees.
+
+| App (elements) | Before fix | `main` | Native Swift | `main` ÷ Swift |
+| :-- | --: | --: | --: | --: |
+| Finder (26) | 18.0 ms | 6.4 ms | 6.2 ms | 1.0× |
+| Safari (98) | 59.2 ms | 20.0 ms | 12.0 ms | 1.7× |
+| Microsoft Edge (157) | 59.7 ms | 21.9 ms | 12.8 ms | 1.7× |
+
+- Python's share of the walk on `main` is 38–48%, measured as time outside
+  `AXUIElementCopyMultipleAttributeValues`.
+- `verify_ax_node_fresh` takes 0.04–0.08 ms.
+- Absolute times are lower than in the earlier gate entry for every configuration, Swift included, so
+  machine load differed between sessions. Compare values within one table only.
+
+**MLX constraint mask on `main`.** Same replay as the earlier MLX entry: 0.11 ms total for the 10 steps,
+slowest step 0.03 ms. The vocabulary table takes 0.53 s to build once. The pre-fix value (964 ms) comes from
+the earlier session.
+
+**Regression on `main`.** 623 Python tests pass, Ruff is clean, `swift build` passes, and `LokiOrbChecks`
+reports 44 passing checks.

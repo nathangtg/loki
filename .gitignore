@@ -36,6 +36,9 @@ DerivedData/
 .env.*.local
 orchestration/.env
 
+# Rust runtime build output (Cargo.lock stays committed)
+/runtime/target/
+
 # Logs
 *.log
 

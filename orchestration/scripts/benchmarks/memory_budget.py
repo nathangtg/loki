@@ -6,6 +6,7 @@ or let the script drive it over the authenticated local API:
     uv run --frozen python scripts/benchmarks/memory_budget.py --watch 120 --out /tmp/mem.json
     uv run --frozen python scripts/benchmarks/memory_budget.py --drive --voice-wav cmd.wav --out /tmp/mem.json
 """
+
 from __future__ import annotations
 
 import argparse
@@ -48,6 +49,27 @@ def _server_pid() -> int | None:
     return None
 
 
+def _descendants(root: int) -> list[int]:
+    found: list[int] = []
+    queue = [root]
+    while queue and len(found) < 128:
+        out = subprocess.run(["pgrep", "-P", str(queue.pop())], capture_output=True, text=True).stdout.split()
+        children = [int(p) for p in out]
+        found.extend(children)
+        queue.extend(children)
+    return found
+
+
+def _worker_footprint(runtime_pid: int) -> int:
+    """Summed footprint of the llama-server workers loki-runtime currently supervises (0 when asleep)."""
+    total = 0
+    for pid in _descendants(runtime_pid):
+        comm = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout
+        if "llama-server" in comm:
+            total += phys_footprint(pid) or 0
+    return total
+
+
 def _vm_counters() -> dict[str, int]:
     out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
     counters: dict[str, int] = {}
@@ -59,10 +81,11 @@ def _vm_counters() -> dict[str, int]:
 
 
 class _Sampler(threading.Thread):
-    def __init__(self, pids: dict[str, int], interval: float) -> None:
+    def __init__(self, pids: dict[str, int], interval: float, worker_root: int | None = None) -> None:
         super().__init__(daemon=True)
         self.pids = pids
         self.interval = interval
+        self.worker_root = worker_root
         self.samples: list[dict[str, Any]] = []
         self._halt = threading.Event()
 
@@ -72,6 +95,8 @@ class _Sampler(threading.Thread):
             row: dict[str, Any] = {"t": round(time.monotonic() - start, 3)}
             for name, pid in self.pids.items():
                 row[name] = phys_footprint(pid)
+            if self.worker_root:
+                row["workers"] = _worker_footprint(self.worker_root)
             self.samples.append(row)
             self._halt.wait(self.interval)
 
@@ -85,10 +110,21 @@ class _Client:
         self.port = port
         self.token = token
 
-    def request(self, method: str, path: str, body: bytes | None = None, content_type: str = "application/json",
-                extra: dict[str, str] | None = None, timeout: float = 30) -> tuple[int, dict[str, Any]]:
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        content_type: str = "application/json",
+        extra: dict[str, str] | None = None,
+        timeout: float = 30,
+    ) -> tuple[int, dict[str, Any]]:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        headers = {"Host": f"127.0.0.1:{self.port}", "Authorization": f"Bearer {self.token}", "Content-Type": content_type}
+        headers = {
+            "Host": f"127.0.0.1:{self.port}",
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": content_type,
+        }
         headers.update(extra or {})
         try:
             conn.request(method, path, body=body, headers=headers)
@@ -126,8 +162,12 @@ def _run_voice(client: _Client, wav: Path, timeout_s: float) -> str:
     sid = data["session_id"]
     seq = 0
     for i in range(0, len(pcm), _PCM_PACKET_SAMPLES):
-        client.request("POST", f"/voice/session/{sid}/audio?seq={seq}&final=0",
-                       pcm[i:i + _PCM_PACKET_SAMPLES].tobytes(), "application/octet-stream")
+        client.request(
+            "POST",
+            f"/voice/session/{sid}/audio?seq={seq}&final=0",
+            pcm[i : i + _PCM_PACKET_SAMPLES].tobytes(),
+            "application/octet-stream",
+        )
         seq += 1
     client.request("POST", f"/voice/session/{sid}/audio?seq={seq}&final=1", b"", "application/octet-stream", timeout=60)
 
@@ -151,6 +191,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Combined phys_footprint budget check for LOKI")
     parser.add_argument("--server-pid", type=int, default=None)
     parser.add_argument("--orb-pid", type=int, default=None)
+    parser.add_argument(
+        "--runtime-pid",
+        type=int,
+        default=None,
+        help="loki-runtime pid; also counts the llama-server workers it supervises (auto-detected)",
+    )
     parser.add_argument("--port", type=int, default=9820)
     parser.add_argument("--interval", type=float, default=0.2, help="Sampling interval in seconds")
     parser.add_argument("--watch", type=float, default=0.0, help="Only sample for this many seconds")
@@ -169,6 +215,7 @@ def main() -> int:
     pids = {
         "server": args.server_pid or _server_pid(),
         "orb": args.orb_pid or _pgrep("-x", "LokiOrb"),
+        "runtime": args.runtime_pid or _pgrep("-x", "loki-runtime"),
     }
     pids = {k: v for k, v in pids.items() if v}
     if "server" not in pids:
@@ -177,7 +224,8 @@ def main() -> int:
         print("warning: LokiOrb not found; measuring the server only", file=sys.stderr)
 
     vm_before = _vm_counters()
-    sampler = _Sampler(pids, args.interval)
+    sampler = _Sampler(pids, args.interval, worker_root=pids.get("runtime"))
+    names = [*pids, *(["workers"] if "runtime" in pids else [])]
     sampler.start()
     outcomes: dict[str, str] = {}
     try:
@@ -201,7 +249,7 @@ def main() -> int:
         sampler.stop()
     vm_after = _vm_counters()
 
-    combined = [sum(row.get(n) or 0 for n in pids) for row in sampler.samples]
+    combined = [sum(row.get(n) or 0 for n in names) for row in sampler.samples]
     peak_idx = max(range(len(combined)), key=combined.__getitem__) if combined else None
     lifetime = {n: lifetime_max_phys_footprint(pid) for n, pid in pids.items()}
     report: dict[str, Any] = {
@@ -209,7 +257,7 @@ def main() -> int:
         "memory_profile": memory_profile(),
         "pids": pids,
         "outcomes": outcomes,
-        "peak_mb": {n: _mb(max((row.get(n) or 0) for row in sampler.samples)) for n in pids},
+        "peak_mb": {n: _mb(max((row.get(n) or 0) for row in sampler.samples)) for n in names},
         "combined_peak_mb": _mb(combined[peak_idx]) if peak_idx is not None else None,
         "combined_peak_at_s": sampler.samples[peak_idx]["t"] if peak_idx is not None else None,
         "lifetime_max_mb": {n: _mb(v) for n, v in lifetime.items()},
@@ -223,8 +271,10 @@ def main() -> int:
 
     print(f"profile={report['memory_profile']} ram={report['machine_ram_gb']} GB")
     print(f"peak per process (MB): {report['peak_mb']}")
-    print(f"combined peak: {report['combined_peak_mb']} MB at t={report['combined_peak_at_s']}s "
-          f"(budget {args.budget_mb:.0f} MB) -> {'OK' if within else 'OVER'}")
+    print(
+        f"combined peak: {report['combined_peak_mb']} MB at t={report['combined_peak_at_s']}s "
+        f"(budget {args.budget_mb:.0f} MB) -> {'OK' if within else 'OVER'}"
+    )
     print(f"lifetime max per process (MB): {report['lifetime_max_mb']} (sum {report['lifetime_max_sum_mb']})")
     print(f"vm_stat delta: {report['vm_delta']}")
     if args.out:
