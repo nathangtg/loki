@@ -10,6 +10,7 @@ from src.inference.config import (  # noqa: F401
     KV_CACHE_TYPE,
     LLM_BACKEND,
     LORA_ADAPTER_PATH,
+    MEMORY_PROFILE,
     MLX_MODEL_PATH,
     MMPROJ_PATH,
     MODEL_PATH,
