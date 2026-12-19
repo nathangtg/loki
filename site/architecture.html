@@ -1,0 +1,1651 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+        />
+        <title>LOKI Architecture &amp; Hardware Space Allocation</title>
+        <meta
+            name="description"
+            content="Animated Apple Silicon hardware floorplan, thread flow, and exact mathematical memory and latency model for LOKI."
+        />
+        <meta name="theme-color" content="#f4efe3" />
+        <link rel="icon" href="assets/loki.svg" type="image/svg+xml" />
+        <link
+            rel="preload"
+            href="fonts/source-serif-4-latin-400-normal.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link rel="stylesheet" href="css/site.css" />
+        <script src="js/theme-init.js"></script>
+        <script src="js/site.js" defer></script>
+        <script src="js/architecture.js" defer></script>
+    </head>
+    <body id="top">
+        <a class="skip" href="#main">Skip to the architecture</a>
+
+        <header class="wide masthead">
+            <a class="brand" href="index.html"
+                ><img
+                    src="assets/loki.svg"
+                    alt=""
+                    width="32"
+                    height="32"
+                /><span>LOKI</span></a
+            >
+            <nav aria-label="Site navigation">
+                <a href="index.html">Findings</a>
+                <a href="architecture.html" aria-current="page">Architecture</a>
+                <a href="install.html">Install</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                    >Benchmarks</a
+                >
+                <a href="https://github.com/nathangtg/loki">Source</a>
+                <button
+                    type="button"
+                    class="theme-toggle"
+                    data-theme-toggle
+                    aria-pressed="false"
+                    aria-label="Switch to dark mode"
+                >
+                    <svg
+                        class="icon-moon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <path
+                            d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"
+                        />
+                    </svg>
+                    <svg
+                        class="icon-sun"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <circle cx="12" cy="12" r="4.2" />
+                        <path
+                            d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"
+                        />
+                    </svg>
+                    <span data-theme-label>Dark</span>
+                </button>
+            </nav>
+        </header>
+
+        <nav class="toc" aria-label="Sections">
+            <ul class="wide">
+                <li><a href="#silicon">Silicon &amp; threads</a></li>
+                <li><a href="#allocator">Space allocator</a></li>
+                <li><a href="#kv-math">KV &amp; logits math</a></li>
+                <li><a href="#eviction">Eviction policy</a></li>
+                <li><a href="#latency-math">Latency equation</a></li>
+            </ul>
+            <span class="toc-progress" aria-hidden="true"></span>
+        </nav>
+
+        <main id="main">
+            <div class="wide hero hero-install">
+                <div class="hero-text">
+                    <div class="title-block">
+                        <h1>How LOKI shares an Apple Silicon Mac</h1>
+                        <p class="dateline">
+                            Processes, serialized inference locks, Unified
+                            Memory strata, and the exact equations governing the
+                            4.5&nbsp;GB budget, derived from
+                            <code>gemma-4-E2B-it-Q4_K_M.gguf</code>,
+                            <code>runtime_memory.py</code>, and
+                            <code>policy.rs</code>.
+                        </p>
+                    </div>
+                    <div class="hero-prose">
+                        <p class="lede">
+                            Running a language model, speech recognition,
+                            embeddings, and a desktop agent on one Mac is a
+                            resource-partitioning problem. On Apple Silicon, CPU
+                            and GPU share a single physical LPDDR pool, so every
+                            allocated buffer competes with macOS and the user’s
+                            own apps.
+                        </p>
+                        <p>
+                            The schematic below animates how LOKI schedules
+                            threads across CPU cores, Metal compute units, and
+                            Unified Memory; the sections that follow formalize
+                            the exact memory, eviction, and latency equations.
+                        </p>
+                    </div>
+                </div>
+
+                <aside class="hero-aside" aria-label="Architecture summary">
+                    <p class="hero-aside-title">
+                        Hardware &amp; model constants on this Mac
+                    </p>
+                    <dl class="hero-spec">
+                        <div>
+                            <dt>Idle combined footprint</dt>
+                            <dd>535&nbsp;MB</dd>
+                        </div>
+                        <div>
+                            <dt>8&nbsp;GB budget ceiling</dt>
+                            <dd>4,500&nbsp;MB</dd>
+                        </div>
+                        <div>
+                            <dt>Gemma 4 E2B weights (mmap)</dt>
+                            <dd>2.89&nbsp;GiB</dd>
+                        </div>
+                        <div>
+                            <dt>Hybrid attention blocks</dt>
+                            <dd>28 SWA + 7 Full</dd>
+                        </div>
+                        <div>
+                            <dt>KV cache (4,096 ctx, q8_0)</dt>
+                            <dd>37.2&nbsp;MiB</dd>
+                        </div>
+                        <div>
+                            <dt>Eviction thresholds (8&nbsp;GB)</dt>
+                            <dd>3.8 / 4.3&nbsp;GB</dd>
+                        </div>
+                    </dl>
+                    <p class="hero-aside-note">
+                        <strong>Measured vs. analytical:</strong> Process
+                        footprints and stage timings come from
+                        <a href="index.html">Findings</a>
+                        (<code>BENCHMARKS.md</code>, Apple M4 16&nbsp;GB).
+                        KV-cache geometry is read directly from the GGUF v3
+                        header of <code>gemma-4-E2B-it-Q4_K_M.gguf</code>.
+                    </p>
+                </aside>
+            </div>
+
+            <!-- Interactive Apple Silicon Floorplan ------------------------------------------- -->
+            <section class="wide" id="silicon">
+                <h2>Silicon floorplan &amp; thread execution</h2>
+
+                <div class="arch-stage" data-arch-stage>
+                    <div
+                        class="tabs arch-scenarios"
+                        role="tablist"
+                        aria-label="Execution scenarios"
+                    >
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected="true"
+                            data-scenario="idle"
+                        >
+                            Idle (535&nbsp;MB)
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected="false"
+                            tabindex="-1"
+                            data-scenario="fast"
+                        >
+                            Fast skill (0.10&nbsp;s)
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected="false"
+                            tabindex="-1"
+                            data-scenario="agent"
+                        >
+                            Voice + UI turn
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected="false"
+                            tabindex="-1"
+                            data-scenario="pressure"
+                        >
+                            8&nbsp;GB eviction
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected="false"
+                            tabindex="-1"
+                            data-scenario="bug"
+                        >
+                            Old cache bug
+                        </button>
+                    </div>
+
+                    <div class="arch-toolbar">
+                        <div class="arch-controls">
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-arch-play
+                                aria-pressed="true"
+                            >
+                                Pause
+                            </button>
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-arch-step
+                            >
+                                Step phase
+                            </button>
+                        </div>
+                        <p class="arch-phase-line" aria-live="polite">
+                            <strong data-arch-phase-tag>Phase 1/3</strong>
+                            <span data-arch-phase-text
+                                >Idle baseline: LokiOrb and Python server sit in
+                                Unified Memory while the 2.89 GiB GGUF stays
+                                memory-mapped.</span
+                            >
+                        </p>
+                    </div>
+
+                    <div class="soc-frame">
+                        <svg
+                            class="soc-svg"
+                            viewBox="0 0 960 580"
+                            role="img"
+                            aria-labelledby="soc-title soc-desc"
+                            data-soc-svg
+                        >
+                            <title id="soc-title">
+                                Apple Silicon M-series die floorplan and LOKI
+                                thread execution
+                            </title>
+                            <desc id="soc-desc">
+                                Interactive Apple Silicon hardware die schematic
+                                showing color-coded CPU P/E cores, Apple Metal
+                                GPU cores, Secure Enclave and fabric
+                                interconnects, animated data traces, and
+                                proportional LPDDR5X Unified Memory allocation.
+                            </desc>
+
+                            <defs>
+                                <!-- Ultra-fine silicon wafer lithography grid -->
+                                <pattern
+                                    id="silicon-grid"
+                                    width="20"
+                                    height="20"
+                                    patternUnits="userSpaceOnUse"
+                                >
+                                    <path
+                                        d="M 20 0 L 0 0 0 20"
+                                        fill="none"
+                                        class="die-grid-line"
+                                        stroke-width="0.5"
+                                    />
+                                </pattern>
+                                <!-- Fine silver-graphite hatch for evictable mmap GGUF pages -->
+                                <pattern
+                                    id="mmap-hatch"
+                                    width="6"
+                                    height="6"
+                                    patternUnits="userSpaceOnUse"
+                                    patternTransform="rotate(45)"
+                                >
+                                    <rect
+                                        width="6"
+                                        height="6"
+                                        class="mmap-hatch-bg"
+                                    />
+                                    <line
+                                        x1="0"
+                                        y1="0"
+                                        x2="0"
+                                        y2="6"
+                                        class="mmap-hatch-stripe"
+                                        stroke-width="1.3"
+                                    />
+                                </pattern>
+                                <!-- Space Black anodized substrate + silicon thin-film gradients -->
+                                <linearGradient
+                                    id="pkg-grad"
+                                    x1="0"
+                                    y1="0"
+                                    x2="1"
+                                    y2="1"
+                                >
+                                    <stop offset="0%" stop-color="#232326" />
+                                    <stop offset="50%" stop-color="#19191b" />
+                                    <stop offset="100%" stop-color="#141416" />
+                                </linearGradient>
+                                <linearGradient
+                                    id="cpu-grad"
+                                    x1="0"
+                                    y1="0"
+                                    x2="0"
+                                    y2="1"
+                                >
+                                    <stop offset="0%" stop-color="#222a36" />
+                                    <stop offset="100%" stop-color="#1b212b" />
+                                </linearGradient>
+                                <linearGradient
+                                    id="gpu-grad"
+                                    x1="0"
+                                    y1="0"
+                                    x2="0"
+                                    y2="1"
+                                >
+                                    <stop offset="0%" stop-color="#1d2c27" />
+                                    <stop offset="100%" stop-color="#17221f" />
+                                </linearGradient>
+                                <linearGradient
+                                    id="mem-grad"
+                                    x1="0"
+                                    y1="0"
+                                    x2="1"
+                                    y2="0"
+                                >
+                                    <stop offset="0%" stop-color="#242228" />
+                                    <stop offset="50%" stop-color="#1d1c21" />
+                                    <stop offset="100%" stop-color="#242228" />
+                                </linearGradient>
+                                <linearGradient
+                                    id="titanium-edge"
+                                    x1="0"
+                                    y1="0"
+                                    x2="1"
+                                    y2="1"
+                                >
+                                    <stop offset="0%" stop-color="#6e6e73" />
+                                    <stop offset="50%" stop-color="#3a3a3c" />
+                                    <stop offset="100%" stop-color="#525257" />
+                                </linearGradient>
+                            </defs>
+
+                            <!-- Space Black Anodized SoC Package -->
+                            <rect
+                                class="pkg-substrate"
+                                x="4"
+                                y="4"
+                                width="952"
+                                height="572"
+                                rx="18"
+                            />
+                            <!-- Subtle precision titanium package chamfers & edge pins -->
+                            <g class="bga-pins" aria-hidden="true">
+                                <rect x="130" y="7" width="16" height="2" rx="1" />
+                                <rect x="156" y="7" width="16" height="2" rx="1" />
+                                <rect x="182" y="7" width="16" height="2" rx="1" />
+                                <rect x="208" y="7" width="16" height="2" rx="1" />
+                                <rect x="234" y="7" width="16" height="2" rx="1" />
+                                <rect x="710" y="7" width="16" height="2" rx="1" />
+                                <rect x="736" y="7" width="16" height="2" rx="1" />
+                                <rect x="762" y="7" width="16" height="2" rx="1" />
+                                <rect x="788" y="7" width="16" height="2" rx="1" />
+                                <rect x="814" y="7" width="16" height="2" rx="1" />
+
+                                <rect x="130" y="571" width="16" height="2" rx="1" />
+                                <rect x="156" y="571" width="16" height="2" rx="1" />
+                                <rect x="182" y="571" width="16" height="2" rx="1" />
+                                <rect x="208" y="571" width="16" height="2" rx="1" />
+                                <rect x="234" y="571" width="16" height="2" rx="1" />
+                                <rect x="710" y="571" width="16" height="2" rx="1" />
+                                <rect x="736" y="571" width="16" height="2" rx="1" />
+                                <rect x="762" y="571" width="16" height="2" rx="1" />
+                                <rect x="788" y="571" width="16" height="2" rx="1" />
+                                <rect x="814" y="571" width="16" height="2" rx="1" />
+                            </g>
+                            <!-- Precision alignment chamfer (Pin 1) -->
+                            <polygon
+                                class="pin1-mark"
+                                points="18,26 18,18 26,18"
+                            />
+
+                            <!-- Inner Silicon Die Bezel + Lithography Grid -->
+                            <rect
+                                class="die-outer"
+                                x="16"
+                                y="16"
+                                width="928"
+                                height="548"
+                                rx="10"
+                            />
+                            <rect
+                                class="die-grid"
+                                x="16"
+                                y="16"
+                                width="928"
+                                height="548"
+                                rx="10"
+                            />
+
+                            <!-- Die Header Markings -->
+                            <text class="die-title" x="34" y="38">
+                                APPLE SILICON M-SERIES DIE · UNIFIED MEMORY
+                                ARCHITECTURE
+                            </text>
+                            <text
+                                class="die-meta"
+                                x="926"
+                                y="38"
+                                text-anchor="end"
+                                data-soc-mode-label
+                            >
+                                PROFILE: 8 GB · LOKI_INFER_MODE=inprocess
+                            </text>
+
+                            <!-- CPU Cluster (Cobalt Sapphire Silicon) -->
+                            <g class="cluster cluster-cpu" data-cluster="cpu">
+                                <rect
+                                    class="cluster-box cluster-box-cpu"
+                                    x="30"
+                                    y="52"
+                                    width="454"
+                                    height="268"
+                                    rx="6"
+                                />
+                                <text class="cluster-label cluster-label-cpu" x="44" y="73">
+                                    CPU COMPLEX · 4P + 6E CORES
+                                </text>
+                                <!-- Micro-core silicon tile visual (4 P-cores + 6 E-cores) -->
+                                <g class="core-tiles" aria-hidden="true">
+                                    <rect class="tile-p" x="308" y="61" width="14" height="14" rx="2" />
+                                    <rect class="tile-p" x="325" y="61" width="14" height="14" rx="2" />
+                                    <rect class="tile-p" x="342" y="61" width="14" height="14" rx="2" />
+                                    <rect class="tile-p" x="359" y="61" width="14" height="14" rx="2" />
+                                    <rect class="tile-e" x="381" y="63" width="11" height="11" rx="1.5" />
+                                    <rect class="tile-e" x="395" y="63" width="11" height="11" rx="1.5" />
+                                    <rect class="tile-e" x="409" y="63" width="11" height="11" rx="1.5" />
+                                    <rect class="tile-e" x="423" y="63" width="11" height="11" rx="1.5" />
+                                    <rect class="tile-e" x="437" y="63" width="11" height="11" rx="1.5" />
+                                    <rect class="tile-e" x="451" y="63" width="11" height="11" rx="1.5" />
+                                </g>
+
+                                <!-- Node: LokiOrb -->
+                                <g class="chip-node node-cpu" data-node="orb">
+                                    <rect
+                                        class="node-box"
+                                        x="44"
+                                        y="88"
+                                        width="202"
+                                        height="98"
+                                        rx="4"
+                                    />
+                                    <circle
+                                        class="node-dot"
+                                        cx="58"
+                                        cy="105"
+                                        r="4.2"
+                                    />
+                                    <text class="node-title" x="70" y="109">
+                                        LokiOrb (SwiftUI)
+                                    </text>
+                                    <text class="node-meta" x="54" y="130">
+                                        Main thread · Hotkeys · Mic PCM
+                                    </text>
+                                    <text class="node-meta" x="54" y="147">
+                                        Double-Esc CGEventTap
+                                    </text>
+                                    <text
+                                        class="node-metric"
+                                        x="54"
+                                        y="173"
+                                        data-metric="orb"
+                                    >
+                                        88.4 MB phys_footprint
+                                    </text>
+                                </g>
+
+                                <!-- Node: Python Orchestration -->
+                                <g class="chip-node node-cpu" data-node="orch">
+                                    <rect
+                                        class="node-box"
+                                        x="268"
+                                        y="88"
+                                        width="202"
+                                        height="98"
+                                        rx="4"
+                                    />
+                                    <circle
+                                        class="node-dot"
+                                        cx="282"
+                                        cy="105"
+                                        r="4.2"
+                                    />
+                                    <text class="node-title" x="294" y="109">
+                                        Orchestration (:9820)
+                                    </text>
+                                    <text class="node-meta" x="278" y="130">
+                                        LangGraph · pipeline_lock
+                                    </text>
+                                    <text class="node-meta" x="278" y="147">
+                                        SafetyGate (µs) · AX Mach IPC
+                                    </text>
+                                    <text
+                                        class="node-metric"
+                                        x="278"
+                                        y="173"
+                                        data-metric="orch"
+                                    >
+                                        84 MB base · Bearer Keychain
+                                    </text>
+                                </g>
+
+                                <!-- Node: Moonshine STT -->
+                                <g class="chip-node node-stt" data-node="stt">
+                                    <rect
+                                        class="node-box"
+                                        x="44"
+                                        y="206"
+                                        width="202"
+                                        height="98"
+                                        rx="4"
+                                    />
+                                    <circle
+                                        class="node-dot"
+                                        cx="58"
+                                        cy="223"
+                                        r="4.2"
+                                    />
+                                    <text class="node-title" x="70" y="227">
+                                        Moonshine STT (ONNX)
+                                    </text>
+                                    <text class="node-meta" x="54" y="248">
+                                        Tiny draft (45 MB) → Small (142 MB)
+                                    </text>
+                                    <text class="node-meta" x="54" y="265">
+                                        Entropy-gated verification
+                                    </text>
+                                    <text
+                                        class="node-metric"
+                                        x="54"
+                                        y="291"
+                                        data-metric="stt"
+                                    >
+                                        +110 MB footprint · CPU
+                                    </text>
+                                </g>
+
+                                <!-- Node: loki-runtime -->
+                                <g class="chip-node node-rt" data-node="runtime">
+                                    <rect
+                                        class="node-box"
+                                        x="268"
+                                        y="206"
+                                        width="202"
+                                        height="98"
+                                        rx="4"
+                                    />
+                                    <circle
+                                        class="node-dot"
+                                        cx="282"
+                                        cy="223"
+                                        r="4.2"
+                                    />
+                                    <text class="node-title" x="294" y="227">
+                                        loki-runtime (Rust)
+                                    </text>
+                                    <text class="node-meta" x="278" y="248">
+                                        proc_pid_rusage · 2 s poll
+                                    </text>
+                                    <text class="node-meta" x="278" y="265">
+                                        OS pressure &amp; thermal watch
+                                    </text>
+                                    <text
+                                        class="node-metric"
+                                        x="278"
+                                        y="291"
+                                        data-metric="runtime"
+                                    >
+                                        Evict / Throttle supervisor
+                                    </text>
+                                </g>
+                            </g>
+
+                            <!-- Center Silicon Fabric & Secure Enclave Bridge -->
+                            <g class="fabric-bridge" aria-hidden="true">
+                                <rect
+                                    class="fabric-box"
+                                    x="496"
+                                    y="52"
+                                    width="30"
+                                    height="268"
+                                    rx="4"
+                                />
+                                <text
+                                    class="fabric-label"
+                                    x="511"
+                                    y="186"
+                                    text-anchor="middle"
+                                    transform="rotate(-90 511 186)"
+                                >
+                                    COHERENCY FABRIC · KEYCHAIN
+                                </text>
+                            </g>
+
+                            <!-- GPU Cluster (Emerald Jade Silicon) -->
+                            <g class="cluster cluster-gpu" data-cluster="gpu">
+                                <rect
+                                    class="cluster-box cluster-box-gpu"
+                                    x="538"
+                                    y="52"
+                                    width="392"
+                                    height="268"
+                                    rx="6"
+                                />
+                                <text class="cluster-label cluster-label-gpu" x="552" y="73">
+                                    APPLE GPU · 10-CORE METAL
+                                </text>
+                                <!-- Micro-GPU shader core tiles -->
+                                <g class="core-tiles" aria-hidden="true">
+                                    <rect class="tile-gpu" x="748" y="61" width="11" height="12" rx="1.5" />
+                                    <rect class="tile-gpu" x="762" y="61" width="11" height="12" rx="1.5" />
+                                    <rect class="tile-gpu" x="776" y="61" width="11" height="12" rx="1.5" />
+                                    <rect class="tile-gpu" x="790" y="61" width="11" height="12" rx="1.5" />
+                                    <rect class="tile-gpu" x="804" y="61" width="11" height="12" rx="1.5" />
+                                </g>
+                                <text
+                                    class="cluster-sub lock-pill"
+                                    x="916"
+                                    y="73"
+                                    text-anchor="end"
+                                    data-lock-badge
+                                >
+                                    _infer_lock: IDLE
+                                </text>
+
+                                <!-- Node: llama.cpp Metal -->
+                                <g class="chip-node node-gpu" data-node="llm">
+                                    <rect
+                                        class="node-box"
+                                        x="552"
+                                        y="88"
+                                        width="364"
+                                        height="106"
+                                        rx="4"
+                                    />
+                                    <circle
+                                        class="node-dot"
+                                        cx="566"
+                                        cy="105"
+                                        r="4.2"
+                                    />
+                                    <text class="node-title" x="578" y="109">
+                                        llama.cpp Metal · Gemma 4 E2B Q4_K_M
+                                    </text>
+                                    <text class="node-meta" x="562" y="130">
+                                        35 layers (28 SWA w=512 + 7 Full) ·
+                                        head_kv=1 · q8_0 KV
+                                    </text>
+                                    <text class="node-meta" x="562" y="148">
+                                        Flash-attn · GBNF JSON mask · 91.2%
+                                        prefix cache hit
+                                    </text>
+                                    <text
+                                        class="node-metric"
+                                        x="562"
+                                        y="179"
+                                        data-metric="llm"
+                                    >
+                                        272–313 MB phys_footprint · 2.89 GiB
+                                        mmap
+                                    </text>
+                                </g>
+
+                                <!-- Node: MLX / Embeddings -->
+                                <g class="chip-node node-aux" data-node="aux">
+                                    <rect
+                                        class="node-box"
+                                        x="552"
+                                        y="210"
+                                        width="364"
+                                        height="94"
+                                        rx="4"
+                                    />
+                                    <circle
+                                        class="node-dot"
+                                        cx="566"
+                                        cy="227"
+                                        r="4.2"
+                                    />
+                                    <text class="node-title" x="578" y="231">
+                                        On-Demand Workers (Embeddings &amp; MLX
+                                        TTS)
+                                    </text>
+                                    <text class="node-meta" x="562" y="251">
+                                        EmbeddingGemma Q8_0 (+335 MB, lazy,
+                                        180 s idle TTL)
+                                    </text>
+                                    <text class="node-meta" x="562" y="268">
+                                        Kokoro-82M 4-bit MLX (256 MB cap, 300 s
+                                        TTL) or macOS say
+                                    </text>
+                                    <text
+                                        class="node-metric"
+                                        x="562"
+                                        y="291"
+                                        data-metric="aux"
+                                    >
+                                        Deferred until first semantic lookup /
+                                        speech
+                                    </text>
+                                </g>
+                            </g>
+
+                            <!-- Interconnect Copper/Silicon Trace Layer -->
+                            <g class="wires" fill="none">
+                                <!-- LokiOrb <-> Orchestration (HTTP :9820) -->
+                                <path
+                                    class="wire wire-cpu"
+                                    data-wire="orb-orch"
+                                    d="M 246 137 L 268 137"
+                                />
+                                <!-- LokiOrb -> Moonshine STT -->
+                                <path
+                                    class="wire wire-stt"
+                                    data-wire="orb-stt"
+                                    d="M 145 186 L 145 206"
+                                />
+                                <!-- Moonshine STT -> Orchestration -->
+                                <path
+                                    class="wire wire-stt"
+                                    data-wire="stt-orch"
+                                    d="M 246 244 L 257 244 L 257 158 L 268 158"
+                                />
+                                <!-- loki-runtime -> Orchestration (evict / throttle) -->
+                                <path
+                                    class="wire wire-rt"
+                                    data-wire="rt-orch"
+                                    d="M 369 206 L 369 186"
+                                />
+                                <!-- Orchestration <-> GPU LLM (_infer_lock) -->
+                                <path
+                                    class="wire wire-gpu"
+                                    data-wire="orch-llm"
+                                    d="M 470 137 L 552 137"
+                                />
+                                <!-- Orchestration <-> GPU Aux (Embed / Kokoro) -->
+                                <path
+                                    class="wire wire-aux"
+                                    data-wire="orch-aux"
+                                    d="M 470 166 L 511 166 L 511 256 L 552 256"
+                                />
+                                <!-- CPU <-> Unified Memory Bus -->
+                                <path
+                                    class="wire wire-cpu"
+                                    data-wire="cpu-mem"
+                                    d="M 257 320 L 257 368"
+                                />
+                                <!-- GPU <-> Unified Memory Bus -->
+                                <path
+                                    class="wire wire-gpu"
+                                    data-wire="gpu-mem"
+                                    d="M 734 320 L 734 368"
+                                />
+                            </g>
+
+                            <!-- Copper bus via pads -->
+                            <g class="bus-vias" aria-hidden="true">
+                                <circle cx="257" cy="320" r="3.5" />
+                                <circle cx="257" cy="368" r="3.5" />
+                                <circle cx="734" cy="320" r="3.5" />
+                                <circle cx="734" cy="368" r="3.5" />
+                                <circle cx="470" cy="137" r="3" />
+                                <circle cx="552" cy="137" r="3" />
+                            </g>
+
+                            <!-- Bus Labels -->
+                            <text class="bus-tag" x="270" y="348">
+                                CPU / AX / IPC Bus
+                            </text>
+                            <text class="bus-tag" x="748" y="348">
+                                Zero-copy Metal DMA
+                            </text>
+
+                            <!-- Unified Memory Pool (Violet LPDDR5X Silicon) -->
+                            <g class="cluster cluster-mem" data-cluster="memory">
+                                <rect
+                                    class="cluster-box cluster-box-mem"
+                                    x="30"
+                                    y="368"
+                                    width="900"
+                                    height="182"
+                                    rx="6"
+                                />
+                                <text class="cluster-label cluster-label-mem" x="44" y="390">
+                                    UNIFIED MEMORY POOL · LPDDR5X (0 → 8,192 MB
+                                    SCALE)
+                                </text>
+                                <text
+                                    class="cluster-sub"
+                                    x="916"
+                                    y="390"
+                                    text-anchor="end"
+                                    data-mem-verdict
+                                >
+                                    VERDICT: NORMAL · 535 MB / 4,500 MB BUDGET
+                                </text>
+
+                                <!-- Track background (x=42..918 => width=876 => 8192 MB) -->
+                                <rect
+                                    class="mem-track"
+                                    x="42"
+                                    y="418"
+                                    width="876"
+                                    height="36"
+                                    rx="3"
+                                />
+
+                                <!-- Live segments updated by architecture.js -->
+                                <g data-mem-segments></g>
+
+                                <!-- Threshold rulers: Warn 3800, Critical 4300, Budget 4500 -->
+                                <g class="mem-rulers">
+                                    <line
+                                        class="ruler-warn"
+                                        x1="448.3"
+                                        y1="408"
+                                        x2="448.3"
+                                        y2="466"
+                                    />
+                                    <text
+                                        class="ruler-label ruler-label-warn"
+                                        x="444"
+                                        y="405"
+                                        text-anchor="end"
+                                    >
+                                        Warn 3.8 GB
+                                    </text>
+
+                                    <line
+                                        class="ruler-crit"
+                                        x1="501.8"
+                                        y1="408"
+                                        x2="501.8"
+                                        y2="466"
+                                    />
+                                    <text
+                                        class="ruler-label ruler-label-crit"
+                                        x="506"
+                                        y="405"
+                                        text-anchor="start"
+                                    >
+                                        Crit 4.3 · Budget 4.5 GB
+                                    </text>
+
+                                    <line
+                                        class="ruler-budget"
+                                        x1="523.2"
+                                        y1="408"
+                                        x2="523.2"
+                                        y2="466"
+                                    />
+                                </g>
+
+                                <!-- Memory Legend + Live Telemetry Row -->
+                                <g class="mem-legend" transform="translate(42, 482)">
+                                    <rect
+                                        class="swatch swatch-orb"
+                                        x="0"
+                                        y="0"
+                                        width="11"
+                                        height="11"
+                                        rx="2"
+                                    />
+                                    <text class="legend-text" x="16" y="9.5">
+                                        LokiOrb + Orch + STT
+                                    </text>
+
+                                    <rect
+                                        class="swatch swatch-llm"
+                                        x="174"
+                                        y="0"
+                                        width="11"
+                                        height="11"
+                                        rx="2"
+                                    />
+                                    <text class="legend-text" x="190" y="9.5">
+                                        LLM KV + Scratch
+                                    </text>
+
+                                    <rect
+                                        class="swatch swatch-aux"
+                                        x="328"
+                                        y="0"
+                                        width="11"
+                                        height="11"
+                                        rx="2"
+                                    />
+                                    <text class="legend-text" x="344" y="9.5">
+                                        Embeddings / MLX TTS
+                                    </text>
+
+                                    <rect
+                                        class="swatch swatch-cache"
+                                        x="502"
+                                        y="0"
+                                        width="11"
+                                        height="11"
+                                        rx="2"
+                                    />
+                                    <text class="legend-text" x="518" y="9.5">
+                                        Prompt Cache Logits
+                                    </text>
+
+                                    <rect
+                                        class="swatch swatch-mmap"
+                                        x="668"
+                                        y="0"
+                                        width="11"
+                                        height="11"
+                                        rx="2"
+                                    />
+                                    <text class="legend-text" x="684" y="9.5">
+                                        mmap GGUF (evictable)
+                                    </text>
+                                </g>
+
+                                <text
+                                    class="mem-readout"
+                                    x="42"
+                                    y="530"
+                                    data-mem-readout
+                                >
+                                    phys_footprint: 535 MB · mmap file pages:
+                                    2,963 MB · Combined RSS if resident: 3,498 MB
+                                </text>
+                            </g>
+                        </svg>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Interactive Space Allocator --------------------------------------------------- -->
+            <section class="wide" id="allocator">
+                <h2>Unified Memory space allocator</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            macOS tracks two distinct memory quantities for a
+                            process: <code>phys_footprint</code> (dirty
+                            anonymous pages, compressed memory, and Metal
+                            buffers (what Activity Monitor reports and what
+                            triggers Jetsam / memory pressure) and
+                            <code>RSS</code> (which also includes read-only
+                            memory-mapped model weights).
+                        </p>
+                        <div class="eq-block" aria-label="Memory partition equation">
+                            <div class="eq-line">
+                                <span class="eq-math">
+                                    <i>M</i><sub>RSS</sub> = <i>M</i><sub>phys</sub>
+                                    + <i>M</i><sub>mmap</sub>, &nbsp;&nbsp;
+                                    <i>M</i><sub>phys</sub> = <i>M</i><sub>orb</sub>
+                                    + <i>M</i><sub>orch</sub> + <i>M</i><sub>KV</sub>
+                                    + <i>M</i><sub>scratch</sub> + <i>M</i><sub>cache</sub>
+                                    + &Sigma;<sub><i>k</i>&isin;<i>L</i></sub>
+                                    <i>M</i><sub><i>k</i></sub> &le; <i>B</i><sub>8GB</sub>
+                                    = 4,500 MB
+                                </span>
+                                <span class="eq-num">(1)</span>
+                            </div>
+                            <p class="eq-plain">
+                                <strong>In plain English:</strong> Activity
+                                Monitor bills LOKI only for its active working
+                                memory (<i>M</i><sub>phys</sub>), not for the
+                                read-only 2.89&nbsp;GiB model file mapped from
+                                SSD (<i>M</i><sub>mmap</sub>). Keeping
+                                <code>LOKI_MLOCK=0</code> lets macOS page out
+                                idle model weights whenever another app needs
+                                RAM.
+                            </p>
+                            <dl class="eq-glossary" aria-label="Symbols in equation 1">
+                                <div>
+                                    <dt><i>M</i><sub>RSS</sub></dt>
+                                    <dd>Total resident RAM, including mapped files</dd>
+                                </div>
+                                <div>
+                                    <dt><i>M</i><sub>phys</sub></dt>
+                                    <dd>Dirty/Metal memory counted against the budget</dd>
+                                </div>
+                                <div>
+                                    <dt><i>M</i><sub>mmap</sub></dt>
+                                    <dd>Read-only mapped GGUF weights (2.89 GiB, evictable)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>M</i><sub>orb</sub>, <i>M</i><sub>orch</sub></dt>
+                                    <dd>SwiftUI app (88 MB) + Python server &amp; STT (~194 MB)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>M</i><sub>KV</sub>, <i>M</i><sub>scratch</sub></dt>
+                                    <dd>LLM conversation KV cache + Metal compute buffers</dd>
+                                </div>
+                                <div>
+                                    <dt><i>M</i><sub>cache</sub></dt>
+                                    <dd>Optional llama.cpp prompt cache (0 MB when off)</dd>
+                                </div>
+                                <div>
+                                    <dt>&Sigma;<sub><i>k</i>&isin;<i>L</i></sub> <i>M</i><sub><i>k</i></sub></dt>
+                                    <dd>Sum of any loaded optional models (Embeddings, Kokoro TTS)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>B</i><sub>8GB</sub></dt>
+                                    <dd>Target combined ceiling on an 8 GB Mac (4,500 MB)</dd>
+                                </div>
+                            </dl>
+                        </div>
+                        <p>
+                            When <code>LOKI_MLOCK=0</code> (the 8&nbsp;GB
+                            profile default), the 2.89&nbsp;GiB GGUF stays in
+                            kernel-evictable <code>mmap</code> pages rather than
+                            wired memory. Adjust the runtime knobs below to
+                            compute the exact allocation and check the 8&nbsp;GB
+                            budget.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Measured anchors: <code>LokiOrb</code> 88.4&nbsp;MB,
+                            Python base 84&nbsp;MB, Moonshine STT +110&nbsp;MB,
+                            EmbeddingGemma GGUF +335&nbsp;MB (torch
+                            +1,511&nbsp;MB), Kokoro MLX 8&nbsp;GB +1,018&nbsp;MB
+                            post-synthesis (2,655&nbsp;MB uncapped).
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="allocator" data-allocator>
+                    <div class="alloc-grid">
+                        <label class="alloc-field">
+                            <span>Machine RAM</span>
+                            <select data-alloc="ram">
+                                <option value="8192" selected>
+                                    8 GB Mac (budget 4,500 MB)
+                                </option>
+                                <option value="16384">
+                                    16 GB Mac (budget 8,192 MB)
+                                </option>
+                            </select>
+                        </label>
+
+                        <label class="alloc-field">
+                            <span>Context window (<code>LOKI_N_CTX</code>)</span>
+                            <select data-alloc="nctx">
+                                <option value="2048">2,048 tokens</option>
+                                <option value="4096" selected>
+                                    4,096 tokens (default)
+                                </option>
+                                <option value="8192">8,192 tokens</option>
+                                <option value="16384">16,384 tokens</option>
+                            </select>
+                        </label>
+
+                        <label class="alloc-field">
+                            <span>KV precision (<code>LOKI_KV_TYPE</code>)</span>
+                            <select data-alloc="kv">
+                                <option value="q8_0" selected>
+                                    q8_0 (~1.06 B / elem, default)
+                                </option>
+                                <option value="f16">
+                                    f16 (2.00 B / elem)
+                                </option>
+                            </select>
+                        </label>
+
+                        <label class="alloc-field">
+                            <span>Weight pinning (<code>LOKI_MLOCK</code>)</span>
+                            <select data-alloc="mlock">
+                                <option value="0" selected>
+                                    0: Off (evictable mmap)
+                                </option>
+                                <option value="1">
+                                    1: On (pins 2,963 MB in RAM)
+                                </option>
+                            </select>
+                        </label>
+
+                        <label class="alloc-field">
+                            <span>Prompt cache (<code>LOKI_PROMPT_CACHE_MB</code>)</span>
+                            <select data-alloc="pcache">
+                                <option value="0" selected>
+                                    0: Off (recommended)
+                                </option>
+                                <option value="512">
+                                    512 MB (old bug: +~2.4 GB over 10 calls)
+                                </option>
+                            </select>
+                        </label>
+
+                        <label class="alloc-field">
+                            <span>Embeddings backend</span>
+                            <select data-alloc="embed">
+                                <option value="none">
+                                    Keyword only (0 MB)
+                                </option>
+                                <option value="gguf" selected>
+                                    EmbeddingGemma GGUF (+335 MB)
+                                </option>
+                                <option value="torch">
+                                    sentence-transformers torch (+1,511 MB)
+                                </option>
+                            </select>
+                        </label>
+
+                        <label class="alloc-field">
+                            <span>Speech output (<code>LOKI_TTS_BACKEND</code>)</span>
+                            <select data-alloc="tts">
+                                <option value="system" selected>
+                                    macOS say (0 MB)
+                                </option>
+                                <option value="kokoro8">
+                                    Kokoro MLX, 8 GB cap (+1,018 MB)
+                                </option>
+                                <option value="kokoroStd">
+                                    Kokoro MLX, uncapped (+2,655 MB)
+                                </option>
+                            </select>
+                        </label>
+
+                        <label class="alloc-field">
+                            <span>LLM runtime</span>
+                            <select data-alloc="backend">
+                                <option value="inprocess" selected>
+                                    llama.cpp in-process
+                                </option>
+                                <option value="sidecar">
+                                    llama-server sidecar (returns RAM on exit)
+                                </option>
+                                <option value="ollama">
+                                    Ollama daemon (+daemon + f16 default KV)
+                                </option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="alloc-bar-wrap" aria-live="polite">
+                        <div class="alloc-bar-head">
+                            <span data-alloc-headline
+                                >Estimated <code>phys_footprint</code>:
+                                <strong>860 MB</strong> of 4,500 MB budget</span
+                            >
+                            <span class="alloc-badge" data-alloc-status
+                                >Within budget</span
+                            >
+                        </div>
+                        <div class="alloc-bar" data-alloc-bar></div>
+                        <div class="alloc-stats">
+                            <dl>
+                                <div>
+                                    <dt>Exact KV cache (Gemma 4 E2B)</dt>
+                                    <dd data-alloc-kv>37.2 MiB</dd>
+                                </div>
+                                <div>
+                                    <dt>Wired / dirty footprint</dt>
+                                    <dd data-alloc-phys>860 MB</dd>
+                                </div>
+                                <div>
+                                    <dt>Evictable mmap file</dt>
+                                    <dd data-alloc-mmap>2,963 MB</dd>
+                                </div>
+                                <div>
+                                    <dt>Policy::evaluate verdict</dt>
+                                    <dd data-alloc-policy>Normal (no evict)</dd>
+                                </div>
+                            </dl>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Exact KV Cache & Logits Math -------------------------------------------------- -->
+            <section class="wide" id="kv-math">
+                <h2>Gemma 4 E2B KV-cache &amp; logits geometry</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            Inspecting the GGUF v3 header of
+                            <code>models/gemma-4-E2B-it-Q4_K_M.gguf</code>
+                            explains why this model fits comfortably in small
+                            Unified Memory budgets. Gemma 4 E2B interleaves
+                            <strong>four sliding-window layers</strong>
+                            (window <i>w</i>&nbsp;=&nbsp;512, head dim 256) with
+                            <strong>one full-attention layer</strong> (head dim
+                            512), seven times across 35 blocks, with a single KV
+                            head (<i>n</i><sub>kv</sub>&nbsp;=&nbsp;1):
+                        </p>
+                        <div class="eq-block" aria-label="Hybrid KV cache equation">
+                            <div class="eq-line">
+                                <span class="eq-math">
+                                    <i>M</i><sub>KV</sub>(<i>n</i><sub>ctx</sub>,
+                                    <i>b</i><sub>kv</sub>) = 2 &middot;
+                                    <i>n</i><sub>kv</sub> &middot;
+                                    <i>b</i><sub>kv</sub> &middot;
+                                    <span class="eq-paren">(</span>
+                                    <i>L</i><sub>full</sub> &middot;
+                                    <i>d</i><sub>full</sub> &middot;
+                                    <i>n</i><sub>ctx</sub> +
+                                    <i>L</i><sub>swa</sub> &middot;
+                                    <i>d</i><sub>swa</sub> &middot;
+                                    min(<i>n</i><sub>ctx</sub>, <i>w</i>)
+                                    <span class="eq-paren">)</span>
+                                </span>
+                                <span class="eq-num">(2)</span>
+                            </div>
+                            <p class="eq-worked">
+                                At default settings: 2 × 1 × 1.0625 B × (7×512×4,096 + 28×256×512) = 37.2 MiB
+                            </p>
+                            <p class="eq-plain">
+                                <strong>In plain English:</strong> 28 of Gemma
+                                4’s 35 layers use a short 512-token sliding
+                                window (<i>w</i>), so they stop growing once a
+                                prompt passes 512 tokens. Only 7 full-attention
+                                layers scale with the full context window
+                                (<i>n</i><sub>ctx</sub>).
+                            </p>
+                            <dl class="eq-glossary" aria-label="Symbols in equation 2">
+                                <div>
+                                    <dt>2</dt>
+                                    <dd>Two tensors stored per token: Keys (K) and Values (V)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>n</i><sub>kv</sub></dt>
+                                    <dd>Number of KV attention heads (1 in Gemma 4 E2B)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>b</i><sub>kv</sub></dt>
+                                    <dd>Bytes per stored number: ~1.06 B (<code>q8_0</code>) or 2 B (<code>f16</code>)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>n</i><sub>ctx</sub></dt>
+                                    <dd>Configured context window length (default 4,096 tokens)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>L</i><sub>full</sub>, <i>d</i><sub>full</sub></dt>
+                                    <dd>7 full-attention layers, each with 512-dim KV vectors</dd>
+                                </div>
+                                <div>
+                                    <dt><i>L</i><sub>swa</sub>, <i>d</i><sub>swa</sub></dt>
+                                    <dd>28 sliding-window layers, each with 256-dim KV vectors</dd>
+                                </div>
+                                <div>
+                                    <dt><i>w</i>, min(<i>n</i><sub>ctx</sub>, <i>w</i>)</dt>
+                                    <dd>Sliding window cap (512 tokens); never allocates past 512</dd>
+                                </div>
+                            </dl>
+                        </div>
+                        <p>
+                            At <i>n</i><sub>ctx</sub>&nbsp;=&nbsp;4,096 and
+                            <code>q8_0</code> (34 bytes per 32-element block,
+                            <i>b</i><sub>kv</sub>&nbsp;=&nbsp;1.0625&nbsp;B),
+                            the entire KV cache is only
+                            <strong>37.2&nbsp;MiB</strong> (70.0&nbsp;MiB in
+                            <code>f16</code>). By contrast, Gemma’s
+                            262,144-token vocabulary makes one full batch logits
+                            buffer enormous:
+                        </p>
+                        <div class="eq-block" aria-label="Logits buffer equation">
+                            <div class="eq-line">
+                                <span class="eq-math">
+                                    <i>M</i><sub>logits</sub> =
+                                    <i>n</i><sub>batch</sub> &middot; |<i>V</i>|
+                                    &middot; 4 B = 512 &times; 262,144 &times; 4
+                                    B = 512 MiB per cached prompt
+                                </span>
+                                <span class="eq-num">(3)</span>
+                            </div>
+                            <p class="eq-plain">
+                                <strong>In plain English:</strong> Every token
+                                in a batch produces a 4-byte score for every
+                                word in Gemma’s 262,144-token dictionary. Saving
+                                that whole table in RAM eats up to
+                                <strong>512&nbsp;MiB per cached prompt</strong>,
+                                which is 13.8&times; bigger than the entire KV cache.
+                            </p>
+                            <dl class="eq-glossary" aria-label="Symbols in equation 3">
+                                <div>
+                                    <dt><i>n</i><sub>batch</sub></dt>
+                                    <dd>Tokens processed in one batch (512 standard, 256 on 8 GB)</dd>
+                                </div>
+                                <div>
+                                    <dt>|<i>V</i>|</dt>
+                                    <dd>Vocabulary size: 262,144 unique tokens in Gemma 4</dd>
+                                </div>
+                                <div>
+                                    <dt>4 B</dt>
+                                    <dd>One 32-bit float (<code>float32</code>) probability score per token</dd>
+                                </div>
+                            </dl>
+                        </div>
+                        <p>
+                            One cached logits snapshot in
+                            <code>LlamaRAMCache</code> is
+                            <strong>13.8&times; larger</strong> than the model’s
+                            entire 4,096-token <code>q8_0</code> KV cache. Turning
+                            off the prompt cache removed ~250&nbsp;MB/call of
+                            growth with zero measured latency penalty.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p><strong>Exact GGUF v3 constants</strong></p>
+                        <ul>
+                            <li><code>block_count</code> = 35</li>
+                            <li>
+                                <i>L</i><sub>full</sub> = 7 (<i>d</i> = 512)
+                            </li>
+                            <li>
+                                <i>L</i><sub>swa</sub> = 28 (<i>d</i> = 256,
+                                <i>w</i> = 512)
+                            </li>
+                            <li><code>head_count</code> = 8, <code>head_count_kv</code> = 1</li>
+                            <li>|<i>V</i>| = 262,144 tokens</li>
+                            <li>File size = 3,106,738,272 B (2.89 GiB)</li>
+                        </ul>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- Eviction & Thermal Policy State Machine --------------------------------------- -->
+            <section class="wide" id="eviction">
+                <h2>Memory-pressure &amp; thermal state machine</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            When Rust is installed,
+                            <code>loki-runtime</code> polls
+                            <code>proc_pid_rusage</code>, macOS memory pressure,
+                            and thermal state every 2&nbsp;seconds and evaluates
+                            a pure decision function in
+                            <code>runtime/src/hardware/policy.rs</code>:
+                        </p>
+                        <div class="eq-block" aria-label="Effective pressure equation">
+                            <div class="eq-line">
+                                <span class="eq-math">
+                                    <i>P</i><sub>eff</sub>(<i>t</i>) = max<span
+                                        class="eq-paren"
+                                        >(</span
+                                    ><i>P</i><sub>OS</sub>(<i>t</i>),
+                                    &#x1D7D9;[<i>F</i>(<i>t</i>) &ge; <i>W</i>]
+                                    &middot; Warn, &#x1D7D9;[<i>F</i>(<i>t</i>)
+                                    &ge; <i>C</i>] &middot; Critical<span
+                                        class="eq-paren"
+                                        >)</span
+                                    >
+                                </span>
+                                <span class="eq-num">(4)</span>
+                            </div>
+                            <p class="eq-plain">
+                                <strong>In plain English:</strong> Every 2
+                                seconds, <code>loki-runtime</code> picks
+                                whichever warning is most severe: macOS’s own
+                                system memory pressure, or LOKI’s footprint
+                                crossing 3.8&nbsp;GB (<code>Warn</code>) or
+                                4.3&nbsp;GB (<code>Critical</code>). It then
+                                unloads optional models before the Mac swaps.
+                            </p>
+                            <dl class="eq-glossary" aria-label="Symbols in equation 4">
+                                <div>
+                                    <dt><i>P</i><sub>eff</sub>(<i>t</i>)</dt>
+                                    <dd>Final pressure level at time <i>t</i> (Normal &lt; Warn &lt; Critical)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>P</i><sub>OS</sub>(<i>t</i>)</dt>
+                                    <dd>macOS kernel memory-pressure level reported to the supervisor</dd>
+                                </div>
+                                <div>
+                                    <dt>&#x1D7D9;[&middot;]</dt>
+                                    <dd>On/off indicator switch: equals 1 if the condition is true, else 0</dd>
+                                </div>
+                                <div>
+                                    <dt><i>F</i>(<i>t</i>)</dt>
+                                    <dd>Live measured <code>phys_footprint</code> from <code>proc_pid_rusage</code></dd>
+                                </div>
+                                <div>
+                                    <dt><i>W</i>, <i>C</i></dt>
+                                    <dd>Warn (3,800 MB) and Critical (4,300 MB) cutoffs on 8 GB Macs</dd>
+                                </div>
+                                <div>
+                                    <dt>&tau;<sub><i>k</i></sub></dt>
+                                    <dd>Idle auto-unload timeout: 180 s (Embeddings), 300 s (TTS)</dd>
+                                </div>
+                            </dl>
+                        </div>
+                        <p>
+                            On 8&nbsp;GB Macs, <i>W</i>&nbsp;=&nbsp;3,800&nbsp;MB
+                            and <i>C</i>&nbsp;=&nbsp;4,300&nbsp;MB (on larger
+                            Macs, 50% and 60% of physical RAM). Repeated
+                            evictions wait for a 30&nbsp;s cooldown unless
+                            pressure escalates strictly
+                            (<i>P</i><sub>eff</sub>&nbsp;&gt;&nbsp;<i>P</i><sub>prev</sub>).
+                            At normal pressure, idle models evict once
+                            <i>t</i><sub>idle</sub>&nbsp;&ge;&nbsp;&tau;<sub><i>k</i></sub>
+                            (&tau;<sub>emb</sub>&nbsp;=&nbsp;180&nbsp;s,
+                            &tau;<sub>tts</sub>&nbsp;=&nbsp;300&nbsp;s).
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Eviction priority is fixed:
+                            <code>Embeddings &rarr; TTS &rarr; STT &rarr; LLM</code>.
+                            <code>Warn</code> drops only Embeddings and TTS;
+                            <code>Critical</code> drops all four resident
+                            targets.
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="policy-sim" data-policy-sim>
+                    <div class="alloc-grid">
+                        <label class="alloc-field">
+                            <span
+                                >Measured footprint <i>F</i>(<i>t</i>):
+                                <strong data-pol-mb-label>535 MB</strong></span
+                            >
+                            <input
+                                type="range"
+                                min="400"
+                                max="4800"
+                                step="25"
+                                value="535"
+                                data-pol-slider
+                            />
+                        </label>
+                        <label class="alloc-field">
+                            <span>macOS pressure signal <i>P</i><sub>OS</sub></span>
+                            <select data-pol-os>
+                                <option value="0" selected>Normal</option>
+                                <option value="1">Warn</option>
+                                <option value="2">Critical</option>
+                            </select>
+                        </label>
+                        <label class="alloc-field">
+                            <span>Thermal state</span>
+                            <select data-pol-thermal>
+                                <option value="nominal" selected>
+                                    Nominal
+                                </option>
+                                <option value="fair">Fair</option>
+                                <option value="serious">Serious</option>
+                                <option value="critical">Critical</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="planner-summary" aria-live="polite">
+                        <dl>
+                            <div>
+                                <dt>Effective pressure</dt>
+                                <dd data-pol-eff>Normal</dd>
+                            </div>
+                            <div>
+                                <dt>POST /runtime/evict targets</dt>
+                                <dd data-pol-evict>
+                                    None (idle TTLs: 180 s / 300 s)
+                                </dd>
+                            </div>
+                            <div>
+                                <dt>POST /runtime/throttle</dt>
+                                <dd data-pol-throttle>
+                                    Full Kokoro · Speculative STT on
+                                </dd>
+                            </div>
+                        </dl>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Turn Latency Equation --------------------------------------------------------- -->
+            <section class="wide" id="latency-math">
+                <h2>Turn latency &amp; fast-path bypass</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            A full UI automation turn is bounded by the sum of
+                            loopback IPC, Accessibility tree walking,
+                            prefix-cached LLM prefill, grammar-constrained
+                            decode, and native event posting:
+                        </p>
+                        <div class="eq-block" aria-label="Turn latency equation">
+                            <div class="eq-line">
+                                <span class="eq-math">
+                                    <i>T</i><sub>turn</sub> =
+                                    <i>T</i><sub>IPC</sub> +
+                                    <i>T</i><sub>AX</sub>(<i>N</i>) +
+                                    <i>T</i><sub>prefill</sub><span
+                                        class="eq-paren"
+                                        >(</span
+                                    >(1 &minus; &rho;)<i>n</i><sub>prompt</sub><span
+                                        class="eq-paren"
+                                        >)</span
+                                    > + <i>T</i><sub>decode</sub>(<i>n</i><sub>out</sub>)
+                                    + <i>T</i><sub>act</sub>
+                                </span>
+                                <span class="eq-num">(5)</span>
+                            </div>
+                            <p class="eq-plain">
+                                <strong>In plain English:</strong> Total wait
+                                time is local messaging + reading the screen’s
+                                UI tree + GPU reading only the
+                                <em>new</em> part of the prompt + generating the
+                                JSON reply + clicking/typing. When a built-in
+                                skill matches, both GPU terms drop to zero.
+                            </p>
+                            <dl class="eq-glossary" aria-label="Symbols in equation 5">
+                                <div>
+                                    <dt><i>T</i><sub>IPC</sub></dt>
+                                    <dd>Loopback HTTP + Keychain auth overhead (~2–4 ms)</dd>
+                                </div>
+                                <div>
+                                    <dt><i>T</i><sub>AX</sub>(<i>N</i>)</dt>
+                                    <dd>Time to read <i>N</i> Accessibility UI elements (~137 &mu;s per node)</dd>
+                                </div>
+                                <div>
+                                    <dt>&rho;, (1 &minus; &rho;)</dt>
+                                    <dd>Prompt prefix cache hit rate (91.2%), so only 8.8% is re-evaluated</dd>
+                                </div>
+                                <div>
+                                    <dt><i>n</i><sub>prompt</sub>, <i>n</i><sub>out</sub></dt>
+                                    <dd>Input prompt tokens and generated JSON output tokens</dd>
+                                </div>
+                                <div>
+                                    <dt><i>T</i><sub>prefill</sub>, <i>T</i><sub>decode</sub></dt>
+                                    <dd>GPU prompt reading (483 ms) and token generation (325 ms) median</dd>
+                                </div>
+                                <div>
+                                    <dt><i>T</i><sub>act</sub></dt>
+                                    <dd>SafetyGate check (&mu;s) + native AX / <code>CGEvent</code> execution</dd>
+                                </div>
+                            </dl>
+                        </div>
+                        <p>
+                            Three architectural shortcuts dominate wall-clock
+                            time: deterministic skills bypass the LLM completely
+                            (<strong>0.10–0.18&nbsp;s</strong>); a shared system
+                            preamble holds prefix reuse at
+                            &rho;&nbsp;=&nbsp;<strong>91.2%</strong> on chat
+                            (85.7% multi-turn); and replacing regex
+                            <code>AXValueRef</code> decoding with
+                            <code>AXValueGetValue</code> cut per-node parsing
+                            from 217&nbsp;&mu;s to 1.2&nbsp;&mu;s (~137&nbsp;&mu;s/node
+                            total including Mach IPC).
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Slider below uses the measured Edge rate
+                            (137&nbsp;&mu;s/node fixed vs. 354&nbsp;&mu;s/node
+                            old regex) compared against one median LLM chat call
+                            (1,290&nbsp;ms).
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="policy-sim" data-ax-sim>
+                    <label class="alloc-field ax-slider-field">
+                        <span
+                            >Accessibility tree size <i>N</i>:
+                            <strong data-ax-n-label>360 nodes</strong> (Edge
+                            baseline)</span
+                        >
+                        <input
+                            type="range"
+                            min="25"
+                            max="3000"
+                            step="25"
+                            value="360"
+                            data-ax-slider
+                        />
+                    </label>
+                    <div class="planner-summary" aria-live="polite">
+                        <dl>
+                            <div>
+                                <dt>Old regex AX parse</dt>
+                                <dd data-ax-old>127 ms</dd>
+                            </div>
+                            <div>
+                                <dt>Fixed AXValueGetValue</dt>
+                                <dd data-ax-new>49 ms</dd>
+                            </div>
+                            <div>
+                                <dt>Share of 1,290 ms LLM turn</dt>
+                                <dd data-ax-share>3.8% (below 300 ms gate)</dd>
+                            </div>
+                        </dl>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <footer class="wide colophon">
+            <div class="links">
+                <a href="index.html">Findings</a>
+                <a href="install.html">Install guide</a>
+                <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/ARCHITECTURE.md"
+                    >ARCHITECTURE.md</a
+                >
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                    >BENCHMARKS.md</a
+                >
+                <a href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                    >Apache License 2.0</a
+                >
+            </div>
+            <p>
+                Nathan Aldyth Prananta G. LOKI is a Final Year Project at Sunway
+                University, Malaysia.
+            </p>
+            <p>
+                Set in Source Serif 4 by Adobe, under the SIL Open Font License
+                1.1.
+            </p>
+        </footer>
+    </body>
+</html>
