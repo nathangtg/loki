@@ -39,7 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings: settings, hotkeys: hotkeys, serverAddress: controller.serverAddress
     )
     private lazy var onboardingWindow = OnboardingWindowController(
-        settings: settings, serverAddress: controller.serverAddress
+        settings: settings,
+        serverAddress: controller.serverAddress,
+        onChooseModel: { [weak self] in self?.showModelsSettings() }
     )
     private let actionOverlay = ActionOverlayController()
     private var cancellables = Set<AnyCancellable>()
@@ -94,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         controller.onShowSettings = { [weak self] in
             self?.showSettings()
+        }
+        controller.onShowModelsSettings = { [weak self] in
+            self?.showModelsSettings()
         }
         controller.onShowOnboarding = { [weak self] in
             self?.onboardingWindow.show()
@@ -155,6 +160,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showSettings() {
         settingsWindow.show()
+    }
+
+    func showModelsSettings() {
+        settingsWindow.show(tab: .models)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

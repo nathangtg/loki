@@ -42,23 +42,44 @@ final class ServerCheckModel: ObservableObject {
 
 }
 
+enum SettingsTab: String, Hashable {
+    case general
+    case models
+    case shortcuts
+    case accessibility
+    case about
+}
+
+@MainActor
+final class SettingsNavigation: ObservableObject {
+    @Published var selectedTab: SettingsTab = .general
+}
+
 struct SettingsView: View {
     @ObservedObject var settings: LokiSettings
     @ObservedObject var hotkeys: HotkeyManager
+    @ObservedObject var navigation: SettingsNavigation
     let serverAddress: String
 
     var body: some View {
-        TabView {
+        TabView(selection: $navigation.selectedTab) {
             GeneralSettingsTab(settings: settings)
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
+            ModelsSettingsTab()
+                .tabItem { Label("Models", systemImage: "cpu") }
+                .tag(SettingsTab.models)
             ShortcutsSettingsTab(hotkeys: hotkeys)
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
+                .tag(SettingsTab.shortcuts)
             AccessibilitySettingsTab(settings: settings)
                 .tabItem { Label("Accessibility", systemImage: "accessibility") }
+                .tag(SettingsTab.accessibility)
             AboutSettingsTab(serverAddress: serverAddress)
                 .tabItem { Label("About", systemImage: "info.circle") }
+                .tag(SettingsTab.about)
         }
-        .frame(width: 500, height: 560)
+        .frame(width: 540, height: 600)
     }
 }
 

@@ -142,12 +142,50 @@ struct MenuBarPopoverView: View {
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            if let summary = runtime.readiness?.runtimeSummary {
-                Text(summary)
-                    .font(.system(size: 10.5))
-                    .foregroundColor(LokiDesign.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+            // Active model shortcut (1-click jump to Settings > Models)
+            Button {
+                onClose()
+                controller.showModelsSettings()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "cpu")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(LokiDesign.Colors.textSecondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(activeModelTitle)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(LokiDesign.Colors.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let summary = runtime.readiness?.runtimeSummary {
+                            Text(summary)
+                                .font(.system(size: 10))
+                                .foregroundColor(LokiDesign.Colors.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Text("Change")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(LokiDesign.Colors.textSecondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(LokiDesign.Colors.textTertiary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    LokiDesign.Colors.surface,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(LokiDesign.Colors.hairline, lineWidth: 0.8)
+                )
             }
+            .buttonStyle(.plain)
+            .help("Choose an Ollama or local model file")
 
             Divider()
 
@@ -187,6 +225,14 @@ struct MenuBarPopoverView: View {
         .padding(14)
         .frame(width: 340)
         .onAppear { runtime.check() }
+    }
+
+    private var activeModelTitle: String {
+        if let active = runtime.readiness?.activeLlm {
+            let prefix = active.backendKind?.shortBadge ?? active.backend
+            return "\(prefix) · \(active.displayName)"
+        }
+        return "Choose Model…"
     }
 
     private func sendDraft() {
