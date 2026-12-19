@@ -12,27 +12,31 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from src.server.voice import cancel_voice_sessions, get_voice_manager
+from src.graph.llm import call_llm_audio
+from src.runtime_memory import is_constrained
+from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
 from src.server.config import (
+    EVICT_TARGETS,
     LOGGER,
+    THERMAL_LEVELS,
+    evict_models,
     get_stt_engine,
+    job_cancel_events,
+    job_done_events,
+    job_events,
+    job_progress,
     jobs,
     jobs_lock,
-    job_cancel_events,
-    job_events,
-    job_done_events,
-    job_progress,
+    set_thermal_level,
 )
 from src.server.pipeline import run_pipeline_async, stop_system_speech
 from src.server.readiness import readiness
 from src.server.screen_buffer import get_screen_buffer
+from src.server.voice import cancel_voice_sessions, get_voice_manager
 from src.tools.utils.cgevent_poster import get_poster
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
 from src.voice.wav_utils import VOICE_SAMPLE_RATE_HZ, read_wav_as_16k_mono_f32
-from src.graph.llm import call_llm_audio
-from src.runtime_memory import is_constrained
-from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
 
 VOICE_LOGGER = LOGGER.getChild("voice.http")
 
@@ -40,6 +44,9 @@ _STT_CHUNK_SECONDS = 0.1
 _AUDIO_SUFFIXES = (("mp3", ".mp3"), ("flac", ".flac"))
 _TRUTHY_HEADER_VALUES = ("1", "true", "yes")
 _JOB_TTL_SECONDS = 1800
+_RUNTIME_BODY_MAX_BYTES = 1024
+_EVICT_WAIT_SECONDS = {"idle": 0.0, "memory_warning": 0.0, "memory_critical": 2.0}
+_EVICT_REASONS = frozenset(_EVICT_WAIT_SECONDS)
 
 
 def _audio_suffix(content_type: str) -> str:
@@ -85,7 +92,9 @@ def _transcribe_audio(audio_data: bytes, suffix: str) -> tuple[str, Any]:
     except Exception as stt_err:
         # The LLM-audio fallback needs the multimodal projector, which the 8 GB profile never loads.
         if strict_offline() or is_constrained():
-            raise OfflinePolicyError("Local speech recognition is unavailable. Verify Moonshine or submit text.") from None
+            raise OfflinePolicyError(
+                "Local speech recognition is unavailable. Verify Moonshine or submit text."
+            ) from None
         LOGGER.warning("Speculative STT failed, falling back to LLM audio: %s", stt_err)
         return call_llm_audio(wav_path), None
     finally:
@@ -157,8 +166,11 @@ class LokiHandler(BaseHTTPRequestHandler):
 
         headers = self.headers.get_all("Authorization", [])
         scheme, _, value = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
-        if (scheme.lower() != "bearer" or not value.isascii()
-                or not secrets.compare_digest(value, self.server.api_token)):
+        if (
+            scheme.lower() != "bearer"
+            or not value.isascii()
+            or not secrets.compare_digest(value, self.server.api_token)
+        ):
             self._respond(401, {"status": "error", "message": "Local API authentication required"})
             return False
         return True
@@ -182,6 +194,10 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._handle_reply()
         if path == "/voice/session":
             return self._handle_voice_create_session()
+        if path == "/runtime/evict":
+            return self._handle_runtime_evict()
+        if path == "/runtime/throttle":
+            return self._handle_runtime_throttle()
         voice_match = self._match_voice_session_path(path)
         if voice_match:
             session_id, action = voice_match
@@ -202,7 +218,7 @@ class LokiHandler(BaseHTTPRequestHandler):
         prefix = "/voice/session/"
         if not path.startswith(prefix):
             return None
-        rest = path[len(prefix):]
+        rest = path[len(prefix) :]
         if "/" not in rest:
             return None
         session_id, action = rest.split("/", 1)
@@ -226,6 +242,47 @@ class LokiHandler(BaseHTTPRequestHandler):
         job_id = _start_job(command, [], {"client_handles_tts": _client_wants_tts(self.headers)}, "job")
 
         self._respond(202, {"status": "accepted", "job_id": job_id})
+
+    def _read_small_json(self) -> dict[str, Any] | None:
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= _RUNTIME_BODY_MAX_BYTES:
+                raise ValueError
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError
+            return body
+        except (ValueError, UnicodeError):
+            self._respond(400, {"status": "error", "message": "Invalid JSON"})
+            return None
+
+    def _handle_runtime_evict(self):
+        body = self._read_small_json()
+        if body is None:
+            return
+        targets, reason = body.get("targets"), body.get("reason")
+        if (
+            not isinstance(targets, list)
+            or not targets
+            or not all(isinstance(t, str) for t in targets)
+            or not set(targets) <= set(EVICT_TARGETS)
+            or reason not in _EVICT_REASONS
+        ):
+            return self._respond(400, {"status": "error", "message": "Invalid targets or reason"})
+        wait_s = _EVICT_WAIT_SECONDS[reason]
+        results = evict_models(dict.fromkeys(targets), wait_s=wait_s)
+        LOGGER.info("Runtime eviction (%s): %s", reason, results)
+        busy = "busy" in results.values()
+        self._respond(409 if busy else 200, {"status": "busy" if busy else "ok", "results": results})
+
+    def _handle_runtime_throttle(self):
+        body = self._read_small_json()
+        if body is None:
+            return
+        level = body.get("thermal_level")
+        if level not in THERMAL_LEVELS:
+            return self._respond(400, {"status": "error", "message": "Invalid thermal_level"})
+        self._respond(200, {"status": "ok", "thermal_level": set_thermal_level(level)})
 
     def _handle_cancel(self):
         stop_system_speech()
@@ -402,7 +459,8 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._respond(400, {"status": "error", "message": "Invalid activation source"})
         try:
             session = get_voice_manager().create_session(
-                activation_source=activation_source, client_handles_tts=_client_wants_tts(self.headers),
+                activation_source=activation_source,
+                client_handles_tts=_client_wants_tts(self.headers),
             )
         except VoiceError as exc:
             return self._respond_voice_error(exc)
@@ -565,6 +623,7 @@ class LokiHandler(BaseHTTPRequestHandler):
                 after = None
 
             if after is not None and wait_ms:
+
                 def has_progress() -> bool:
                     job = jobs.get(job_id)
                     return job is None or job.get("status") != "running" or len(job.get("messages", ())) > after

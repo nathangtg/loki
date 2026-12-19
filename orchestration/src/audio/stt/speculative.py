@@ -7,6 +7,8 @@ from typing import Callable, Optional, Sequence, Union
 
 import numpy as np
 
+from src.audio.stt.adapter import MoonshineStreamingAdapter
+from src.audio.stt.artifacts import MoonshineVariant
 from src.audio.stt.exceptions import (
     ModelNotLoadedError,
     SessionNotFoundError,
@@ -26,8 +28,6 @@ from src.audio.stt.session import (
     FinalTranscript,
     SessionState,
 )
-from src.audio.stt.adapter import MoonshineStreamingAdapter
-from src.audio.stt.artifacts import MoonshineVariant
 
 LOGGER = logging.getLogger("loki.stt.speculative")
 
@@ -204,9 +204,7 @@ class SpeculativeStreamSession:
                         self._audio_buffer,
                         sample_rate=SAMPLE_RATE_HZ,
                     )
-                    verified_text = " ".join(
-                        line.text.strip() for line in verifier_res.lines if line.text.strip()
-                    )
+                    verified_text = " ".join(line.text.strip() for line in verifier_res.lines if line.text.strip())
                     if verified_text.strip():
                         chosen_text = verified_text
                         num_lines = len(verifier_res.lines)
@@ -306,6 +304,7 @@ class SpeculativeStreamingEngine:
         self.entropy_threshold = entropy_threshold
         self.ambiguity_ratio_trigger = ambiguity_ratio_trigger
         self.update_interval = update_interval
+        self.verification_override: Optional[str] = None
 
         self.draft_adapter = MoonshineStreamingAdapter(
             variant=MoonshineVariant.TINY_STREAMING,
@@ -328,6 +327,10 @@ class SpeculativeStreamingEngine:
                 self.draft_adapter.load()
         LOGGER.info("stt: SpeculativeStreamingEngine draft model loaded (verifier lazy on demand)")
 
+    @property
+    def has_active_sessions(self) -> bool:
+        return bool(self._active_sessions)
+
     def unload(self) -> None:
         with self._lock:
             for s in list(self._active_sessions.values()):
@@ -345,6 +348,8 @@ class SpeculativeStreamingEngine:
         on_partial: Optional[Callable[[str, int], None]] = None,
         on_final: Optional[Callable[[FinalTranscript], None]] = None,
     ) -> SpeculativeStreamSession:
+        if self.verification_override:
+            verification_policy = self.verification_override
         with self._lock:
             if not self.is_loaded:
                 raise ModelNotLoadedError("Speculative engine models are not loaded")

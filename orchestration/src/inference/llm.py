@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import json
 import logging
 import os
@@ -44,12 +45,15 @@ _mm_llm_instance = None
 _llm_lock = threading.Lock()
 # llama.cpp and MLX contexts are not thread-safe; warmup and jobs must not decode concurrently.
 _infer_lock = threading.RLock()
+_last_used_monotonic: Optional[float] = None
 
 
 def _multimodal_unavailable(feature: str) -> RuntimeError:
     if is_constrained():
         return RuntimeError(f"{feature} is disabled on the 8 GB memory profile (LOKI_MEMORY_PROFILE=8gb).")
     return RuntimeError(f"{feature} requires LOKI_MMPROJ_PATH to be set (Gemma4ChatHandler with mmproj).")
+
+
 _mlx_instance: Optional[tuple] = None
 _mlx_backend_kind: str = "mlx_lm"
 _mlx_prompt_cache: Optional[dict] = None
@@ -68,9 +72,7 @@ def _get_mlx_llm() -> tuple:
 
         target_path = MLX_MODEL_PATH or MODEL_PATH
         if not target_path:
-            raise RuntimeError(
-                "LOKI_MLX_MODEL_PATH (or LOKI_MODEL_PATH) is not set for MLX backend."
-            )
+            raise RuntimeError("LOKI_MLX_MODEL_PATH (or LOKI_MODEL_PATH) is not set for MLX backend.")
 
         configure_mlx()
         LOGGER.info("llm: loading MLX model %s into Apple Silicon Unified Memory", target_path)
@@ -324,17 +326,22 @@ def _get_llm():
                 )
                 LOGGER.info(
                     "llm: self-speculative decoding enabled (prompt-lookup, ngram=%d, num_pred=%d)",
-                    PROMPT_LOOKUP_NGRAM, PROMPT_LOOKUP_NUM_PRED,
+                    PROMPT_LOOKUP_NGRAM,
+                    PROMPT_LOOKUP_NUM_PRED,
                 )
             except Exception as exc:
-                LOGGER.warning("llm: prompt-lookup decoding unavailable, continuing without speculative decoding: %s", exc)
+                LOGGER.warning(
+                    "llm: prompt-lookup decoding unavailable, continuing without speculative decoding: %s", exc
+                )
 
         if "draft_model" in kwargs:
             kwargs["logits_all"] = True
 
         LOGGER.info(
             "llm: loading text GGUF model %s (n_ctx=%d, n_gpu_layers=%d)",
-            MODEL_PATH, N_CTX, N_GPU_LAYERS,
+            MODEL_PATH,
+            N_CTX,
+            N_GPU_LAYERS,
         )
         _llm_instance = Llama(**kwargs)
         if PROMPT_CACHE_MB > 0:
@@ -374,6 +381,39 @@ def _get_mm_llm():
         _mm_llm_instance = Llama(**kwargs)
 
     return _mm_llm_instance
+
+
+class LLMBusyError(RuntimeError):
+    """Raised when an unload is requested while inference holds the lock."""
+
+
+def last_used_monotonic() -> Optional[float]:
+    return _last_used_monotonic
+
+
+def is_llm_loaded() -> bool:
+    return any(inst is not None for inst in (_llm_instance, _mm_llm_instance, _mlx_instance))
+
+
+def unload_llm(wait_s: float = 0.0) -> bool:
+    """Drops every resident LLM backend; the next call_llm reloads lazily.
+
+    Raises LLMBusyError if an in-flight generation does not release the inference lock within wait_s.
+    """
+    global _llm_instance, _mm_llm_instance, _mlx_instance, _mlx_prompt_cache
+    if not _infer_lock.acquire(timeout=max(0.0, wait_s)):
+        raise LLMBusyError("LLM inference is active")
+    try:
+        with _llm_lock:
+            was_loaded = is_llm_loaded()
+            _llm_instance = _mm_llm_instance = _mlx_instance = _mlx_prompt_cache = None
+    finally:
+        _infer_lock.release()
+    gc.collect()
+    release_mlx_cache()
+    if was_loaded:
+        LOGGER.info("llm: models unloaded")
+    return was_loaded
 
 
 def reset_kv_cache() -> None:
@@ -432,13 +472,19 @@ def call_llm(
     elif images:
         LOGGER.debug("llm: images param ignored (no MMPROJ_PATH set)")
 
+    global _last_used_monotonic
+    _last_used_monotonic = time.monotonic()
     if grammar is None and json_format:
         grammar = load_grammar(GENERIC_JSON_OBJECT_GRAMMAR)
 
-    chat_messages = messages if messages is not None else [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
+    chat_messages = (
+        messages
+        if messages is not None
+        else [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+    )
 
     if LLM_BACKEND == "mlx" and not images:
         try:

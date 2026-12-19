@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import logging
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ _GGUF_CONTEXT_TOKENS = 512
 
 _embedding_model = None
 _embedding_lock = threading.Lock()
+_last_used_monotonic: float | None = None
 _QUERY_VEC_CACHE: OrderedDict[str, list[float]] = OrderedDict()
 _DOC_VEC_CACHE: OrderedDict[str, Any] = OrderedDict()
 _QUERY_CACHE_MAX = 128
@@ -146,7 +149,34 @@ def _apply_mrl(vec: Any) -> Any:
     return arr / norms
 
 
+def _touch() -> None:
+    global _last_used_monotonic
+    _last_used_monotonic = time.monotonic()
+
+
+def last_used_monotonic() -> float | None:
+    return _last_used_monotonic
+
+
+def is_embedding_loaded() -> bool:
+    return _embedding_model is not None
+
+
+def unload_embedding_model() -> bool:
+    """Drops the resident embedding backend; the next embed call reloads it lazily."""
+    global _embedding_model
+    with _embedding_lock:
+        model, _embedding_model = _embedding_model, None
+    if model is None:
+        return False
+    del model
+    gc.collect()
+    LOGGER.info("Embedding model unloaded")
+    return True
+
+
 def get_embedding_model():
+    _touch()
     if strict_offline():
         raise OfflinePolicyError("Strict offline mode uses lexical ranking instead of optional embedding models.")
     global _embedding_model
@@ -243,17 +273,9 @@ def embed_documents(texts: list[str], batch_size: int = 32, use_cache: bool = Tr
     if missing_texts:
         model = get_embedding_model()
         if hasattr(model, "encode_document"):
-            new_vecs = _apply_mrl(
-                model.encode_document(
-                    missing_texts, batch_size=batch_size, convert_to_numpy=True
-                )
-            )
+            new_vecs = _apply_mrl(model.encode_document(missing_texts, batch_size=batch_size, convert_to_numpy=True))
         else:
-            new_vecs = _apply_mrl(
-                model.encode(
-                    missing_texts, batch_size=batch_size, convert_to_numpy=True
-                )
-            )
+            new_vecs = _apply_mrl(model.encode(missing_texts, batch_size=batch_size, convert_to_numpy=True))
         new_vecs = np.asarray(new_vecs, dtype=np.float32)
         for t, v in zip(missing_texts, new_vecs):
             _DOC_VEC_CACHE[t] = v

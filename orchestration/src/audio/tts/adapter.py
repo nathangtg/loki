@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import gc
 import logging
 import math
 import re
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +15,6 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from src.audio.tts.artifacts import KokoroRuntime, load_kokoro_runtime
-from src.runtime_memory import release_mlx_cache
 from src.audio.tts.exceptions import (
     TTSCancelledError,
     TTSError,
@@ -22,6 +23,7 @@ from src.audio.tts.exceptions import (
     TTSSynthesisError,
     TTSValidationError,
 )
+from src.runtime_memory import release_mlx_cache
 
 LOGGER = logging.getLogger("loki.tts")
 
@@ -31,6 +33,7 @@ PCM_FRAME_SAMPLES = PCM_SAMPLE_RATE_HZ * PCM_FRAME_DURATION_MS // 1_000
 PCM_FRAME_BYTES = PCM_FRAME_SAMPLES * 4
 MAX_TEXT_CHARS = 4_000
 MAX_SEGMENT_CHARS = 240
+_segment_chars = MAX_SEGMENT_CHARS
 MAX_AUDIO_SEGMENT_SAMPLES = PCM_SAMPLE_RATE_HZ * 60
 _SESSION_ID_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _SENTENCE_BOUNDARY_PATTERN = re.compile(r"(?<=[.!?…])\s+")
@@ -94,6 +97,7 @@ class KokoroStreamingAdapter:
         self.model_dir = model_dir
         self._runtime_loader = runtime_loader
         self._runtime: KokoroRuntime | None = None
+        self.last_used_monotonic: float | None = None
         self._active: _GenerationState | None = None
         self._generation_id = 0
         self._state_lock = threading.Lock()
@@ -108,11 +112,34 @@ class KokoroStreamingAdapter:
         runtime = self._runtime
         return None if runtime is None else runtime.model
 
+    @property
+    def is_busy(self) -> bool:
+        return self._active is not None
+
     def load(self) -> None:
         with self._state_lock:
+            self.last_used_monotonic = time.monotonic()
             if self._runtime is not None:
                 return
             self._runtime = self._runtime_loader(self.model_dir)
+
+    def unload(self) -> bool:
+        """Drops the Kokoro runtime and MLX cache; the next load() reloads it."""
+        with self._state_lock:
+            if self._active is not None:
+                self._active.cancelled = True
+                self._active = None
+            self._generation_id += 1
+        with self._inference_lock:
+            with self._state_lock:
+                runtime, self._runtime = self._runtime, None
+        if runtime is None:
+            return False
+        del runtime
+        gc.collect()
+        release_mlx_cache()
+        LOGGER.info("tts: Kokoro runtime unloaded")
+        return True
 
     def synthesize(
         self,
@@ -131,6 +158,7 @@ class KokoroStreamingAdapter:
         with self._state_lock:
             if self._runtime is None:
                 raise TTSModelNotLoadedError()
+            self.last_used_monotonic = time.monotonic()
             if self._active is not None:
                 self._active.stale = True
             self._generation_id += 1
@@ -235,6 +263,12 @@ class KokoroStreamingAdapter:
                 self._active = None
 
 
+def set_segment_chars(limit: int | None) -> None:
+    """Caps Kokoro segment size (shorter segments mean less work per decode burst); None restores the default."""
+    global _segment_chars
+    _segment_chars = MAX_SEGMENT_CHARS if limit is None else max(40, min(int(limit), MAX_SEGMENT_CHARS))
+
+
 def _validate_and_segment_text(text: str) -> str:
     if not isinstance(text, str):
         raise TTSValidationError("Speech text must be a string")
@@ -251,7 +285,7 @@ def _validate_and_segment_text(text: str) -> str:
         current_length = 0
         for word in words:
             added = len(word) + (1 if current else 0)
-            if current and current_length + added > MAX_SEGMENT_CHARS:
+            if current and current_length + added > _segment_chars:
                 segments.append(" ".join(current))
                 current = [word]
                 current_length = len(word)
