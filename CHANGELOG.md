@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- (2026-12-19) `LOKI_MEMORY_PROFILE` memory profile (`8gb` / `standard` / `auto`; auto-selects `8gb` on Macs with ≤ 8 GB RAM), reported in startup logs and `/ready`. The 8 GB profile disables mlock, vision (`LOKI_MMPROJ_PATH`), prompt compression and the torch embedding backend, uses `n_batch=256`, and caps the MLX cache.
+- (2026-12-19) llama.cpp `EmbeddingGemma` GGUF embedding backend with a pinned manifest and `make embeddings-gguf` (no torch; ~335 MB footprint, 0.99 top-10 agreement with sentence-transformers).
+- (2026-12-19) `orchestration/scripts/benchmarks/memory_budget.py` for combined server + LokiOrb footprint sampling, `src/runtime_memory.py` `phys_footprint` helpers, footprint reporting in `benchmark_pipeline.py`, and `BENCHMARKS.md` for measured results.
+- (2026-12-19) One inference lock around model calls; LokiOrb stops screen capture when the server refuses frames.
 - (2026-12-17) Deterministic `SafetyGate` (`orchestration/src/graph/safety_gate.py`) blocking macOS session shortcuts (`Control+Cmd+Q`, `Cmd+Shift+Q`, `Cmd+Option+Esc`) and destructive shell payloads, and requiring user confirmation for close/quit shortcuts (`Cmd+Q`/`Cmd+W`), multi-line typing, risky click targets, and destructive `AXSheet`/`AXDialog` actions.
 - (2026-12-17) Native Quartz `CGEventPoster` (`orchestration/src/tools/utils/cgevent_poster.py`) with `LOKI_EVENT_TAG` stamping, **Background** mode (`AX` + `CGEventPostToPid` with WindowServer fields 91/92, Unicode typing, and verified `AXSelectedTextRange` `Cmd+A`), **Drive** mode (HID events with front-to-back window-occlusion checking), `HeldState` release on abort, and Carbon `UCKeyTranslate` keyboard-layout-aware shortcut resolution.
 - (2026-12-17) Global Double-Esc emergency kill switch and human-takeover `InputArbiter` (`KillSwitchTap`, `KillSwitchDetector`, `InputArbiter`) wired to `POST /cancel` on the orchestration server.
@@ -25,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- (2026-12-19) llama-cpp prompt cache now defaults to `0` (off) instead of `512` MB; `.env.example` updated with mlock and prompt-cache guidance. This removes the ~250 MB per-call logits-copy growth measured in `BENCHMARKS.md`.
 - (2026-12-17) Hardened Accessibility observation and execution (`ax_locator.py`, `observe.py`, `macui_tools.py`): per-app `AXUIElementSetMessagingTimeout` (0.12s), `AXSecureTextField` value masking, transient-layer prioritization (`AXMenu`, `AXPopover`, `AXSheet`, `AXDialog`), pre-action `verify_ax_node_fresh` staleness checks, and `AXSelectedText` insertion with 200ms settling poll.
 - (2026-12-17) Refined SwiftUI design system (`LokiDesign.swift`, `ExpandedCardView.swift`, `BubbleView.swift`) to a neutral monochrome Liquid Glass aesthetic, removing purple/blue gradients.
 - (2026-12-17) Overhauled `README.md` with local-first positioning, comparison table, native macOS latency benchmarks, and `make quickstart` instructions.
