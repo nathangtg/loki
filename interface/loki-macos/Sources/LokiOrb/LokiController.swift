@@ -106,6 +106,8 @@ final class LokiController: ObservableObject {
     private let streamingVoiceEnabled = ProcessInfo.processInfo.environment["LOKI_STREAMING_VOICE"] != "0"
     private var pollTask: Task<Void, Never>? = nil
     private var captureLoopTask: Task<Void, Never>? = nil
+    /// Set once the server refuses screen frames (strict offline or 8 GB memory profile).
+    private var screenFramesRefused = false
     private var settleTask: Task<Void, Never>? = nil
     /// Pending single restart of the wake listener after an unexpected microphone stop.
     private var wakeRetryTask: Task<Void, Never>? = nil
@@ -291,14 +293,17 @@ final class LokiController: ObservableObject {
     // MARK: - Screen capture loop (macOS 14+)
 
     private func startScreenCaptureLoopIfEnabled() {
-        guard settings.visionFallbackEnabled, captureLoopTask == nil else { return }
+        guard settings.visionFallbackEnabled, !screenFramesRefused, captureLoopTask == nil else { return }
         if #available(macOS 14.0, *) {
             captureLoopTask = Task { [weak self] in
                 var first = true
                 while !Task.isCancelled {
                     guard let self, self.phase == .thinking || self.phase == .executing else { break }
                     if let frame = try? await self.screenCapture.captureOnce(forceEmit: first) {
-                        await self.client.uploadScreenFrame(frame)
+                        guard await self.client.uploadScreenFrame(frame) else {
+                            self.screenFramesRefused = true
+                            break
+                        }
                         first = false
                     }
                     try? await Task.sleep(nanoseconds: 1_000_000_000)

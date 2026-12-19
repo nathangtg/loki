@@ -20,7 +20,15 @@ struct ServerReadiness: Decodable {
     }
 
     let profile: String
+    /// "8gb" or "standard"; older servers omit it.
+    let memoryProfile: String?
     let components: [String: Component]
+
+    enum CodingKeys: String, CodingKey {
+        case profile
+        case memoryProfile = "memory_profile"
+        case components
+    }
 }
 
 struct OrchestrateResultPayload: Decodable {
@@ -239,8 +247,11 @@ final class OrchestrationClient {
         }
     }
 
-    func uploadScreenFrame(_ frame: CapturedScreenFrame) async {
-        guard var req = try? await request("screen/frame", method: "POST") else { return }
+    /// Returns false when the server refuses frames (strict offline or the 8 GB memory profile),
+    /// so the caller can stop capturing instead of encoding frames nobody reads.
+    @discardableResult
+    func uploadScreenFrame(_ frame: CapturedScreenFrame) async -> Bool {
+        guard var req = try? await request("screen/frame", method: "POST") else { return true }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 3
         let payload: [String: Any] = [
@@ -259,9 +270,14 @@ final class OrchestrationClient {
             ],
             "jpeg_b64": frame.jpeg.base64EncodedString(),
         ]
-        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return true }
         req.httpBody = body
-        _ = try? await send(req)
+        do {
+            _ = try await send(req)
+        } catch LocalAPIError.unauthorized {
+            return false
+        } catch {}
+        return true
     }
 }
 
