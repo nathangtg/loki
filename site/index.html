@@ -1,0 +1,1928 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+        />
+        <title>
+            LOKI findings: a macOS agent that runs on the Mac, measured
+        </title>
+        <meta
+            name="description"
+            content="Measured memory, latency and engineering decisions from LOKI, an on-device macOS assistant. Every number opens its machine, commit and procedure."
+        />
+        <meta name="theme-color" content="#f4efe3" />
+        <link rel="icon" href="assets/loki.svg" type="image/svg+xml" />
+        <link
+            rel="preload"
+            href="fonts/source-serif-4-latin-400-normal.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link rel="stylesheet" href="css/site.css" />
+        <script src="js/site.js" defer></script>
+    </head>
+    <body id="top">
+        <a class="skip" href="#main">Skip to the findings</a>
+
+        <header class="wide masthead">
+            <a class="brand" href="#top"
+                ><img
+                    src="assets/loki.svg"
+                    alt=""
+                    width="32"
+                    height="32"
+                /><span>LOKI</span></a
+            >
+            <nav aria-label="Project links">
+                <a href="https://github.com/nathangtg/loki">Source</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                    >Benchmarks</a
+                >
+                <a href="https://github.com/nathangtg/loki/blob/main/ROADMAP.md"
+                    >Roadmap</a
+                >
+            </nav>
+        </header>
+
+        <nav class="toc" aria-label="Sections">
+            <ul class="wide">
+                <li><a href="#decisions">Decisions</a></li>
+                <li><a href="#memory">Memory</a></li>
+                <li><a href="#latency">Latency</a></li>
+                <li><a href="#control">Native control</a></li>
+                <li><a href="#decoding">Decoding</a></li>
+                <li><a href="#safety">Safety</a></li>
+                <li><a href="#open">Not yet measured</a></li>
+                <li><a href="#method">Method</a></li>
+            </ul>
+        </nav>
+
+        <main id="main">
+            <div class="wide hero">
+                <div class="hero-text">
+                    <div class="title-block">
+                        <h1>A macOS agent that runs on the Mac, measured</h1>
+                        <p class="dateline">
+                            Findings from LOKI, an on-device assistant that
+                            operates macOS apps by voice or text. Measured on an
+                            Apple M4 Mac with 16&nbsp;GB of RAM, with the
+                            8&nbsp;GB memory profile forced, on 19&nbsp;December
+                            2026. Final Year Project, Sunway University.
+                        </p>
+                    </div>
+
+                    <div class="row after-title">
+                        <div class="main">
+                            <p class="lede">
+                                LOKI plans, listens and speaks with models that
+                                never leave the Mac. Getting there on a small
+                                machine was a memory problem. With the old
+                                defaults the language-model process grew to
+                                <button type="button" class="n" data-prov="llm">
+                                    2,752&nbsp;MB
+                                </button>
+                                after ten calls. With the 8&nbsp;GB profile it
+                                stays at
+                                <button type="button" class="n" data-prov="llm">
+                                    313&nbsp;MB</button
+                                >. The embedding model went from
+                                <button
+                                    type="button"
+                                    class="n"
+                                    data-prov="embed"
+                                >
+                                    1,511&nbsp;MB
+                                </button>
+                                to
+                                <button
+                                    type="button"
+                                    class="n"
+                                    data-prov="embed"
+                                >
+                                    335&nbsp;MB</button
+                                >. Server and app together idle at
+                                <button
+                                    type="button"
+                                    class="n"
+                                    data-prov="idle"
+                                >
+                                    535&nbsp;MB</button
+                                >, against a budget of 4,500&nbsp;MB.
+                            </p>
+                            <p>
+                                Several results were negative, and they are
+                                reported as findings. A native Swift walker of
+                                the Accessibility tree was only 1.0 to 1.7 times
+                                faster than Python once a one-function bug was
+                                fixed, so the rewrite was rejected. The one
+                                CPU-bound Python hot path fell from
+                                <button type="button" class="n" data-prov="mlx">
+                                    964&nbsp;ms
+                                </button>
+                                to
+                                <button type="button" class="n" data-prov="mlx">
+                                    0.11&nbsp;ms
+                                </button>
+                                without leaving Python. What has not been
+                                measured yet, including a run on a real
+                                8&nbsp;GB Mac, is listed under
+                                <a href="#open">Not yet measured</a>.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <section
+                    class="plates"
+                    aria-label="Memory before and after, four small multiples on one scale"
+                >
+                    <p class="plates-head">
+                        <span
+                            >Figures 1 to 4 share one scale: 0 to 3,000&nbsp;MB
+                            of process footprint. Hatched columns are the
+                            earlier setting, green columns the current one.
+                            Underlined numbers open their source.</span
+                        >
+                    </p>
+
+                    <figure
+                        class="plate"
+                        data-plot="columns"
+                        data-max="3000"
+                        data-step="1000"
+                        data-axis="first"
+                    >
+                        <figcaption>
+                            <b>Fig. 1</b> LLM process after ten calls
+                            <span class="stamp"
+                                >Mac16,12, 2026-12-19,
+                                <button type="button" class="n" data-prov="llm">
+                                    source
+                                </button></span
+                            >
+                        </figcaption>
+                        <table class="data">
+                            <caption>
+                                LLM process footprint after ten calls, in MB
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th>Setting</th>
+                                    <th class="num">MB</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr data-kind="old">
+                                    <th>Old defaults</th>
+                                    <td class="num" data-v="2752">2,752</td>
+                                </tr>
+                                <tr data-kind="new">
+                                    <th>8&nbsp;GB profile</th>
+                                    <td class="num" data-v="313">313</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <p class="plate-note">
+                            Old defaults: mlock on and a 512&nbsp;MB prompt
+                            cache. Profile: both off.
+                        </p>
+                    </figure>
+
+                    <figure
+                        class="plate"
+                        data-plot="columns"
+                        data-max="3000"
+                        data-step="1000"
+                    >
+                        <figcaption>
+                            <b>Fig. 2</b> Embedding model, footprint added
+                            <span class="stamp"
+                                >Mac16,12, 2026-12-19,
+                                <button
+                                    type="button"
+                                    class="n"
+                                    data-prov="embed"
+                                >
+                                    source
+                                </button></span
+                            >
+                        </figcaption>
+                        <table class="data">
+                            <caption>
+                                Footprint added by the embedding model, in MB
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th>Backend</th>
+                                    <th class="num">MB</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr data-kind="old">
+                                    <th>torch, fp32</th>
+                                    <td class="num" data-v="1511">1,511</td>
+                                </tr>
+                                <tr data-kind="new">
+                                    <th>GGUF, Q8_0</th>
+                                    <td class="num" data-v="335">335</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <p class="plate-note">
+                            EmbeddingGemma-300M through sentence-transformers,
+                            then through llama.cpp.
+                        </p>
+                    </figure>
+
+                    <figure
+                        class="plate"
+                        data-plot="columns"
+                        data-max="3000"
+                        data-step="1000"
+                    >
+                        <figcaption>
+                            <b>Fig. 3</b> Kokoro speech, after synthesis
+                            <span class="stamp"
+                                >Mac16,12, 2026-12-19,
+                                <button
+                                    type="button"
+                                    class="n"
+                                    data-prov="kokoro"
+                                >
+                                    source
+                                </button></span
+                            >
+                        </figcaption>
+                        <table class="data">
+                            <caption>
+                                Kokoro footprint after three syntheses, range
+                                across runs, in MB
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th>Setting</th>
+                                    <th class="num">MB</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr data-kind="old">
+                                    <th>Standard</th>
+                                    <td
+                                        class="num"
+                                        data-lo="2655"
+                                        data-hi="2750"
+                                    >
+                                        2,655&ndash;2,750
+                                    </td>
+                                </tr>
+                                <tr data-kind="new">
+                                    <th>8&nbsp;GB profile</th>
+                                    <td
+                                        class="num"
+                                        data-lo="1018"
+                                        data-hi="1121"
+                                    >
+                                        1,018&ndash;1,121
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <p class="plate-note">
+                            The 8&nbsp;GB profile caps the MLX cache at
+                            256&nbsp;MB and clears it after each synthesis.
+                        </p>
+                    </figure>
+
+                    <figure
+                        class="plate"
+                        data-plot="columns"
+                        data-max="3000"
+                        data-step="1000"
+                    >
+                        <figcaption>
+                            <b>Fig. 4</b> Text-to-phonemes step, footprint added
+                            <span class="stamp"
+                                >Mac16,12, 2026-12-19,
+                                <button
+                                    type="button"
+                                    class="n"
+                                    data-prov="torch"
+                                >
+                                    source
+                                </button></span
+                            >
+                        </figcaption>
+                        <table class="data">
+                            <caption>
+                                Footprint added by Kokoro&rsquo;s
+                                text-to-phonemes step, in MB
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th>Install</th>
+                                    <th class="num">MB</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr data-kind="old">
+                                    <th>torch present</th>
+                                    <td class="num" data-v="333">333</td>
+                                </tr>
+                                <tr data-kind="new">
+                                    <th>torch absent</th>
+                                    <td class="num" data-v="187">187</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <p class="plate-note">
+                            The phonemes are identical either way. The whole
+                            voice path saves about 146&nbsp;MB.
+                        </p>
+                    </figure>
+                </section>
+            </div>
+
+            <!-- Decisions ---------------------------------------------------------- -->
+            <section class="band" id="decisions">
+                <div class="wide">
+                    <h2>Decisions the measurements made</h2>
+                    <div class="row">
+                        <div class="main">
+                            <p>
+                                Each row is a question that a number settled
+                                instead of a preference. Of thirteen, six ended
+                                in a change that was adopted and five in a
+                                rewrite that was rejected. One is deferred, and
+                                one, the real 8&nbsp;GB Mac, is still open.
+                                Rejections count as results: the gate that said
+                                no sits next to the gates that said yes.
+                            </p>
+                        </div>
+                        <aside class="note">
+                            <p>
+                                Decisions come from
+                                <a
+                                    href="https://github.com/nathangtg/loki/blob/main/ROADMAP.md"
+                                    >ROADMAP.md</a
+                                >. A rewrite stays closed unless its named gate
+                                trips.
+                            </p>
+                        </aside>
+                    </div>
+
+                    <p class="keys" aria-label="Key to verdicts">
+                        <span class="v" data-state="adopted"
+                            ><span class="mark"></span>Adopted</span
+                        >
+                        <span class="v" data-state="rejected"
+                            ><span class="mark"></span>Rejected</span
+                        >
+                        <span class="v" data-state="deferred"
+                            ><span class="mark"></span>Deferred</span
+                        >
+                        <span class="v" data-state="open"
+                            ><span class="mark"></span>Open</span
+                        >
+                    </p>
+
+                    <div class="table-wrap">
+                        <table class="ledger">
+                            <caption>
+                                <b>Table 1</b>
+                                Verdicts and the evidence behind each
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th>Question</th>
+                                    <th>Verdict</th>
+                                    <th>Evidence</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <th scope="row">
+                                        Fit the 8&nbsp;GB budget without a port
+                                    </th>
+                                    <td class="v" data-state="adopted">
+                                        <span class="mark"></span>Adopted, so
+                                        far
+                                    </td>
+                                    <td>
+                                        LLM process flat at 313&nbsp;MB (was
+                                        2,752&nbsp;MB), embeddings 335&nbsp;MB
+                                        (was 1,511&nbsp;MB), Kokoro about
+                                        1.0&nbsp;GB (was 2.7&nbsp;GB).
+                                        Acceptance on a real 8&nbsp;GB Mac is
+                                        still open.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Turn the llama-cpp prompt cache off by
+                                        default
+                                    </th>
+                                    <td class="v" data-state="adopted">
+                                        <span class="mark"></span>Adopted
+                                    </td>
+                                    <td>
+                                        Each call grew the process by about
+                                        250&nbsp;MB with the cache on and about
+                                        4&nbsp;MB with it off. The median call
+                                        took 0.58&nbsp;s in both cases.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Run the embedding model on llama.cpp
+                                        instead of torch
+                                    </th>
+                                    <td class="v" data-state="adopted">
+                                        <span class="mark"></span>Adopted
+                                    </td>
+                                    <td>
+                                        1,511 to 335&nbsp;MB and 1.73 to
+                                        0.34&nbsp;s to load. Cosine similarity
+                                        0.9999 against the torch vectors; top-10
+                                        overlap 0.99.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Take torch out of the default install
+                                    </th>
+                                    <td class="v" data-state="adopted">
+                                        <span class="mark"></span>Adopted
+                                    </td>
+                                    <td>
+                                        About 146&nbsp;MB less footprint and
+                                        about 0.5&nbsp;GB less disk, with
+                                        identical phonemes. Torch-based features
+                                        need
+                                        <code>make setup-full</code>.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Fix the Accessibility position and size
+                                        decoding
+                                    </th>
+                                    <td class="v" data-state="adopted">
+                                        <span class="mark"></span>Adopted
+                                    </td>
+                                    <td>
+                                        Decoding one value took about
+                                        108&nbsp;&micro;s through an exception
+                                        and a regex, and about 0.6&nbsp;&micro;s
+                                        through
+                                        <code>AXValueGetValue</code>. Edge walk:
+                                        59.7 to 21.9&nbsp;ms.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Index the MLX grammar mask
+                                    </th>
+                                    <td class="v" data-state="adopted">
+                                        <span class="mark"></span>Adopted
+                                    </td>
+                                    <td>
+                                        964 to 0.11&nbsp;ms of constraint
+                                        overhead for one action, with identical
+                                        masks.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Rewrite the Accessibility walk in Swift
+                                    </th>
+                                    <td class="v" data-state="rejected">
+                                        <span class="mark"></span>Rejected, for
+                                        now
+                                    </td>
+                                    <td>
+                                        After the fix, Swift is 1.0 to 1.7 times
+                                        faster. The gate is observe p95 above
+                                        300&nbsp;ms with more than 40% of the
+                                        time in Python; neither holds on the
+                                        apps measured.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Rewrite in Rust</th>
+                                    <td class="v" data-state="rejected">
+                                        <span class="mark"></span>Rejected
+                                    </td>
+                                    <td>
+                                        The only CPU-bound Python hot path
+                                        dropped to 0.11&nbsp;ms through a Python
+                                        index, leaving nothing for Rust to win.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">Rewrite in Go</th>
+                                    <td class="v" data-state="rejected">
+                                        <span class="mark"></span>Rejected
+                                    </td>
+                                    <td>
+                                        No hot path where Go helps. It has no
+                                        MLX or Metal support, and every call
+                                        into C or Apple frameworks pays a
+                                        crossing cost.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Port Kokoro&rsquo;s text-to-phonemes
+                                        step
+                                    </th>
+                                    <td class="v" data-state="rejected">
+                                        <span class="mark"></span>Rejected
+                                    </td>
+                                    <td>
+                                        The step costs 187&nbsp;MB and
+                                        1.1&nbsp;ms per sentence. A port could
+                                        save at most that; removing the unused
+                                        packages saved 146&nbsp;MB with no code
+                                        change.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Move the whole system to native Swift
+                                    </th>
+                                    <td class="v" data-state="rejected">
+                                        <span class="mark"></span>Rejected
+                                    </td>
+                                    <td>
+                                        Reopens only if MLX cannot reach
+                                        4.5&nbsp;GB after the full fallback
+                                        ladder and a port is chosen over
+                                        dropping MLX on 8&nbsp;GB.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Command speech-to-text in the Swift app
+                                    </th>
+                                    <td class="v" data-state="deferred">
+                                        <span class="mark"></span>Deferred
+                                    </td>
+                                    <td>
+                                        Needs replacing the speculative
+                                        Moonshine recogniser and an accuracy
+                                        comparison that passes.
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <th scope="row">
+                                        Pass the 8&nbsp;GB budget on a real
+                                        8&nbsp;GB Mac
+                                    </th>
+                                    <td class="v" data-state="open">
+                                        <span class="mark"></span>Open
+                                    </td>
+                                    <td>
+                                        Combined peak at or below 4.5&nbsp;GB,
+                                        swap-outs near zero, cold start under
+                                        30&nbsp;s. Not yet run.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Memory ----------------------------------------------------------------- -->
+            <section class="wide" id="memory">
+                <h2>Memory</h2>
+
+                <h3>
+                    A prompt cache that grew by a quarter of a gigabyte per call
+                </h3>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            The first profile of the language-model process
+                            found steady growth that had nothing to do with the
+                            model. llama-cpp-python&rsquo;s prompt cache copies
+                            the logits buffer after every completion: up to 512
+                            rows of a 262,144-token vocabulary at 4 bytes each,
+                            about 512&nbsp;MiB. The cache keeps those copies
+                            outside its own size cap. After ten calls the
+                            process had grown from 316 to
+                            <button type="button" class="n" data-prov="llm">
+                                2,752&nbsp;MB</button
+                            >.
+                        </p>
+                        <p>
+                            Turning the cache off, and mlock with it, held the
+                            process at
+                            <button type="button" class="n" data-prov="llm">
+                                313&nbsp;MB
+                            </button>
+                            after ten calls. The median call time did not
+                            change.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            The 3.1&nbsp;GB model file is memory-mapped. It
+                            shows up as 2.9&nbsp;GB of resident mapped file in
+                            <code>vmmap</code> and is not counted in
+                            <code>phys_footprint</code>. Without mlock those
+                            pages can be evicted, so on an 8&nbsp;GB Mac swap
+                            and page-ins matter as much as footprint.
+                        </p>
+                    </aside>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 2</b>
+                            LLM process footprint, ten short calls rotating five
+                            system prompts (<code>num_predict=24</code>)
+                            <button type="button" class="n" data-prov="llm">
+                                source
+                            </button>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Setting</th>
+                                <th class="num">After load</th>
+                                <th class="num">After 10 calls</th>
+                                <th class="num">Growth per call</th>
+                                <th class="num">Median call</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">
+                                    Old defaults: mlock on, 512&nbsp;MB prompt
+                                    cache
+                                </th>
+                                <td class="num">316&nbsp;MB</td>
+                                <td class="num">2,752&nbsp;MB</td>
+                                <td class="num">about 250&nbsp;MB</td>
+                                <td class="num">0.58&nbsp;s</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    8&nbsp;GB profile: mlock off, cache off,
+                                    <code>n_batch=256</code>
+                                </th>
+                                <td class="num">272&nbsp;MB</td>
+                                <td class="num">313&nbsp;MB</td>
+                                <td class="num">about 4&nbsp;MB</td>
+                                <td class="num">0.58&nbsp;s</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3>Embeddings without torch</h3>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            EmbeddingGemma-300M ranks interface elements.
+                            Through sentence-transformers in fp32 it added
+                            <button type="button" class="n" data-prov="embed">
+                                1,511&nbsp;MB
+                            </button>
+                            and took 1.73&nbsp;s to load. Through llama.cpp as a
+                            Q8_0 GGUF it added
+                            <button type="button" class="n" data-prov="embed">
+                                335&nbsp;MB
+                            </button>
+                            and loads in 0.34&nbsp;s. After the 256-dimension
+                            truncation the ranker uses, the two backends agree:
+                            cosine similarity 0.9999, top-10 overlap 0.99, and
+                            the same top result for all eight queries.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Compared on 56 UI labels and 8 queries, with both
+                            backends loaded in the same process.
+                        </p>
+                    </aside>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 3</b>
+                            Embedding backends
+                            <button type="button" class="n" data-prov="embed">
+                                source
+                            </button>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Backend</th>
+                                <th class="num">Load time</th>
+                                <th class="num">Footprint added</th>
+                                <th class="num">
+                                    Cosine vs torch (min / mean)
+                                </th>
+                                <th class="num">Top-10 overlap</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">
+                                    sentence-transformers, torch, fp32
+                                </th>
+                                <td class="num">1.73&nbsp;s</td>
+                                <td class="num">+1,511&nbsp;MB</td>
+                                <td class="num">reference</td>
+                                <td class="num">reference</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    llama.cpp GGUF,
+                                    <code>embeddinggemma-300M-Q8_0</code>
+                                </th>
+                                <td class="num">0.34&nbsp;s</td>
+                                <td class="num">+335&nbsp;MB</td>
+                                <td class="num">0.9999 / 0.9999</td>
+                                <td class="num">0.99</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3>Speech synthesis, and the torch that was never used</h3>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            Kokoro on MLX was the heaviest component. A process
+                            running only Kokoro sat near 405&nbsp;MB after load,
+                            then rose to 2,655&ndash;2,750&nbsp;MB after
+                            synthesis in the standard setting. The 8&nbsp;GB
+                            profile caps the MLX cache and clears it after each
+                            synthesis: 1,018&ndash;1,121&nbsp;MB. The first
+                            synthesis also loads the text-to-phonemes pipeline,
+                            which adds about 330&nbsp;MB.
+                        </p>
+                        <p>
+                            That pipeline imports torch and transformers without
+                            using them: thinc only checks that torch exists, and
+                            a curated-transformers plugin is installed because a
+                            package lists it as an extra. Hiding those packages
+                            from the imports left the phonemes identical and
+                            removed about
+                            <button type="button" class="n" data-prov="torch">
+                                146&nbsp;MB
+                            </button>
+                            and about 0.5&nbsp;GB of disk. An earlier draft of
+                            the notes had blamed all 330&nbsp;MB on torch, which
+                            was wrong.
+                        </p>
+                        <p>
+                            Peak memory also depends on how text is split. The
+                            same 70-character sentence peaked at 1,317&nbsp;MB
+                            as one segment and 912&nbsp;MB as two shorter
+                            sentences.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Kokoro&rsquo;s audio is not bit-reproducible between
+                            runs even with torch, so output was checked by
+                            successful synthesis and identical phonemes.
+                        </p>
+                    </aside>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 4</b>
+                            Kokoro on MLX, footprint over three syntheses of one
+                            70-character sentence
+                            <button type="button" class="n" data-prov="kokoro">
+                                source
+                            </button>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Setting</th>
+                                <th class="num">After load</th>
+                                <th class="num">After synthesis</th>
+                                <th class="num">Peak</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Standard, MLX default cache</th>
+                                <td class="num">406&nbsp;MB</td>
+                                <td class="num">2,655&ndash;2,750&nbsp;MB</td>
+                                <td class="num">2,922&nbsp;MB</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    8&nbsp;GB profile, 256&nbsp;MB cache limit,
+                                    cleared after each synthesis
+                                </th>
+                                <td class="num">404&nbsp;MB</td>
+                                <td class="num">1,018&ndash;1,121&nbsp;MB</td>
+                                <td class="num">2,104&nbsp;MB</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 5</b>
+                            The text-to-phonemes step on its own
+                            (<code>misaki.en.G2P</code>), fresh process, and the
+                            full 8&nbsp;GB-profile Kokoro
+                            <button type="button" class="n" data-prov="torch">
+                                source
+                            </button>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Install</th>
+                                <th class="num">Footprint added</th>
+                                <th class="num">
+                                    of which <code>import misaki</code>
+                                </th>
+                                <th class="num">of which spaCy model</th>
+                                <th class="num">Per sentence</th>
+                                <th class="num">Phonemes</th>
+                                <th class="num">
+                                    Full Kokoro, after synthesis / peak
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">torch installed</th>
+                                <td class="num">333&nbsp;MB</td>
+                                <td class="num">193&nbsp;MB</td>
+                                <td class="num">139&nbsp;MB</td>
+                                <td class="num">1.1&nbsp;ms</td>
+                                <td class="num">reference</td>
+                                <td class="num">
+                                    980&ndash;1,050 / 2,093&nbsp;MB
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">torch absent</th>
+                                <td class="num">187&nbsp;MB</td>
+                                <td class="num">68&nbsp;MB</td>
+                                <td class="num">118&nbsp;MB</td>
+                                <td class="num">1.1&nbsp;ms</td>
+                                <td class="num">identical</td>
+                                <td class="num">
+                                    851&ndash;884 / 1,956&nbsp;MB
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3>Against the 4.5&nbsp;GB budget</h3>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            The target for 8&nbsp;GB Macs is a combined peak
+                            <code>phys_footprint</code> of 4.5&nbsp;GB or less
+                            for the server and the app. With the language model
+                            loaded, the server idled at 446.5&nbsp;MB and the
+                            app at 88.4&nbsp;MB:
+                            <button type="button" class="n" data-prov="idle">
+                                534.9&nbsp;MB
+                            </button>
+                            combined, about one eighth of the budget. A full
+                            pipeline run peaked at
+                            <button
+                                type="button"
+                                class="n"
+                                data-prov="pipeline"
+                            >
+                                2,195&nbsp;MB
+                            </button>
+                            of footprint.
+                        </p>
+                        <p>
+                            Resident set size tells a different story: it peaked
+                            at 4,798&nbsp;MB during the same run, because the
+                            mapped model file counts toward it. The budget is
+                            defined on footprint, so RSS is shown only for
+                            context.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Warm-up cost, same run: speech recognition
+                            +110&nbsp;MB footprint (+162&nbsp;MB RSS); language
+                            model +297&nbsp;MB footprint (+3,059&nbsp;MB RSS).
+                            Footprint went from 84 to 491&nbsp;MB.
+                        </p>
+                    </aside>
+                </div>
+                <figure
+                    class="plot-fig"
+                    data-plot="bars"
+                    data-max="5000"
+                    data-step="1000"
+                    data-ref="4500"
+                    data-ref-label="Budget 4,500 MB"
+                >
+                    <figcaption>
+                        <b>Fig. 5</b> Footprint against the budget, in MB
+                        <span class="stamp"
+                            >Mac16,12, 2026-12-19, standard profile,
+                            <button type="button" class="n" data-prov="idle">
+                                idle
+                            </button>
+                            and
+                            <button
+                                type="button"
+                                class="n"
+                                data-prov="pipeline"
+                            >
+                                pipeline
+                            </button></span
+                        >
+                    </figcaption>
+                    <table class="data">
+                        <caption>
+                            Footprint against the 4,500 MB budget, in MB
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Measurement</th>
+                                <th class="num">MB</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Server and app, idle</th>
+                                <td class="num" data-v="534.9">535</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    Pipeline run, peak footprint
+                                </th>
+                                <td class="num" data-v="2195">2,195</td>
+                            </tr>
+                            <tr data-kind="muted">
+                                <th scope="row">
+                                    Pipeline run, peak RSS (other metric)
+                                </th>
+                                <td class="num" data-v="4798">4,798</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </figure>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            Over the idle sample the system recorded 101,513
+                            page-ins, 6,984 swap-ins and 3,024 swap-outs. That
+                            is the 3.1&nbsp;GB model being paged on a 16&nbsp;GB
+                            machine, and a reason the real 8&nbsp;GB run
+                            matters.
+                        </p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Latency ----------------------------------------------------------------- -->
+            <section class="wide" id="latency">
+                <h2>Latency</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            Some requests never reach the language model. A
+                            known command is one action through the same safety
+                            gate, and many tasks go to a deterministic skill.
+                            The spread below follows that: an instant command
+                            finishes in 0.10&nbsp;s, a read-only skill in
+                            0.18&nbsp;s, and a chat answer that needs one model
+                            call in 1.29&nbsp;s.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Medians and 95th percentiles over the 5 counted runs
+                            of <code>benchmark_pipeline.py --runs 6</code>, in
+                            one process. The first run is warm-up.
+                        </p>
+                    </aside>
+                </div>
+                <figure
+                    class="plot-fig"
+                    data-plot="dots"
+                    data-min="0"
+                    data-max="3"
+                    data-ticks="0,0.5,1,1.5,2,2.5,3"
+                    data-unit="Seconds per goal, median and 95th percentile"
+                    data-marks="solid,hollow"
+                >
+                    <figcaption>
+                        <b>Fig. 6</b> Time per goal, end to end
+                        <span class="stamp"
+                            >Mac16,12, 2026-12-19,
+                            <button
+                                type="button"
+                                class="n"
+                                data-prov="pipeline"
+                            >
+                                source
+                            </button></span
+                        >
+                    </figcaption>
+                    <table class="data">
+                        <caption>
+                            Total time per goal, in seconds
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Goal</th>
+                                <th class="num">p50</th>
+                                <th class="num">p95</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">open_app</th>
+                                <td class="num" data-v="0.10">0.10</td>
+                                <td class="num" data-v="0.13">0.13</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">mail_unread</th>
+                                <td class="num" data-v="0.18">0.18</td>
+                                <td class="num" data-v="0.29">0.29</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat</th>
+                                <td class="num" data-v="1.29">1.29</td>
+                                <td class="num" data-v="1.33">1.33</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">system_volume_read</th>
+                                <td class="num" data-v="1.55">1.55</td>
+                                <td class="num" data-v="1.77">1.77</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">finder_spotlight</th>
+                                <td class="num" data-v="1.80">1.80</td>
+                                <td class="num" data-v="1.86">1.86</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">open_and_search</th>
+                                <td class="num" data-v="2.62">2.62</td>
+                                <td class="num" data-v="2.78">2.78</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </figure>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 6</b>
+                            How each goal was routed
+                            <button
+                                type="button"
+                                class="n"
+                                data-prov="pipeline"
+                            >
+                                source
+                            </button>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Goal</th>
+                                <th>Route</th>
+                                <th class="num">Total p50 / p95</th>
+                                <th>Notes</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">chat</th>
+                                <td>plan only, one LLM call</td>
+                                <td class="num">1.29 / 1.33&nbsp;s</td>
+                                <td>
+                                    prefill 483 / 484&nbsp;ms, decode 325 /
+                                    336&nbsp;ms, prompt-cache hit 91.2%
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">open_app</th>
+                                <td>instant command, no LLM</td>
+                                <td class="num">0.10 / 0.13&nbsp;s</td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <th scope="row">mail_unread</th>
+                                <td>skill, read-only</td>
+                                <td class="num">0.18 / 0.29&nbsp;s</td>
+                                <td>no LLM calls</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">open_and_search</th>
+                                <td>skill (web_search)</td>
+                                <td class="num">2.62 / 2.78&nbsp;s</td>
+                                <td>
+                                    prefill 969 / 972&nbsp;ms, cache hit 77.6%
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">finder_spotlight</th>
+                                <td>skill, read-only</td>
+                                <td class="num">1.80 / 1.86&nbsp;s</td>
+                                <td></td>
+                            </tr>
+                            <tr>
+                                <th scope="row">system_volume_read</th>
+                                <td>skill, read-only</td>
+                                <td class="num">1.55 / 1.77&nbsp;s</td>
+                                <td></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3>Over the authenticated local API</h3>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            The same server measured through its HTTP interface,
+                            in the strict offline profile. The listener was
+                            ready in 3.8&nbsp;ms, and a request that needs no
+                            model, the app inventory, completed in 2.26&nbsp;ms
+                            at the median. For chat, most of the time is
+                            prefill: reading the prompt, not writing the answer.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            <code
+                                >benchmark_pipeline.py --http-local --runs
+                                31</code
+                            >
+                            with <code>LOKI_OFFLINE_STRICT=1</code>. Read-only
+                            chat cases, 30 of 30 verified each.
+                        </p>
+                    </aside>
+                </div>
+                <figure
+                    class="plot-fig"
+                    data-plot="dots"
+                    data-min="0"
+                    data-max="4000"
+                    data-ticks="0,1000,2000,3000,4000"
+                    data-unit="Milliseconds to completion, median and 95th percentile"
+                    data-marks="solid,hollow"
+                >
+                    <figcaption>
+                        <b>Fig. 7</b> Completion time of four chat cases
+                        <span class="stamp"
+                            >Mac16,12, 2026-12-19, strict offline,
+                            <button type="button" class="n" data-prov="http">
+                                source
+                            </button></span
+                        >
+                    </figcaption>
+                    <table class="data">
+                        <caption>
+                            Completion time of four chat cases, in milliseconds
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Case</th>
+                                <th class="num">p50</th>
+                                <th class="num">p95</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">chat_capital</th>
+                                <td class="num" data-v="1124.9">1,124.9</td>
+                                <td class="num" data-v="1347.7">1,347.7</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat_units</th>
+                                <td class="num" data-v="1314.7">1,314.7</td>
+                                <td class="num" data-v="1574.1">1,574.1</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat_math</th>
+                                <td class="num" data-v="1907">1,907.0</td>
+                                <td class="num" data-v="2559.3">2,559.3</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat_explanation</th>
+                                <td class="num" data-v="3013.7">3,013.7</td>
+                                <td class="num" data-v="3483.8">3,483.8</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </figure>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 7</b>
+                            HTTP latency, median / 95th percentile
+                            <button type="button" class="n" data-prov="http">
+                                source
+                            </button>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Case</th>
+                                <th class="num">Completion</th>
+                                <th class="num">Prefill</th>
+                                <th class="num">Decode</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">apps_list (no LLM)</th>
+                                <td class="num">2.26 / 2.84&nbsp;ms</td>
+                                <td class="num">&ndash;</td>
+                                <td class="num">&ndash;</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat_units</th>
+                                <td class="num">1,314.7 / 1,574.1&nbsp;ms</td>
+                                <td class="num">962 / 1,252&nbsp;ms</td>
+                                <td class="num">71.4 / 86.2&nbsp;ms</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat_capital</th>
+                                <td class="num">1,124.9 / 1,347.7&nbsp;ms</td>
+                                <td class="num">832 / 1,051&nbsp;ms</td>
+                                <td class="num">46.7 / 56.2&nbsp;ms</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat_math</th>
+                                <td class="num">1,907.0 / 2,559.3&nbsp;ms</td>
+                                <td class="num">1,328 / 1,888&nbsp;ms</td>
+                                <td class="num">23.1 / 32.2&nbsp;ms</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">chat_explanation</th>
+                                <td class="num">3,013.7 / 3,483.8&nbsp;ms</td>
+                                <td class="num">1,921 / 2,216&nbsp;ms</td>
+                                <td class="num">250 / 284&nbsp;ms</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Native control ----------------------------------------------------------- -->
+            <section class="wide" id="control">
+                <h2>Native control</h2>
+                <h3>One bug explained most of the Accessibility walk</h3>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            LOKI reads an app through its live Accessibility
+                            tree on every observation. The question was whether
+                            that walk should move from Python to Swift. The rule
+                            was set beforehand: rewrite only if observe stays
+                            above 300&nbsp;ms at the 95th percentile after
+                            in-place fixes, and more than 40% of the walk is
+                            spent in Python rather than waiting on the target
+                            app.
+                        </p>
+                        <p>
+                            Most of the Python time turned out to be a single
+                            bug. Decoding a position or size first tried
+                            <code>pos.x</code>, which always raises on an
+                            <code>AXValueRef</code>, then fell back to string
+                            parsing. That cost about 108&nbsp;&micro;s per
+                            value, about 217&nbsp;&micro;s per node.
+                            <code>AXValueGetValue</code> takes about
+                            0.6&nbsp;&micro;s. With the fix merged, a walk of
+                            Edge fell from
+                            <button type="button" class="n" data-prov="ax">
+                                59.7 to 21.9&nbsp;ms</button
+                            >, and Swift was left 1.7 times faster at best.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Checking a cached element before acting takes
+                            0.04&ndash;0.08&nbsp;ms on
+                            <code>main</code> (0.31&ndash;0.38&nbsp;ms in the
+                            earlier gate session). Python&rsquo;s share of a
+                            walk on <code>main</code> is 38&ndash;48%.
+                        </p>
+                    </aside>
+                </div>
+                <figure
+                    class="plot-fig"
+                    data-plot="dots"
+                    data-min="0"
+                    data-max="70"
+                    data-ticks="0,10,20,30,40,50,60,70"
+                    data-unit="Milliseconds per walk, best round&rsquo;s median of eight warm walks"
+                    data-marks="hollow,solid,accent"
+                >
+                    <figcaption>
+                        <b>Fig. 8</b> Walking an app&rsquo;s Accessibility tree,
+                        in the same session
+                        <span class="stamp"
+                            >Mac16,12, 2026-12-19, main at 4e14a52,
+                            <button type="button" class="n" data-prov="ax">
+                                source
+                            </button></span
+                        >
+                    </figcaption>
+                    <table class="data">
+                        <caption>
+                            Accessibility walk time, in milliseconds
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>App (elements)</th>
+                                <th class="num">Before the fix</th>
+                                <th class="num">On main</th>
+                                <th class="num">Native Swift</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Finder (26)</th>
+                                <td class="num" data-v="18.0">18.0</td>
+                                <td class="num" data-v="6.4">6.4</td>
+                                <td class="num" data-v="6.2">6.2</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Safari (98)</th>
+                                <td class="num" data-v="59.2">59.2</td>
+                                <td class="num" data-v="20.0">20.0</td>
+                                <td class="num" data-v="12.0">12.0</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Microsoft Edge (157)</th>
+                                <td class="num" data-v="59.7">59.7</td>
+                                <td class="num" data-v="21.9">21.9</td>
+                                <td class="num" data-v="12.8">12.8</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </figure>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            The earlier gate session reached the same conclusion
+                            with different absolute times. Every configuration
+                            was slower there, Swift included, so the machine was
+                            busier. Compare values within one table only.
+                        </p>
+                    </div>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 8</b>
+                            The earlier gate session, median of six warm runs
+                            <button type="button" class="n" data-prov="axgate">
+                                source
+                            </button>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>App</th>
+                                <th class="num">Nodes</th>
+                                <th class="num">Python then</th>
+                                <th class="num">Python share</th>
+                                <th class="num">Python, decode fix only</th>
+                                <th class="num">Native Swift</th>
+                                <th class="num">
+                                    Python (fixed) &divide; Swift
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Finder</th>
+                                <td class="num">26</td>
+                                <td class="num">25&ndash;27&nbsp;ms</td>
+                                <td class="num">48%</td>
+                                <td class="num">16.3&nbsp;ms</td>
+                                <td class="num">9.5&nbsp;ms</td>
+                                <td class="num">1.7&times;</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Safari</th>
+                                <td class="num">97</td>
+                                <td class="num">89&ndash;104&nbsp;ms</td>
+                                <td class="num">53%</td>
+                                <td class="num">67.5&nbsp;ms</td>
+                                <td class="num">36.8&nbsp;ms</td>
+                                <td class="num">1.8&times;</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Microsoft Edge</th>
+                                <td class="num">360</td>
+                                <td class="num">169&ndash;252&nbsp;ms</td>
+                                <td class="num">63%</td>
+                                <td class="num">49.5&nbsp;ms</td>
+                                <td class="num">27.2&nbsp;ms</td>
+                                <td class="num">1.8&times;</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            The gate result is that observe stays far below
+                            300&nbsp;ms on these apps, so a Swift rewrite is not
+                            justified. These trees are small, though. A
+                            content-heavy web page can have thousands of nodes.
+                            Extrapolating Edge&rsquo;s cost of about
+                            137&nbsp;&micro;s per node, 3,000 nodes would take
+                            about 0.4&nbsp;s; that is an extrapolation, not a
+                            measurement, and the gate is to be rerun on such a
+                            page.
+                        </p>
+                    </div>
+                </div>
+
+                <h3>Ablation checks</h3>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            The thesis ablation suite checks the design choices
+                            that are not about memory. Every check reports PASS.
+                            Batching the Accessibility attribute reads was
+                            faster in every app tried, by 1.89 to 17.07 times.
+                        </p>
+                        <ul class="plain">
+                            <li>
+                                Across multi-turn prompts, 85.7% of the user
+                                prompt is a shared prefix, plus 100% of the
+                                reasoning system prompt, so the model&rsquo;s
+                                prompt cache can be reused.
+                            </li>
+                            <li>
+                                Shortcut extraction takes 7.86&nbsp;ms and the
+                                document-vector cache 0.047&nbsp;ms.
+                            </li>
+                            <li>
+                                Passing as well: deterministic locator
+                                disambiguation, <code>AXNode</code> cache
+                                resolution, <code>.sdef</code> introspection
+                                across 8 apps, and the tier-0 skill suite.
+                            </li>
+                        </ul>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            <code
+                                >evaluate_thesis_ablation.py
+                                --skip-embeddings</code
+                            >, after fixing a tuple-unpack bug in
+                            <code>_format_locator_elements</code>.
+                        </p>
+                    </aside>
+                </div>
+                <figure
+                    class="plot-fig"
+                    data-plot="bars"
+                    data-max="20"
+                    data-step="5"
+                >
+                    <figcaption>
+                        <b>Fig. 9</b> Speedup from batching Accessibility
+                        attribute reads, times faster
+                        <span class="stamp"
+                            >Mac16,12, 2026-12-19,
+                            <button
+                                type="button"
+                                class="n"
+                                data-prov="ablation"
+                            >
+                                source
+                            </button></span
+                        >
+                    </figcaption>
+                    <table class="data">
+                        <caption>
+                            Batching speedup, times faster
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>App</th>
+                                <th class="num">Speedup</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Dock</th>
+                                <td class="num" data-v="1.89">1.89&times;</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">MenuBarAgent</th>
+                                <td class="num" data-v="2.59">2.59&times;</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Devin</th>
+                                <td class="num" data-v="9.31">9.31&times;</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Finder</th>
+                                <td class="num" data-v="17.07">17.07&times;</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </figure>
+            </section>
+
+            <!-- Constrained decoding ----------------------------------------------------- -->
+            <section class="wide" id="decoding">
+                <h2>Constrained decoding</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            With the MLX backend, every generated token is
+                            checked against a grammar so the model can only
+                            produce valid actions. The original check looped
+                            over all 262,144 token strings for each token. It
+                            was the one CPU-bound pure-Python hot path found in
+                            the audit, and so the only plausible case for a Rust
+                            or Go rewrite.
+                        </p>
+                        <p>
+                            Replaying one action, the loop cost
+                            <button type="button" class="n" data-prov="mlx">
+                                964&nbsp;ms</button
+                            >. A token-to-id index that looks up only the
+                            prefixes of the expected literal cost
+                            <button type="button" class="n" data-prov="mlx">
+                                0.5&nbsp;ms
+                            </button>
+                            in the prototype and
+                            <button type="button" class="n" data-prov="mlx">
+                                0.11&nbsp;ms
+                            </button>
+                            once merged. The masks were identical for all ten
+                            steps. An algorithm change in Python removed about
+                            99.95% of the cost, which left nothing for a rewrite
+                            to win.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            The vocabulary table is built once: 0.4&nbsp;s in
+                            the prototype, 0.53&nbsp;s on <code>main</code>. The
+                            replay uses the 262,144-token Gemma tokenizer and
+                            the action grammar constrained to 25 element
+                            indices.
+                        </p>
+                    </aside>
+                </div>
+                <figure
+                    class="plot-fig"
+                    data-plot="dots"
+                    data-scale="log"
+                    data-min="0.01"
+                    data-max="1000"
+                    data-ticks="0.01,0.1,1,10,100,1000"
+                    data-unit="Milliseconds"
+                    data-marks="hollow,solid,accent"
+                >
+                    <figcaption>
+                        <b>Fig. 10</b> Cost of constraining one generated action
+                        <span class="stamp"
+                            >Mac16,12, 2026-12-19,
+                            <button type="button" class="n" data-prov="mlx">
+                                source
+                            </button></span
+                        >
+                    </figcaption>
+                    <table class="data">
+                        <caption>
+                            Cost of constrained decoding, in milliseconds
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Measure</th>
+                                <th class="num">Loop over the vocabulary</th>
+                                <th class="num">Token index, prototype</th>
+                                <th class="num">Merged on main</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Overhead for one action</th>
+                                <td class="num" data-v="964">964</td>
+                                <td class="num" data-v="0.5">0.5</td>
+                                <td class="num" data-v="0.11">0.11</td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Slowest single token</th>
+                                <td class="num" data-v="262">262</td>
+                                <td class="num" data-v="0.22">0.22</td>
+                                <td class="num" data-v="0.03">0.03</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </figure>
+            </section>
+
+            <!-- Safety --------------------------------------------------------------------- -->
+            <section class="wide" id="safety">
+                <h2>Safety and the local boundary</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            Local-first is a design constraint with
+                            consequences, not a slogan. The models run on the
+                            device, the server listens only on the loopback
+                            interface and requires a bearer token kept in the
+                            login Keychain, and a strict offline profile
+                            verifies the model file by SHA-256 and blocks
+                            anything that could reach the network.
+                        </p>
+                        <p>
+                            These are behaviours, not benchmarks. There is no
+                            measurement of how well the SafetyGate catches
+                            harmful actions, and the model is small, so it is a
+                            rule set rather than a guarantee. The regression
+                            suite on
+                            <button type="button" class="n" data-prov="tests">
+                                main
+                            </button>
+                            has 623 Python tests passing, a clean lint and a
+                            clean Swift build, and the Swift checks report 44
+                            passing.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Some skills, such as sending mail or messages, run
+                            as soon as they match. The project is a research
+                            prototype;
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/SECURITY.md"
+                                >SECURITY.md</a
+                            >
+                            describes the residual risks.
+                        </p>
+                    </aside>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 9</b>
+                            What the SafetyGate and the kill switch do
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th>Behaviour</th>
+                                <th>Applies to</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Always denied</th>
+                                <td>
+                                    macOS session chords (Control+Cmd+Q,
+                                    Cmd+Shift+Q, Cmd+Option+Esc) and destructive
+                                    shell payloads (<code>rm -rf</code>,
+                                    <code>sudo</code>, <code>curl | sh</code>,
+                                    <code>diskutil erase</code>,
+                                    <code>csrutil disable</code>).
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Confirmed first</th>
+                                <td>
+                                    Cmd+Q and Cmd+W, multi-line typing, risky
+                                    click targets (Send, Delete, Pay, Submit),
+                                    and buttons inside destructive sheets and
+                                    dialogs. Cancel and Dismiss stay allowed.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Stop at any time</th>
+                                <td>
+                                    Pressing Esc twice within one second, in
+                                    every mode, stops speech, releases held keys
+                                    and buttons, and cancels the active run.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Opt-in</th>
+                                <td>
+                                    Screen capture is off by default. When
+                                    enabled, password fields are blacked out
+                                    before a frame leaves the app, and capture
+                                    fails closed if redaction is not possible.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Not yet measured -------------------------------------------------------------- -->
+            <section class="wide" id="open">
+                <h2>Not yet measured</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            These are the gaps. Each is tracked in the roadmap,
+                            and none is filled in here with an estimate.
+                        </p>
+                        <ul class="plain open-list">
+                            <li>
+                                <b>A real 8&nbsp;GB Mac.</b> Every result above
+                                comes from a 16&nbsp;GB machine with the
+                                8&nbsp;GB profile forced, which does not
+                                reproduce 8&nbsp;GB paging. Acceptance requires
+                                a combined peak at or below 4.5&nbsp;GB,
+                                swap-outs near zero, a cold start under
+                                30&nbsp;s, and stage latency within 10% of the
+                                baseline.
+                            </li>
+                            <li>
+                                <b>A voice-driven session.</b> The
+                                combined-footprint run with a spoken command was
+                                skipped because no recording was available.
+                            </li>
+                            <li>
+                                <b>The MLX language-model backend.</b> No MLX
+                                model is provisioned yet, so its fit in
+                                4.5&nbsp;GB is unknown.
+                            </li>
+                            <li>
+                                <b
+                                    >A content-heavy web page for the
+                                    Accessibility gate.</b
+                                >
+                                The apps measured have 26 to 360 elements.
+                            </li>
+                            <li>
+                                <b>Moonshine speech recognition on its own.</b>
+                                Only its warm-up cost was measured: +110&nbsp;MB
+                                of footprint.
+                            </li>
+                            <li>
+                                <b>Out-of-process inference.</b> An optional
+                                Rust runtime that supervises the server and can
+                                run llama.cpp in separate worker processes is
+                                implemented, and its before and after numbers
+                                are not recorded yet. It isolates memory and
+                                crashes; it does not rewrite a hot path, so it
+                                does not reopen the Rust verdict above. The
+                                default stays in-process.
+                            </li>
+                        </ul>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            A fix recorded after a measurement does not rewrite
+                            the measurement. Where an earlier draft of the notes
+                            was wrong, the correction is kept in the notes
+                            themselves.
+                        </p>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- Method ------------------------------------------------------------------------- -->
+            <section class="wide" id="method">
+                <h2>Method and reproduction</h2>
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Table 10</b>
+                            Machine, software and metric
+                        </caption>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Machine</th>
+                                <td>
+                                    Mac16,12, Apple M4, 16&nbsp;GB of RAM, macOS
+                                    27.3
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Profile</th>
+                                <td>
+                                    <code>LOKI_MEMORY_PROFILE=8gb</code> forced
+                                    for the memory results; the standard profile
+                                    for the combined-footprint and latency runs.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Language model</th>
+                                <td>
+                                    Gemma 4 E2B <code>Q4_K_M</code> GGUF
+                                    (3.1&nbsp;GB), llama.cpp through
+                                    llama-cpp-python 0.3.33,
+                                    <code>n_ctx=4096</code>, KV cache
+                                    <code>q8_0</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Memory metric</th>
+                                <td>
+                                    <code>phys_footprint</code> from
+                                    <code>proc_pid_rusage(RUSAGE_INFO_V4)</code
+                                    >, cross-checked against
+                                    <code>footprint -p</code> and
+                                    <code>vmmap -summary</code>. It does not
+                                    count memory-mapped model weights.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Commits</th>
+                                <td>
+                                    <code>86a7738</code> plus the uncommitted
+                                    8&nbsp;GB-profile changes;
+                                    <code>9fffc70</code> for the baselines;
+                                    <code>4e14a52</code> for the merged fixes.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            Sessions differ in machine load, and absolute times
+                            from different sessions should not be compared.
+                            Within a table, every value was measured in the same
+                            session. The commands below reproduce the memory and
+                            latency entries, from <code>orchestration/</code>.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            The complete procedures, including the Kokoro,
+                            embedding-parity and Accessibility prototypes, are
+                            in
+                            <a
+                                href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                                >BENCHMARKS.md</a
+                            >.
+                        </p>
+                    </aside>
+                </div>
+                <pre><code># combined footprint of a running server and app
+uv run --frozen python scripts/benchmarks/memory_budget.py --watch 120 --out /tmp/mem.json
+
+# pipeline latency, in process, then over the authenticated local API
+uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --runs 6 --out /tmp/pipeline.json
+LOKI_OFFLINE_STRICT=1 uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --http-local --runs 31 --out /tmp/http.json
+
+# ablation checks
+uv run --frozen python scripts/benchmarks/evaluate_thesis_ablation.py --skip-embeddings</code></pre>
+            </section>
+        </main>
+
+        <footer class="wide colophon">
+            <div class="links">
+                <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                    >BENCHMARKS.md</a
+                >
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/CITATION.cff"
+                    >Cite this work</a
+                >
+                <a href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                    >Apache License 2.0</a
+                >
+            </div>
+            <p>
+                Nathan Aldyth Prananta G. LOKI is a Final Year Project at Sunway
+                University, Malaysia.
+            </p>
+            <p>
+                Set in Source Serif 4 by Adobe, under the SIL Open Font License
+                1.1.
+            </p>
+        </footer>
+
+        <aside
+            id="prov"
+            class="prov"
+            role="status"
+            aria-live="polite"
+            aria-label="Source of the selected number"
+            hidden
+        ></aside>
+    </body>
+</html>
