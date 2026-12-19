@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+        />
+        <title>Install LOKI on macOS</title>
+        <meta
+            name="description"
+            content="Step-by-step installation guide for LOKI on macOS: local llama.cpp GGUF files, Ollama, strict offline setup, disk budget planner, and macOS permissions."
+        />
+        <meta name="theme-color" content="#f4efe3" />
+        <link rel="icon" href="assets/loki.svg" type="image/svg+xml" />
+        <link
+            rel="preload"
+            href="fonts/source-serif-4-latin-400-normal.woff2"
+            as="font"
+            type="font/woff2"
+            crossorigin
+        />
+        <link rel="stylesheet" href="css/site.css" />
+        <script src="js/site.js" defer></script>
+    </head>
+    <body id="top">
+        <a class="skip" href="#main">Skip to the installation guide</a>
+
+        <header class="wide masthead">
+            <a class="brand" href="index.html"
+                ><img
+                    src="assets/loki.svg"
+                    alt=""
+                    width="32"
+                    height="32"
+                /><span>LOKI</span></a
+            >
+            <nav aria-label="Site navigation">
+                <a href="index.html">Findings</a>
+                <a href="install.html" aria-current="page">Install</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                    >Benchmarks</a
+                >
+                <a href="https://github.com/nathangtg/loki">Source</a>
+            </nav>
+        </header>
+
+        <nav class="toc" aria-label="Sections">
+            <ul class="wide">
+                <li><a href="#paths">Setup paths</a></li>
+                <li><a href="#planner">Model planner</a></li>
+                <li><a href="#models">Model selector</a></li>
+                <li><a href="#permissions">Permissions</a></li>
+                <li><a href="#verify">Verify &amp; troubleshoot</a></li>
+            </ul>
+            <span class="toc-progress" aria-hidden="true"></span>
+        </nav>
+
+        <main id="main">
+            <div class="wide hero hero-install">
+                <div class="hero-text">
+                    <div class="title-block">
+                        <h1>Install LOKI on macOS</h1>
+                        <p class="dateline">
+                            macOS 13 or later (macOS 14 for the screen-capture
+                            fallback). Apple Silicon recommended. No account, no
+                            API key, and no cloud service.
+                        </p>
+                    </div>
+                </div>
+                <div class="row after-title">
+                    <div class="main">
+                        <p class="lede">
+                            LOKI runs as two local processes: a native SwiftUI
+                            menu-bar app (<code>LokiOrb</code>) and a Python
+                            orchestration server bound strictly to
+                            <code>127.0.0.1:9820</code> with a bearer token
+                            stored in your login Keychain.
+                        </p>
+                        <p>
+                            Pick the setup path that matches how you prefer to
+                            run models: built-in <code>llama.cpp</code> for the
+                            lowest memory footprint and strict offline support,
+                            or your local Ollama daemon for one-click model
+                            swapping.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p><strong>Prerequisites</strong></p>
+                        <ul>
+                            <li>
+                                <a href="https://docs.astral.sh/uv/"
+                                    ><code>uv</code></a
+                                >
+                                and Python 3.12
+                            </li>
+                            <li>
+                                Xcode Command Line Tools
+                                (<code>xcode-select --install</code>)
+                            </li>
+                            <li>~5&nbsp;GB free disk space (for local GGUF)</li>
+                            <li>
+                                Optional: Rust (<code>cargo</code>) for the
+                                <code>loki-runtime</code> supervisor
+                            </li>
+                        </ul>
+                    </aside>
+                </div>
+            </div>
+
+            <!-- Setup paths ------------------------------------------------------------------- -->
+            <section class="wide" id="paths">
+                <h2>Choose a setup path</h2>
+                <div
+                    class="tabs"
+                    role="tablist"
+                    aria-label="Installation paths"
+                    data-tabs
+                >
+                    <button
+                        type="button"
+                        role="tab"
+                        id="tab-local"
+                        aria-selected="true"
+                        aria-controls="panel-local"
+                    >
+                        Local File (llama.cpp)
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        id="tab-ollama"
+                        aria-selected="false"
+                        aria-controls="panel-ollama"
+                        tabindex="-1"
+                    >
+                        Local Ollama
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        id="tab-offline"
+                        aria-selected="false"
+                        aria-controls="panel-offline"
+                        tabindex="-1"
+                    >
+                        Strict Offline
+                    </button>
+                </div>
+
+                <div
+                    id="panel-local"
+                    role="tabpanel"
+                    aria-labelledby="tab-local"
+                    class="tab-panel"
+                >
+                    <div class="row">
+                        <div class="main">
+                            <p>
+                                <strong>Recommended for lowest RAM.</strong>
+                                Downloads Gemma 4 E2B (<code>Q4_K_M</code>
+                                GGUF), Moonshine streaming STT, and Kokoro TTS,
+                                verifies checksums, and configures
+                                <code>.env</code> automatically. When running on
+                                a local file, Ollama is never started or
+                                contacted.
+                            </p>
+                            <pre><code>git clone https://github.com/nathangtg/loki.git
+cd loki
+make quickstart   # installs Python deps, downloads models, writes .env
+make dev          # starts local server, waits for /health, launches Loki</code></pre>
+                        </div>
+                        <aside class="note">
+                            <p>
+                                On an M4 Mac with the 8&nbsp;GB profile, the
+                                server and app idle at
+                                <strong>535&nbsp;MB</strong>
+                                <code>phys_footprint</code> (with the
+                                3.1&nbsp;GB GGUF memory-mapped). See
+                                <a href="index.html#memory">Memory findings</a>.
+                            </p>
+                        </aside>
+                    </div>
+                </div>
+
+                <div
+                    id="panel-ollama"
+                    role="tabpanel"
+                    aria-labelledby="tab-ollama"
+                    class="tab-panel"
+                    hidden
+                >
+                    <div class="row">
+                        <div class="main">
+                            <p>
+                                <strong>Fastest if you already use Ollama.</strong>
+                                Skip downloading the standalone GGUF and connect
+                                LOKI directly to your local Ollama daemon at
+                                <code>127.0.0.1:11434</code>.
+                            </p>
+                            <pre><code>git clone https://github.com/nathangtg/loki.git
+cd loki
+make setup        # installs torch-free Python deps
+make stt          # optional: Moonshine voice input (~188 MB)
+make dev          # launches server and Loki</code></pre>
+                            <p>
+                                Once Loki opens, press <code>⌘,</code> →
+                                <strong>Models</strong> (or click the model bar
+                                in the menu-bar popover), select an installed
+                                Ollama model, or enter any Ollama tag and click
+                                <strong>Pull &amp; Use</strong>.
+                            </p>
+                        </div>
+                        <aside class="note">
+                            <p>
+                                <strong>Trade-off:</strong> Ollama keeps its own
+                                daemon running and uses JSON mode instead of
+                                llama.cpp GBNF grammars. Set
+                                <code>LOKI_OLLAMA_KEEP_ALIVE=0</code> in
+                                <code>.env</code> if you want Ollama to unload
+                                weights immediately after every reply.
+                            </p>
+                        </aside>
+                    </div>
+                </div>
+
+                <div
+                    id="panel-offline"
+                    role="tabpanel"
+                    aria-labelledby="tab-offline"
+                    class="tab-panel"
+                    hidden
+                >
+                    <div class="row">
+                        <div class="main">
+                            <p>
+                                <strong>Zero-network runtime.</strong> Prepare
+                                and verify local GGUF and Moonshine artifacts
+                                once while online, then launch with strict
+                                offline enforcement:
+                            </p>
+                            <pre><code>make quickstart
+make verify
+LOKI_OFFLINE_STRICT=1 UV_OFFLINE=1 make dev</code></pre>
+                            <p>
+                                Strict offline mode checks the GGUF SHA-256
+                                digest before loading, blocks Ollama pulls and
+                                web tools, and restricts execution to local
+                                chat, app inventory, read-only Accessibility,
+                                and volume/mute controls.
+                            </p>
+                        </div>
+                        <aside class="note">
+                            <p>
+                                Ollama and MLX backends are refused in strict
+                                offline mode; use a verified
+                                <code>llama.cpp</code> GGUF file. See
+                                <a
+                                    href="https://github.com/nathangtg/loki/blob/main/orchestration/README.md#strict-offline-runtime"
+                                    >strict offline notes</a
+                                >.
+                            </p>
+                        </aside>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Model & disk planner ---------------------------------------------------------- -->
+            <section class="wide" id="planner">
+                <h2>Model &amp; disk planner</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            LOKI downloads only the artifacts you need. Toggle
+                            the components below to see the exact disk footprint
+                            and generate the matching commands.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Every artifact size below comes directly from the
+                            pinned manifests in
+                            <code>orchestration/model-manifests/</code> and the
+                            local GGUF files.
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="planner-controls" data-planner>
+                    <label class="planner-check">
+                        <input
+                            type="checkbox"
+                            id="opt-8gb"
+                            data-planner-8gb
+                        />
+                        <span
+                            >My Mac has <strong>8&nbsp;GB RAM</strong> (disables
+                            vision projector, mlock, and prompt cache)</span
+                        >
+                    </label>
+
+                    <div class="table-wrap">
+                        <table class="planner-table">
+                            <caption>
+                                <b>Model components</b>
+                                Select the artifacts to provision locally
+                            </caption>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Include</th>
+                                    <th scope="col">Component</th>
+                                    <th scope="col">Runtime</th>
+                                    <th scope="col" class="num">Disk</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>
+                                        <input
+                                            type="radio"
+                                            name="llm-source"
+                                            value="llamacpp"
+                                            checked
+                                            data-planner-llm="llamacpp"
+                                            aria-label="Use Gemma 4 E2B local GGUF"
+                                        />
+                                    </td>
+                                    <th scope="row">
+                                        Gemma 4 E2B Instruct
+                                        (<code>Q4_K_M</code> GGUF)
+                                        <span class="small block-note"
+                                            >Lowest RAM, GBNF grammars, strict
+                                            offline capable</span
+                                        >
+                                    </th>
+                                    <td>llama.cpp</td>
+                                    <td class="num">2.90&nbsp;GB</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <input
+                                            type="radio"
+                                            name="llm-source"
+                                            value="ollama"
+                                            data-planner-llm="ollama"
+                                            aria-label="Use local Ollama daemon for LLM"
+                                        />
+                                    </td>
+                                    <th scope="row">
+                                        Ollama model (selected in
+                                        <strong>Settings → Models</strong>)
+                                        <span class="small block-note"
+                                            >Managed by your local Ollama
+                                            daemon; no repo GGUF needed</span
+                                        >
+                                    </th>
+                                    <td>Ollama</td>
+                                    <td class="num">managed</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <input
+                                            type="checkbox"
+                                            id="opt-mmproj"
+                                            checked
+                                            data-planner-item="mmproj"
+                                            data-bytes="986710016"
+                                            aria-label="Include mmproj vision projector"
+                                        />
+                                    </td>
+                                    <th scope="row">
+                                        Vision projector
+                                        (<code>mmproj-BF16.gguf</code>)
+                                        <span class="small block-note"
+                                            >Optional screen-capture fallback;
+                                            auto-disabled on 8&nbsp;GB
+                                            Macs</span
+                                        >
+                                    </th>
+                                    <td>llama.cpp</td>
+                                    <td class="num">941&nbsp;MB</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <input
+                                            type="checkbox"
+                                            id="opt-stt"
+                                            checked
+                                            data-planner-item="stt"
+                                            data-bytes="187534633"
+                                            aria-label="Include Moonshine STT"
+                                        />
+                                    </td>
+                                    <th scope="row">
+                                        Moonshine Tiny &amp; Small Streaming
+                                        <span class="small block-note"
+                                            >On-device voice commands
+                                            (<code>⌘⇧V</code>), CRC32C
+                                            verified</span
+                                        >
+                                    </th>
+                                    <td>ONNX (CPU)</td>
+                                    <td class="num">188&nbsp;MB</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <input
+                                            type="checkbox"
+                                            id="opt-tts"
+                                            data-planner-item="tts"
+                                            data-bytes="283273776"
+                                            aria-label="Include Kokoro-82M TTS"
+                                        />
+                                    </td>
+                                    <th scope="row">
+                                        Kokoro-82M 4-bit TTS (optional)
+                                        <span class="small block-note"
+                                            >Neural voice; macOS
+                                            <code>say</code> is used by default
+                                            (0&nbsp;MB)</span
+                                        >
+                                    </th>
+                                    <td>MLX</td>
+                                    <td class="num">283&nbsp;MB</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <input
+                                            type="checkbox"
+                                            id="opt-embed"
+                                            data-planner-item="embed"
+                                            data-bytes="333590944"
+                                            aria-label="Include EmbeddingGemma GGUF"
+                                        />
+                                    </td>
+                                    <th scope="row">
+                                        EmbeddingGemma-300M
+                                        (<code>Q8_0</code> GGUF, optional)
+                                        <span class="small block-note"
+                                            >Dense UI ranking without torch;
+                                            keyword ranking works without
+                                            it</span
+                                        >
+                                    </th>
+                                    <td>llama.cpp</td>
+                                    <td class="num">334&nbsp;MB</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="planner-summary" aria-live="polite">
+                        <dl>
+                            <div>
+                                <dt>Estimated download</dt>
+                                <dd data-planner-total>4.03&nbsp;GB</dd>
+                            </div>
+                            <div>
+                                <dt>Memory profile</dt>
+                                <dd data-planner-profile>Standard (auto)</dd>
+                            </div>
+                            <div>
+                                <dt>Active LLM backend</dt>
+                                <dd data-planner-backend>llama.cpp (GGUF)</dd>
+                            </div>
+                        </dl>
+                    </div>
+
+                    <pre><code data-planner-cmd>make setup
+make llm stt
+make verify
+make dev</code></pre>
+                </div>
+            </section>
+
+            <!-- Model selector in the app ----------------------------------------------------- -->
+            <section class="wide" id="models">
+                <h2>Switching models in the app</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            You do not need to edit <code>.env</code> or restart
+                            the server to try another model. Open
+                            <strong>Settings → Models</strong>
+                            (<code>⌘,</code>) or click the active model row in
+                            the menu-bar popover:
+                        </p>
+                        <ul class="plain">
+                            <li>
+                                <strong>Ollama tab:</strong> detects your local
+                                daemon at <code>127.0.0.1:11434</code>, lists
+                                installed models with parameter count,
+                                quantization, and size, and lets you pull a new
+                                tag with a live progress bar and cancel button.
+                            </li>
+                            <li>
+                                <strong>Local File tab:</strong> auto-discovers
+                                <code>.gguf</code> models and
+                                <code>mmproj</code> projectors in
+                                <code>models/</code> and
+                                <code>~/.loki/models</code>, or lets you type or
+                                browse to any <code>llama.cpp</code> file or
+                                <code>MLX</code> folder with native macOS file
+                                pickers.
+                            </li>
+                        </ul>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            Selections are saved atomically to
+                            <code>~/.config/loki/model_selection.json</code>
+                            (mode <code>0600</code>). Switching unloads the
+                            previous model cleanly before activating the new
+                            one.
+                        </p>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- Permissions & shortcuts ------------------------------------------------------- -->
+            <section class="wide" id="permissions">
+                <h2>macOS permissions &amp; shortcuts</h2>
+                <div class="row">
+                    <div class="main">
+                        <p>
+                            On first launch, Loki shows a live permissions
+                            checklist with direct links to each System Settings
+                            pane. Only Accessibility and Microphone are needed
+                            for everyday use.
+                        </p>
+                    </div>
+                    <aside class="note">
+                        <p>
+                            If you rebuild the app frequently, run
+                            <code>make app-stable</code> to sign
+                            <code>Loki.app</code> with a persistent local
+                            identity so macOS keeps your permission grants
+                            across rebuilds.
+                        </p>
+                    </aside>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>macOS Privacy permissions</b>
+                            All processing remains on your Mac
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Permission</th>
+                                <th scope="col">Requirement</th>
+                                <th scope="col">Used for</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">Accessibility</th>
+                                <td>Required</td>
+                                <td>
+                                    Reading live UI trees, pressing controls in
+                                    Background mode, and listening for the
+                                    Double-Esc emergency stop.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Microphone</th>
+                                <td>Required for voice</td>
+                                <td>
+                                    Push-to-talk commands (<code>⌘⇧V</code>) and
+                                    optional on-device &ldquo;Hey Loki&rdquo;
+                                    wake listening.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">Screen Recording</th>
+                                <td>Optional</td>
+                                <td>
+                                    Redacted Vision fallback on apps with sparse
+                                    Accessibility trees (disabled by default on
+                                    the 8&nbsp;GB profile).
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Global shortcuts</b>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Shortcut</th>
+                                <th scope="col">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row"><code>⌘⇧V</code></th>
+                                <td>Start or stop voice listening</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>⌘⇧Space</code></th>
+                                <td>Open or close the conversation card</td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>Esc</code> twice</th>
+                                <td>
+                                    Emergency kill switch — stops speech,
+                                    releases held input, and cancels the active
+                                    run within 1&nbsp;second
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row"><code>⌘,</code></th>
+                                <td>
+                                    Open Settings (General, Models, Shortcuts,
+                                    Accessibility, About)
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- Verify & troubleshoot --------------------------------------------------------- -->
+            <section class="wide" id="verify">
+                <h2>Verify &amp; troubleshoot</h2>
+                <pre><code>make verify                                          # verify downloaded model checksums
+curl -s http://127.0.0.1:9820/health                 # confirm local server is listening
+make test && make lint                               # Python tests and Ruff
+cd interface/loki-macos &amp;&amp; swift run LokiOrbChecks   # Swift safety &amp; API checks</code></pre>
+
+                <div class="table-wrap">
+                    <table>
+                        <caption>
+                            <b>Common setup issues</b>
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Symptom</th>
+                                <th scope="col">Recovery</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <th scope="row">
+                                    Ollama shows &ldquo;isn&rsquo;t
+                                    running&rdquo; in Settings → Models
+                                </th>
+                                <td>
+                                    Click <strong>Open Ollama</strong> in the
+                                    Models tab, or run
+                                    <code>ollama serve</code> in Terminal, then
+                                    click <strong>Connect</strong>.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    <code>make embeddings</code> returns 401/403
+                                </th>
+                                <td>
+                                    Accept the license on
+                                    <a
+                                        href="https://huggingface.co/google/embeddinggemma-300m"
+                                        >Hugging Face</a
+                                    >
+                                    and run <code>make login</code>, or use
+                                    <code>make embeddings-gguf</code> for the
+                                    ungated Q8_0 GGUF.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    Permissions reset after rebuilding
+                                </th>
+                                <td>
+                                    Build with <code>make app-stable</code> so
+                                    the bundle keeps a consistent local
+                                    code-signing identity.
+                                </td>
+                            </tr>
+                            <tr>
+                                <th scope="row">
+                                    Memory grows across calls on an old
+                                    <code>.env</code>
+                                </th>
+                                <td>
+                                    Remove any <code>LOKI_MLOCK=1</code> and
+                                    <code>LOKI_PROMPT_CACHE_MB=512</code> lines
+                                    copied from an earlier release.
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+
+        <footer class="wide colophon">
+            <div class="links">
+                <a href="index.html">Findings</a>
+                <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/ARCHITECTURE.md"
+                    >ARCHITECTURE.md</a
+                >
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                    >BENCHMARKS.md</a
+                >
+                <a href="https://github.com/nathangtg/loki/blob/main/LICENSE"
+                    >Apache License 2.0</a
+                >
+            </div>
+            <p>
+                Nathan Aldyth Prananta G. LOKI is a Final Year Project at Sunway
+                University, Malaysia.
+            </p>
+            <p>
+                Set in Source Serif 4 by Adobe, under the SIL Open Font License
+                1.1.
+            </p>
+        </footer>
+    </body>
+</html>

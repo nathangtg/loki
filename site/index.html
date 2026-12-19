@@ -38,15 +38,14 @@
                     height="32"
                 /><span>LOKI</span></a
             >
-            <nav aria-label="Project links">
-                <a href="https://github.com/nathangtg/loki">Source</a>
+            <nav aria-label="Site navigation">
+                <a href="index.html" aria-current="page">Findings</a>
+                <a href="install.html">Install</a>
                 <a
                     href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
                     >Benchmarks</a
                 >
-                <a href="https://github.com/nathangtg/loki/blob/main/ROADMAP.md"
-                    >Roadmap</a
-                >
+                <a href="https://github.com/nathangtg/loki">Source</a>
             </nav>
         </header>
 
@@ -61,6 +60,7 @@
                 <li><a href="#open">Not yet measured</a></li>
                 <li><a href="#method">Method</a></li>
             </ul>
+            <span class="toc-progress" aria-hidden="true"></span>
         </nav>
 
         <main id="main">
@@ -74,6 +74,11 @@
                             Apple M4 Mac with 16&nbsp;GB of RAM, with the
                             8&nbsp;GB memory profile forced, on 19&nbsp;December
                             2026. Final Year Project, Sunway University.
+                        </p>
+                        <p class="prov-hint">
+                            Click or focus any dotted figure to inspect its
+                            machine, commit, and procedure. Looking to run LOKI?
+                            See the <a href="install.html">install guide</a>.
                         </p>
                     </div>
 
@@ -366,10 +371,10 @@
                         </div>
                         <aside class="note">
                             <p>
-                                Decisions come from
+                                Measurements behind each gate are logged in
                                 <a
-                                    href="https://github.com/nathangtg/loki/blob/main/ROADMAP.md"
-                                    >ROADMAP.md</a
+                                    href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
+                                    >BENCHMARKS.md</a
                                 >. A rewrite stays closed unless its named gate
                                 trips.
                             </p>
@@ -1893,7 +1898,12 @@ uv run --frozen python scripts/benchmarks/evaluate_thesis_ablation.py --skip-emb
 
         <footer class="wide colophon">
             <div class="links">
+                <a href="install.html">Install guide</a>
                 <a href="https://github.com/nathangtg/loki">Source on GitHub</a>
+                <a
+                    href="https://github.com/nathangtg/loki/blob/main/ARCHITECTURE.md"
+                    >ARCHITECTURE.md</a
+                >
                 <a
                     href="https://github.com/nathangtg/loki/blob/main/BENCHMARKS.md"
                     >BENCHMARKS.md</a

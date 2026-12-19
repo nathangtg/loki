@@ -31,6 +31,7 @@ jobs:
           set -euo pipefail
           for file in \
             site/index.html \
+            site/install.html \
             site/css/site.css \
             site/js/site.js \
             site/assets/loki.svg \

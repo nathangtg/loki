@@ -598,16 +598,233 @@
     };
 
     const figures = [...document.querySelectorAll("[data-plot]")];
-    figures.forEach(render);
+    figures.forEach((fig) => {
+        render(fig);
+        const table = fig.querySelector(":scope > .data");
+        if (!table) return;
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "data-toggle";
+        toggle.setAttribute("aria-expanded", "false");
+        toggle.textContent = "Show data table";
+        toggle.addEventListener("click", () => {
+            const open = fig.classList.toggle("show-data");
+            toggle.setAttribute("aria-expanded", String(open));
+            toggle.textContent = open ? "Hide data table" : "Show data table";
+        });
+        table.before(toggle);
+    });
+
+    // Subtle section permalinks on h2 headings inside id-bearing sections.
+    document.querySelectorAll("section[id] > h2").forEach((heading) => {
+        const sectionId = heading.parentElement.id;
+        if (!sectionId || heading.querySelector(".heading-anchor")) return;
+        const link = document.createElement("a");
+        link.className = "heading-anchor";
+        link.href = `#${sectionId}`;
+        link.setAttribute("aria-label", `Link to ${heading.textContent.trim()}`);
+        link.textContent = "#";
+        heading.append(link);
+    });
+
+    // One-click Copy buttons for every <pre><code> block.
+    const copyText = async (text) => {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.className = "sr-only";
+        document.body.append(area);
+        area.select();
+        document.execCommand("copy");
+        area.remove();
+    };
+
+    document.querySelectorAll("pre").forEach((pre) => {
+        if (pre.parentElement?.classList.contains("code-block")) return;
+        const wrap = document.createElement("div");
+        wrap.className = "code-block";
+        pre.before(wrap);
+        wrap.append(pre);
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "copy-btn";
+        btn.textContent = "Copy";
+        btn.setAttribute("aria-label", "Copy command to clipboard");
+        let resetTimer;
+        btn.addEventListener("click", async () => {
+            const code = pre.querySelector("code");
+            const text = (code ? code.textContent : pre.textContent).trim();
+            try {
+                await copyText(text);
+                btn.textContent = "Copied";
+                btn.dataset.copied = "true";
+            } catch {
+                btn.textContent = "Select to copy";
+            }
+            clearTimeout(resetTimer);
+            resetTimer = setTimeout(() => {
+                btn.textContent = "Copy";
+                delete btn.dataset.copied;
+            }, 2000);
+        });
+        wrap.append(btn);
+    });
+
+    // Reading progress hairline on the sticky section index.
+    const progressEl = document.querySelector(".toc-progress");
+    let progressFrame = 0;
+    const updateProgress = () => {
+        progressFrame = 0;
+        if (!progressEl) return;
+        const maxScroll =
+            document.documentElement.scrollHeight - window.innerHeight;
+        const ratio =
+            maxScroll > 0
+                ? Math.min(1, Math.max(0, window.scrollY / maxScroll))
+                : 0;
+        progressEl.style.setProperty("--progress", ratio.toFixed(4));
+    };
 
     // A hover panel should not trail the reader down the page.
     window.addEventListener(
         "scroll",
         () => {
             if (!pinned && panel && !panel.hidden) panel.hidden = true;
+            if (progressEl && !progressFrame) {
+                progressFrame = requestAnimationFrame(updateProgress);
+            }
         },
         { passive: true },
     );
+    updateProgress();
+
+    // Accessible setup-path tabs (install.html).
+    document.querySelectorAll("[data-tabs]").forEach((tablist) => {
+        const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+        const activate = (target, focusTab) => {
+            tabs.forEach((tab) => {
+                const selected = tab === target;
+                tab.setAttribute("aria-selected", String(selected));
+                tab.tabIndex = selected ? 0 : -1;
+                const panelId = tab.getAttribute("aria-controls");
+                const panelEl = panelId && document.getElementById(panelId);
+                if (panelEl) panelEl.hidden = !selected;
+            });
+            if (focusTab) target.focus();
+        };
+        tabs.forEach((tab, idx) => {
+            tab.addEventListener("click", () => activate(tab, false));
+            tab.addEventListener("keydown", (event) => {
+                let next = -1;
+                if (event.key === "ArrowRight") next = (idx + 1) % tabs.length;
+                else if (event.key === "ArrowLeft")
+                    next = (idx - 1 + tabs.length) % tabs.length;
+                else if (event.key === "Home") next = 0;
+                else if (event.key === "End") next = tabs.length - 1;
+                if (next >= 0) {
+                    event.preventDefault();
+                    activate(tabs[next], true);
+                }
+            });
+        });
+    });
+
+    // Interactive model & disk planner (install.html).
+    const planner = document.querySelector("[data-planner]");
+    if (planner) {
+        const LLM_GGUF_BYTES = 3113851289; // ~2.90 GiB (gemma-4-E2B-it-Q4_K_M.gguf)
+        const opt8gb = planner.querySelector("[data-planner-8gb]");
+        const llmRadios = [...planner.querySelectorAll("[data-planner-llm]")];
+        const optMmproj = planner.querySelector('[data-planner-item="mmproj"]');
+        const optStt = planner.querySelector('[data-planner-item="stt"]');
+        const optTts = planner.querySelector('[data-planner-item="tts"]');
+        const optEmbed = planner.querySelector('[data-planner-item="embed"]');
+        const totalEl = planner.querySelector("[data-planner-total]");
+        const profileEl = planner.querySelector("[data-planner-profile]");
+        const backendEl = planner.querySelector("[data-planner-backend]");
+        const cmdEl = planner.querySelector("[data-planner-cmd]");
+
+        const formatSize = (bytes) => {
+            if (bytes <= 0) return "0 MB (Ollama-managed)";
+            if (bytes >= 1024 ** 3)
+                return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+            return `${Math.round(bytes / 1024 ** 2)} MB`;
+        };
+
+        const syncPlanner = () => {
+            const is8gb = Boolean(opt8gb?.checked);
+            const llm =
+                llmRadios.find((r) => r.checked)?.value || "llamacpp";
+            const useLocalLLM = llm === "llamacpp";
+
+            if (optMmproj) {
+                optMmproj.disabled = is8gb || !useLocalLLM;
+                if (is8gb || !useLocalLLM) optMmproj.checked = false;
+            }
+
+            let bytes = useLocalLLM ? LLM_GGUF_BYTES : 0;
+            [optMmproj, optStt, optTts, optEmbed].forEach((box) => {
+                if (box && box.checked && !box.disabled) {
+                    bytes += Number(box.dataset.bytes || 0);
+                }
+            });
+
+            if (totalEl) totalEl.textContent = formatSize(bytes);
+            if (profileEl) {
+                profileEl.textContent = is8gb
+                    ? "8 GB profile (vision & mlock off)"
+                    : "Standard (auto)";
+            }
+            if (backendEl) {
+                backendEl.textContent = useLocalLLM
+                    ? "llama.cpp (GGUF)"
+                    : "Ollama (127.0.0.1:11434)";
+            }
+
+            const lines = ["make setup"];
+            const targets = [];
+            if (useLocalLLM) {
+                if (optMmproj?.checked) {
+                    targets.push("llm");
+                } else {
+                    lines.push(
+                        'make llm LLM_FILES="gemma-4-E2B-it-Q4_K_M.gguf"',
+                    );
+                }
+            }
+            if (optStt?.checked) targets.push("stt");
+            if (optTts?.checked) targets.push("tts");
+            if (optEmbed?.checked) targets.push("embeddings-gguf");
+            if (targets.length) lines.push(`make ${targets.join(" ")}`);
+            if (optStt?.checked || optTts?.checked || optEmbed?.checked) {
+                lines.push("make verify");
+            }
+            const devPrefix = [];
+            if (is8gb) devPrefix.push("LOKI_MEMORY_PROFILE=8gb");
+            if (optTts?.checked) devPrefix.push("LOKI_TTS_BACKEND=kokoro");
+            lines.push(
+                devPrefix.length
+                    ? `${devPrefix.join(" ")} make dev`
+                    : "make dev",
+            );
+            if (!useLocalLLM) {
+                lines.push(
+                    "# Then press ⌘, -> Models in Loki to pick or pull an Ollama model",
+                );
+            }
+            if (cmdEl) cmdEl.textContent = lines.join("\n");
+        };
+
+        planner
+            .querySelectorAll("input")
+            .forEach((input) => input.addEventListener("change", syncPlanner));
+        syncPlanner();
+    }
 
     // Section index: mark the section that currently holds the reading position.
     const tocLinks = [...document.querySelectorAll(".toc a")];
