@@ -148,4 +148,17 @@ func runModelSelectionChecks() {
     let hfJob = try? JSONDecoder().decode(HFDownloadJob.self, from: Data(hfJobJSON.utf8))
     check("HFDownloadJob decodes cleanly", hfJob != nil)
     check("HFDownloadJob formats byte progress", hfJob?.byteProgressLabel != nil)
+
+    let fmJSON = """
+    {
+      "available": true,
+      "reason": null,
+      "model": "Apple Foundation Model (On-Device)",
+      "macos_version": "27.3.0",
+      "helper_path": "/Applications/Loki.app/Contents/Helpers/LokiAppleFM"
+    }
+    """
+    let fm = try? JSONDecoder().decode(AppleFMStatus.self, from: Data(fmJSON.utf8))
+    check("AppleFMStatus decodes cleanly", fm?.available == true)
+    check("LLMBackendKind parses apple_fm", LLMBackendKind(rawValue: "apple_fm") == .appleFm)
 }

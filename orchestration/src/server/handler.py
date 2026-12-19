@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from src.graph.llm import call_llm_audio
+from src.inference.apple_fm import AppleFMError
 from src.inference.hf_gguf import HFDownloadError, HFGatedRepoError
 from src.inference.llm import LLMBusyError
 from src.inference.ollama import OllamaError
@@ -307,7 +308,7 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._respond(403, {"status": "error", "message": str(exc)})
         except LLMBusyError as exc:
             return self._respond(409, {"status": "error", "message": str(exc)})
-        except OllamaError as exc:
+        except (OllamaError, AppleFMError) as exc:
             return self._respond(503, {"status": "error", "message": str(exc)})
         self._respond(200, result)
 
@@ -324,7 +325,7 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._respond(400, {"status": "error", "message": str(exc)})
         except OfflinePolicyError as exc:
             return self._respond(403, {"status": "error", "message": str(exc)})
-        except OllamaError as exc:
+        except (OllamaError, AppleFMError) as exc:
             return self._respond(503, {"status": "error", "message": str(exc)})
         self._respond(202, job)
 

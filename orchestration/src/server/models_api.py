@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-from src.inference import hf_gguf, ollama
+from src.inference import apple_fm, hf_gguf, ollama
 from src.inference.config import SUPPORTED_LLM_BACKENDS, save_model_selection
 from src.inference.llm import LLMBusyError, configure_active_llm, get_active_llm_state
 from src.inference.local_artifacts import require_verified_gguf
@@ -114,6 +114,7 @@ def get_models_inventory(ollama_host: Optional[str] = None) -> dict[str, Any]:
         "memory_profile": memory_profile(),
         "hf_token_present": hf_gguf.has_hf_token(),
         "curated_hf_models": [dict(item) for item in hf_gguf.CURATED_HF_MODELS],
+        "apple_fm": apple_fm.probe_apple_fm(),
         "active": active,
         "ollama": {
             "running": probe["running"],
@@ -145,7 +146,27 @@ def select_model(payload: dict[str, Any]) -> dict[str, Any]:
     """Validates, switches, and persists the active LLM backend and model."""
     backend = str(payload.get("backend") or "").strip().lower()
     if backend not in SUPPORTED_LLM_BACKENDS:
-        raise ModelValidationError("Backend must be 'ollama', 'llamacpp', or 'mlx'.")
+        raise ModelValidationError("Backend must be 'apple_fm', 'ollama', 'llamacpp', or 'mlx'.")
+
+    if backend == "apple_fm":
+        if strict_offline():
+            raise OfflinePolicyError("Strict offline mode requires a verified local llama.cpp GGUF model.")
+        probe = apple_fm.probe_apple_fm()
+        if not probe["available"]:
+            raise apple_fm.AppleFMError(probe.get("reason") or "Apple Foundation Model is unavailable on this Mac.")
+        state = configure_active_llm(backend="apple_fm")
+        save_model_selection(
+            {
+                "backend": state["backend"],
+                "model_path": state["model_path"],
+                "mmproj_path": state["mmproj_path"],
+                "mlx_model_path": state["mlx_model_path"],
+                "ollama_model": state["ollama_model"],
+                "ollama_host": state["ollama_host"],
+            }
+        )
+        set_component("text", ready=True)
+        return {"status": "ok", "active": state}
 
     if backend == "ollama":
         if strict_offline():

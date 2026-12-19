@@ -14,7 +14,7 @@ LOGGER = logging.getLogger(__name__)
 MEMORY_PROFILE = memory_profile()
 _CONSTRAINED = is_constrained()
 
-SUPPORTED_LLM_BACKENDS = frozenset({"llamacpp", "mlx", "ollama"})
+SUPPORTED_LLM_BACKENDS = frozenset({"apple_fm", "llamacpp", "mlx", "ollama"})
 
 
 def _flag(name: str, default: str) -> bool:
@@ -65,12 +65,30 @@ def save_model_selection(selection: dict[str, Any]) -> Path:
     return path
 
 
+def _resolve_initial_backend(saved: dict[str, Any]) -> str:
+    from src.runtime_policy import strict_offline
+
+    raw = str(saved.get("backend") or os.getenv("LOKI_LLM_BACKEND", "auto")).strip().lower()
+    if raw in SUPPORTED_LLM_BACKENDS:
+        return raw
+    if raw != "auto":
+        LOGGER.warning("Unknown LOKI_LLM_BACKEND=%r; using auto", raw)
+
+    # Keep unit tests deterministic unless LOKI_LLM_BACKEND=auto is explicitly requested.
+    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("LOKI_LLM_BACKEND", "").strip().lower() != "auto":
+        return "llamacpp"
+
+    if not strict_offline():
+        from src.inference import apple_fm
+
+        if apple_fm.probe_apple_fm().get("available"):
+            return "apple_fm"
+    return "llamacpp"
+
+
 _SAVED = load_saved_model_selection()
 
-LLM_BACKEND = str(_SAVED.get("backend") or os.getenv("LOKI_LLM_BACKEND", "llamacpp")).strip().lower()
-if LLM_BACKEND not in SUPPORTED_LLM_BACKENDS:
-    LOGGER.warning("Unknown LOKI_LLM_BACKEND=%r; using llamacpp", LLM_BACKEND)
-    LLM_BACKEND = "llamacpp"
+LLM_BACKEND = _resolve_initial_backend(_SAVED)
 MODEL_PATH = str(_SAVED.get("model_path") if "model_path" in _SAVED else os.getenv("LOKI_MODEL_PATH", "")).strip()
 MLX_MODEL_PATH = str(
     _SAVED.get("mlx_model_path") if "mlx_model_path" in _SAVED else os.getenv("LOKI_MLX_MODEL_PATH", MODEL_PATH)

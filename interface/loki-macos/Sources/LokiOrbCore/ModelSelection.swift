@@ -2,6 +2,7 @@ import Foundation
 
 /// Inference engine backends supported by the local orchestration server.
 public enum LLMBackendKind: String, Codable, CaseIterable, Identifiable, Equatable {
+    case appleFm = "apple_fm"
     case ollama
     case llamacpp
     case mlx
@@ -10,6 +11,7 @@ public enum LLMBackendKind: String, Codable, CaseIterable, Identifiable, Equatab
 
     public var title: String {
         switch self {
+        case .appleFm: return "Apple Foundation Model"
         case .ollama: return "Ollama"
         case .llamacpp: return "llama.cpp (GGUF)"
         case .mlx: return "MLX (Apple Silicon)"
@@ -18,6 +20,7 @@ public enum LLMBackendKind: String, Codable, CaseIterable, Identifiable, Equatab
 
     public var shortBadge: String {
         switch self {
+        case .appleFm: return "Apple FM"
         case .ollama: return "Ollama"
         case .llamacpp: return "llama.cpp"
         case .mlx: return "MLX"
@@ -25,22 +28,40 @@ public enum LLMBackendKind: String, Codable, CaseIterable, Identifiable, Equatab
     }
 
     public var isLocalFile: Bool {
-        self != .ollama
+        self == .llamacpp || self == .mlx
     }
 }
 
-/// Top-level two-way choice in the Models UI: Ollama daemon vs local model path.
+/// Top-level three-way choice in the Models UI: Apple On-Device vs Local File vs Ollama.
 public enum ModelSourceChoice: String, CaseIterable, Identifiable {
-    case ollama
+    case apple
     case localFile
+    case ollama
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .ollama: return "Ollama"
+        case .apple: return "Apple"
         case .localFile: return "Local File"
+        case .ollama: return "Ollama"
         }
+    }
+}
+
+public struct AppleFMStatus: Codable, Equatable {
+    public let available: Bool
+    public let reason: String?
+    public let model: String
+    public let macosVersion: String
+    public let helperPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case available
+        case reason
+        case model
+        case macosVersion = "macos_version"
+        case helperPath = "helper_path"
     }
 }
 
@@ -323,6 +344,7 @@ public struct ModelInventory: Codable, Equatable {
     public let memoryProfile: String
     public let hfTokenPresent: Bool?
     public let curatedHfModels: [CuratedHFModel]?
+    public let appleFm: AppleFMStatus?
     public let active: ActiveLLMConfig
     public let ollama: OllamaStatus
     public let localFiles: [LocalModelFile]
@@ -333,6 +355,7 @@ public struct ModelInventory: Codable, Equatable {
         case memoryProfile = "memory_profile"
         case hfTokenPresent = "hf_token_present"
         case curatedHfModels = "curated_hf_models"
+        case appleFm = "apple_fm"
         case active
         case ollama
         case localFiles = "local_files"

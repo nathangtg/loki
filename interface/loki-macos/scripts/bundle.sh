@@ -28,6 +28,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/LokiOrb" "$APP/Contents/MacOS/LokiOrb"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
+FM_HELPER="$APP/Contents/Helpers/LokiAppleFM"
+if [ -f "$BIN_DIR/LokiAppleFM" ]; then
+    mkdir -p "$APP/Contents/Helpers"
+    cp "$BIN_DIR/LokiAppleFM" "$FM_HELPER"
+fi
+
 HELPER="$APP/Contents/Helpers/loki-runtime"
 if [ "${LOKI_BUNDLE_RUNTIME:-0}" = "1" ]; then
     RUNTIME_MANIFEST="$PKG_DIR/../../runtime/Cargo.toml"
@@ -53,7 +59,10 @@ sign() {
         codesign --force --sign "$IDENTITY" "$@"
     fi
 }
-# The helper is signed first so the bundle seal covers an already-signed executable.
+# Helpers are signed first so the bundle seal covers already-signed executables.
+if [ -f "$FM_HELPER" ]; then
+    sign "$FM_HELPER"
+fi
 if [ -f "$HELPER" ]; then
     sign "$HELPER"
 fi
