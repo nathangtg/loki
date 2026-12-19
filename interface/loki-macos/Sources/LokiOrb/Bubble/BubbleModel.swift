@@ -118,6 +118,8 @@ final class BubbleModel: ObservableObject {
     @Published private(set) var burstStart: TimeInterval?
     /// False while the panel is occluded or the display is asleep, so the timeline can stop drawing.
     @Published var isRendering: Bool = true
+    /// True while the pointer is over the bubble; keeps the idle timeline alive so it responds to hover.
+    @Published var isHovering: Bool = false
     /// True while the wake-word listener is armed. The bubble shows a dot when idle.
     @Published var wakeListenerArmed: Bool = false
 

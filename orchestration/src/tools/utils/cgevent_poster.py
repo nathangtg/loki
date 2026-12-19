@@ -140,9 +140,21 @@ def find_blocking_window(
     )
 
 
+_CHAR_KEYCODE_CACHE: dict[str, int | None] = {}
+
+
 def _carbon_keycode_for_char(ch: str) -> int | None:
     if platform.system() != "Darwin" or len(ch) != 1:
         return None
+    key = ch.lower()
+    if key in _CHAR_KEYCODE_CACHE:
+        return _CHAR_KEYCODE_CACHE[key]
+    result = _carbon_keycode_for_char_uncached(key)
+    _CHAR_KEYCODE_CACHE[key] = result
+    return result
+
+
+def _carbon_keycode_for_char_uncached(ch: str) -> int | None:
     try:
         import ctypes
         import ctypes.util

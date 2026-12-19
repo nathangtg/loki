@@ -120,6 +120,80 @@ uv run --frozen python scripts/benchmarks/memory_budget.py --watch 120 --out /tm
 uv run --frozen python scripts/benchmarks/memory_budget.py --drive --voice-wav command.wav --out /tmp/mem.json
 ```
 
+## 2026-12-19: Phase C baseline (C1/C2)
+
+Machine Mac16,12, Apple M4, 16 GB RAM, macOS 27.3. Base commit `9fffc70` (Phase A merged);
+the pipeline/HTTP/ablation runs also had the shared system preamble from D5 (`perf/shared-system-preamble`)
+in the working tree. Profile is `standard` (the 16 GB machine does not force the 8 GB profile).
+
+### C1 — combined idle footprint (server + LokiOrb)
+
+`memory_budget.py --watch 120` against a running `make dev`. Measured with explicit
+`--server-pid`/`--orb-pid` because the default `_pgrep` picked the `uv run` wrapper (fixed in
+`fix/benchmark-scripts`).
+
+| Process | Peak phys_footprint |
+| :-- | --: |
+| orchestration server (llama.cpp, Gemma 4 E2B Q4_K_M loaded) | 446.5 MB |
+| LokiOrb | 88.4 MB |
+| **Combined** | **534.9 MB** at t=11.4 s (budget 4500 MB → OK) |
+
+`vm_stat` delta over the sample: pageins 101,513, swapins 6,984, swapouts 3,024 — the 3.1 GB GGUF
+shows up as mapped file (not counted in `phys_footprint`) and is being paged on the 16 GB machine.
+This fills the "combined peak" gap from the 8 GB section. A `--voice-wav` active run was skipped
+(no `command.wav` present).
+
+### C2 — pipeline latency (in-process, `benchmark_pipeline.py --runs 6`)
+
+Warm-up (one process): STT +162 MB RSS / +110 MB footprint, LLM **+3,059 MB RSS / +297 MB footprint**.
+phys_footprint: 84 MB → 491 MB after warm-up, **2,195 MB peak**; RSS peak 4,798 MB.
+
+Per goal, median / p95 over the 5 counted runs:
+
+| Goal | Route | Total p50/p95 | Notes |
+| :-- | :-- | --: | :-- |
+| chat | plan only, 1 LLM call | 1.29 s / 1.33 s | prefill 483/484 ms, decode 325/336 ms, cache hit 91.2% |
+| open_app | instant command, 0 LLM | 0.10 s / 0.13 s | |
+| mail_unread | skill, read-only | 0.18 s / 0.29 s | 0 LLM calls |
+| open_and_search | skill (web_search) | 2.62 s / 2.78 s | prefill 969/972 ms, cache hit 77.6% |
+| finder_spotlight | skill, read-only | 1.80 s / 1.86 s | |
+| system_volume_read | skill, read-only | 1.55 s / 1.77 s | |
+
+### C2 — authenticated HTTP latency (`benchmark_pipeline.py --http-local --runs 31`, strict offline)
+
+HTTP listener ready in 3.8 ms. Read-only `/assist` chat cases, 30/30 verified each:
+
+| Case | Completion p50/p95 | Prefill p50/p95 | Decode p50/p95 |
+| :-- | --: | --: | --: |
+| apps_list (no LLM) | 2.26 / 2.84 ms | — | — |
+| chat_units | 1,314.7 / 1,574.1 ms | 962 / 1,252 ms | 71.4 / 86.2 ms |
+| chat_capital | 1,124.9 / 1,347.7 ms | 832 / 1,051 ms | 46.7 / 56.2 ms |
+| chat_math | 1,907.0 / 2,559.3 ms | 1,328 / 1,888 ms | 23.1 / 32.2 ms |
+| chat_explanation | 3,013.7 / 3,483.8 ms | 1,921 / 2,216 ms | 250 / 284 ms |
+
+### Ablation suite (`evaluate_thesis_ablation.py --skip-embeddings`)
+
+All checks PASS (after fixing the `_format_locator_elements` unpack in `fix/benchmark-scripts`):
+
+- AX Mach-IPC batching speedup: Dock 1.89×, MenuBarAgent 2.59×, Devin 9.31×, Finder 17.07×.
+- Multi-turn prompt prefix stability: 85.7% shared user-prompt prefix (+ 100% of `REASON_SYSTEM`).
+- Deterministic locator disambiguation, `AXNode` cache resolution, `.sdef` introspection (8 apps),
+  and the tier-0 skill suite (Spotlight, recent files, PDF metadata, clipboard, volume, network,
+  Shortcuts, cross-step findings, enum-constrained GBNF, plan mutation, fast-gate, `@Container`
+  disambiguation, shortcut extraction 7.86 ms, doc-vector cache 0.047 ms) all report PASS.
+
+### How to reproduce
+
+```bash
+# C1 (server + LokiOrb already running via `make dev`)
+cd orchestration
+uv run --frozen python scripts/benchmarks/memory_budget.py --watch 120 --server-pid "$(pgrep -f 'server.py --port' | tail -1)" --orb-pid "$(pgrep -x LokiOrb)" --out /tmp/mem_c1.json
+# C2
+uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --runs 6 --out /tmp/pipeline_c2.json
+LOKI_OFFLINE_STRICT=1 uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --http-local --runs 31 --out /tmp/http_c2.json
+uv run --frozen python scripts/benchmarks/evaluate_thesis_ablation.py --skip-embeddings
+```
+
 ## 2026-12-19: Accessibility tree walk (gate for a Swift rewrite)
 
 Same machine and commit as above. The question: should `ax_locator.build_locator_tree` (run on every

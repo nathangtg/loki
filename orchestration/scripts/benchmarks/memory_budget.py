@@ -34,6 +34,20 @@ def _pgrep(*args: str) -> int | None:
     return int(out[0]) if out else None
 
 
+def _server_pid() -> int | None:
+    """The python interpreter running server.py, skipping the `uv run`/`make dev` wrapper.
+
+    `pgrep -f "server.py --port"` also matches the `uv run --frozen python server.py …`
+    parent, whose footprint is ~1 MB. Pick the first candidate that is not that wrapper.
+    """
+    out = subprocess.run(["pgrep", "-f", r"server\.py --port"], capture_output=True, text=True).stdout.split()
+    for pid_str in out:
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", pid_str], capture_output=True, text=True).stdout
+        if "uv run" not in cmd:
+            return int(pid_str)
+    return None
+
+
 def _vm_counters() -> dict[str, int]:
     out = subprocess.run(["vm_stat"], capture_output=True, text=True).stdout
     counters: dict[str, int] = {}
@@ -153,7 +167,7 @@ def main() -> int:
         parser.error("pass --watch SECONDS, --drive, and/or --voice-wav")
 
     pids = {
-        "server": args.server_pid or _pgrep("-f", r"server\.py --port"),
+        "server": args.server_pid or _server_pid(),
         "orb": args.orb_pid or _pgrep("-x", "LokiOrb"),
     }
     pids = {k: v for k, v in pids.items() if v}
