@@ -209,6 +209,7 @@ _NODE_ATTR_NAMES: tuple[str, ...] = (
 _AS_CACHE: tuple[Any, Any, Any, Any] | None = None
 _AX_VALUE_CACHE: tuple[Any, Any, Any] | None = None
 _LAST_LOCATOR_CACHE: dict[str, Any] = {}
+_LOCATOR_CACHE_GEN: int = 0
 _MANUAL_AX_PIDS: set[int] = set()
 
 
@@ -246,16 +247,17 @@ def cache_locator_tree(root: AXNode, pid: int | None = None) -> None:
 
     _index(root)
     _LAST_LOCATOR_CACHE["pid"] = pid
-    _LAST_LOCATOR_CACHE["timestamp"] = time.monotonic()
+    _LAST_LOCATOR_CACHE["gen"] = _LOCATOR_CACHE_GEN
     _LAST_LOCATOR_CACHE["tree"] = root
     _LAST_LOCATOR_CACHE["by_locator"] = by_locator
 
 
-def get_cached_ax_node(locator_path: str, max_age_s: float = 5.0) -> AXNode | None:
+def get_cached_ax_node(locator_path: str) -> AXNode | None:
     if not locator_path or "/" not in locator_path:
         return None
-    ts = _LAST_LOCATOR_CACHE.get("timestamp", 0.0)
-    if (time.monotonic() - ts) > max_age_s:
+    # The cache lives until a mutating action clears it (see clear_locator_cache), not for
+    # a fixed wall-clock time: a long reason call must not force act to re-walk the tree.
+    if _LAST_LOCATOR_CACHE.get("gen") != _LOCATOR_CACHE_GEN:
         return None
     by_locator = _LAST_LOCATOR_CACHE.get("by_locator")
     if not isinstance(by_locator, dict):
@@ -264,6 +266,8 @@ def get_cached_ax_node(locator_path: str, max_age_s: float = 5.0) -> AXNode | No
 
 
 def clear_locator_cache() -> None:
+    global _LOCATOR_CACHE_GEN
+    _LOCATOR_CACHE_GEN += 1
     _LAST_LOCATOR_CACHE.clear()
 
 
