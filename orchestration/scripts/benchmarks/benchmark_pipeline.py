@@ -19,6 +19,7 @@ _env_file = Path(__file__).resolve().parents[3] / ".env"
 load_dotenv(_env_file, override=False)
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
+from src.runtime_memory import lifetime_max_phys_footprint, memory_profile, phys_footprint
 from src.runtime_policy import configure_offline_environment
 
 configure_offline_environment()
@@ -68,6 +69,16 @@ def _peak_rss_mb() -> float:
     return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
 
 
+def _footprint_mb() -> float:
+    value = phys_footprint()
+    return round(value / (1024 * 1024), 1) if value is not None else 0.0
+
+
+def _peak_footprint_mb() -> float:
+    value = lifetime_max_phys_footprint()
+    return round(value / (1024 * 1024), 1) if value is not None else 0.0
+
+
 def _machine() -> dict[str, Any]:
     mem = _sh("sysctl", "-n", "hw.memsize")
     return {
@@ -95,6 +106,7 @@ def _settings() -> dict[str, Any]:
         "speculative_mode": config.SPECULATIVE_MODE,
         "terse_system": config.TERSE_SYSTEM_ENABLED,
         "tts_backend": os.getenv("LOKI_TTS_BACKEND", "system"),
+        "memory_profile": memory_profile(),
     }
 
 
@@ -188,6 +200,7 @@ def main() -> int:
         if args.http_local:
             report["settings"] = _settings()
         report["fixture_process_rss_mb"] = {"current": _current_rss_mb(), "peak": _peak_rss_mb()}
+        report["fixture_process_footprint_mb"] = {"current": _footprint_mb(), "peak": _peak_footprint_mb()}
         print(f"HTTP listener ready in {report['http_ready_ms']:.1f} ms (not a cold application launch).")
         for case, data in report["cases"].items():
             summary = data["summary"]
@@ -213,35 +226,32 @@ def main() -> int:
     warmup_mod = importlib.import_module("src.server.warmup")
 
     rss_initial = _current_rss_mb()
+    footprint_initial = _footprint_mb()
     warmup_stages: dict[str, dict[str, float]] = {}
-    started = time.perf_counter()
-    for stage_name, fn in (
+    stages = [
         ("stt", warmup_mod._warmup_stt),
         ("system_tts", warmup_mod._warmup_system_tts),
         ("llm", warmup_mod._warmup_llm),
         ("apps", warmup_mod._warmup_apps),
-    ):
+    ]
+    if os.getenv("LOKI_TTS_BACKEND", "system").strip().lower() == "kokoro":
+        stages.append(("kokoro_tts", warmup_mod._warmup_tts))
+    started = time.perf_counter()
+    for stage_name, fn in stages:
         t_s = time.perf_counter()
-        rss_before = _current_rss_mb()
+        rss_before, fp_before = _current_rss_mb(), _footprint_mb()
         fn()
-        rss_after = _current_rss_mb()
+        rss_after, fp_after = _current_rss_mb(), _footprint_mb()
         warmup_stages[stage_name] = {
             "seconds": round(time.perf_counter() - t_s, 3),
             "rss_after_mb": round(rss_after, 1),
             "rss_delta_mb": round(rss_after - rss_before, 1),
-        }
-    if os.getenv("LOKI_TTS_BACKEND", "system").strip().lower() == "kokoro":
-        t_s = time.perf_counter()
-        rss_before = _current_rss_mb()
-        warmup_mod._warmup_tts()
-        rss_after = _current_rss_mb()
-        warmup_stages["kokoro_tts"] = {
-            "seconds": round(time.perf_counter() - t_s, 3),
-            "rss_after_mb": round(rss_after, 1),
-            "rss_delta_mb": round(rss_after - rss_before, 1),
+            "footprint_after_mb": fp_after,
+            "footprint_delta_mb": round(fp_after - fp_before, 1),
         }
     warmup_seconds = time.perf_counter() - started
     rss_after_warmup = _current_rss_mb()
+    footprint_after_warmup = _footprint_mb()
     grammar_before = grammar_cache_stats()
 
     results: dict[str, Any] = {}
@@ -271,6 +281,12 @@ def main() -> int:
             "after_run": _current_rss_mb(),
             "peak": _peak_rss_mb(),
         },
+        "footprint_mb": {
+            "initial": footprint_initial,
+            "after_warmup": footprint_after_warmup,
+            "after_run": _footprint_mb(),
+            "peak": _peak_footprint_mb(),
+        },
         "grammar_cache_delta": {
             "hits": grammar_after["hits"] - grammar_before["hits"],
             "misses": grammar_after["misses"] - grammar_before["misses"],
@@ -281,8 +297,13 @@ def main() -> int:
 
     print("\n=== Summary (median / p95 over counted runs) ===")
     print(f"warmup: {warmup_seconds:.1f}s | RSS initial {rss_initial:.0f} MB -> warmup {rss_after_warmup:.0f} MB, peak {report['rss_mb']['peak']:.0f} MB")
+    fp = report["footprint_mb"]
+    print(f"phys_footprint: initial {fp['initial']:.0f} MB -> warmup {fp['after_warmup']:.0f} MB, peak {fp['peak']:.0f} MB")
     for sname, sdata in warmup_stages.items():
-        print(f"    warmup.{sname:<12} {sdata['seconds']:.2f}s | +{sdata['rss_delta_mb']:.0f} MB (RSS {sdata['rss_after_mb']:.0f} MB)")
+        print(
+            f"    warmup.{sname:<12} {sdata['seconds']:.2f}s | +{sdata['rss_delta_mb']:.0f} MB RSS ({sdata['rss_after_mb']:.0f} MB),"
+            f" +{sdata['footprint_delta_mb']:.0f} MB footprint ({sdata['footprint_after_mb']:.0f} MB)"
+        )
     print(f"grammar cache delta: hits={report['grammar_cache_delta']['hits']}, misses={report['grammar_cache_delta']['misses']}")
     for gid, data in results.items():
         s = data["summary"]
