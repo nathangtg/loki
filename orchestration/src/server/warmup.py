@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import os
+from concurrent.futures import ThreadPoolExecutor
 
-from src.server.config import LOGGER, TTS_BACKEND
-from src.server.config import get_stt_engine, get_system_tts_adapter, get_tts_adapter
 from src.graph.llm import call_llm
-from src.knowledge.vector_store import get_embedding_model, VectorStore
-from src.knowledge.site_knowledge import SiteKnowledge
+from src.inference.config import INFER_MODE
 from src.knowledge.app_knowledge import AppKnowledge
+from src.knowledge.site_knowledge import SiteKnowledge
+from src.knowledge.vector_store import VectorStore, get_embedding_model
 from src.runtime_policy import OfflinePolicyError, strict_offline
+from src.server.config import LOGGER, TTS_BACKEND, get_stt_engine, get_system_tts_adapter, get_tts_adapter
 from src.server.readiness import set_component
 
 
@@ -76,7 +76,10 @@ def _warmup_llm() -> None:
     try:
         call_llm("You are a test.", "hi", num_predict=1, temperature=0.0)
         set_component("text", ready=True)
-        LOGGER.info("Warmup: LLM loaded and resident in-process.")
+        if INFER_MODE == "sidecar":
+            LOGGER.info("Warmup: LLM worker ready in the loki-runtime sidecar.")
+        else:
+            LOGGER.info("Warmup: LLM loaded and resident in-process.")
     except OfflinePolicyError as exc:
         set_component("text", ready=False, detail=str(exc))
         LOGGER.warning("Warmup: %s", exc)

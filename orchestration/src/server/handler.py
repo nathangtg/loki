@@ -683,6 +683,8 @@ class LokiHandler(BaseHTTPRequestHandler):
         msg = format % args if args else format
         if "GET /result/" in msg or "/voice/session/" in msg or "POST /reply/" in msg:
             return
+        if "GET /health " in msg or "GET /ready " in msg:
+            return
         LOGGER.info(format, *args)
 
 

@@ -9,10 +9,11 @@ import threading
 import time
 from typing import Any, Optional
 
-from src.inference import telemetry
+from src.inference import sidecar_client, telemetry
 from src.inference.config import (
     CHAT_FORMAT,
     DRAFT_MODEL_PATH,
+    INFER_MODE,
     KV_CACHE_TYPE,
     LLM_BACKEND,
     LORA_ADAPTER_PATH,
@@ -31,6 +32,7 @@ from src.inference.config import (
 from src.inference.grammar import (
     GENERIC_JSON_OBJECT_GRAMMAR,
     deterministic_json_prefix,
+    get_grammar_text,
     load_grammar,
 )
 from src.inference.local_artifacts import require_verified_gguf
@@ -46,6 +48,7 @@ _llm_lock = threading.Lock()
 # llama.cpp and MLX contexts are not thread-safe; warmup and jobs must not decode concurrently.
 _infer_lock = threading.RLock()
 _last_used_monotonic: Optional[float] = None
+_sidecar_llm_used = False
 
 
 def _multimodal_unavailable(feature: str) -> RuntimeError:
@@ -262,7 +265,7 @@ def _apply_chat_format(kwargs: dict) -> None:
         kwargs["chat_format"] = CHAT_FORMAT
 
 
-def _build_base_llama_kwargs() -> dict:
+def _resolve_model_path() -> str:
     model_path = MODEL_PATH
     if strict_offline():
         if LLM_BACKEND != "llamacpp":
@@ -275,6 +278,11 @@ def _build_base_llama_kwargs() -> dict:
             "LOKI_MODEL_PATH is not set. Point it at a local GGUF file, "
             "e.g. LOKI_MODEL_PATH=/path/to/gemma-4-E2B-it-Q4_K_M.gguf"
         )
+    return model_path
+
+
+def _build_base_llama_kwargs() -> dict:
+    model_path = _resolve_model_path()
 
     kwargs: dict = dict(
         model_path=model_path,
@@ -392,7 +400,68 @@ def last_used_monotonic() -> Optional[float]:
 
 
 def is_llm_loaded() -> bool:
-    return any(inst is not None for inst in (_llm_instance, _mm_llm_instance, _mlx_instance))
+    return _sidecar_llm_used or any(inst is not None for inst in (_llm_instance, _mm_llm_instance, _mlx_instance))
+
+
+def _evict_sidecar_llm() -> None:
+    try:
+        sidecar_client.evict(["llm"])
+    except sidecar_client.SidecarBusy:
+        raise LLMBusyError("LLM worker is serving a request") from None
+    except sidecar_client.SidecarUnavailable:
+        pass
+
+
+def _sidecar_worker_spec() -> dict:
+    if LORA_ADAPTER_PATH:
+        raise RuntimeError("LoRA adapters are not supported in LOKI_INFER_MODE=sidecar yet.")
+    return sidecar_client.worker_spec(
+        _resolve_model_path(),
+        n_ctx=N_CTX,
+        n_gpu_layers=N_GPU_LAYERS,
+        n_batch=N_BATCH,
+        kv_type=KV_CACHE_TYPE,
+        mlock=USE_MLOCK,
+    )
+
+
+def _call_llm_sidecar(
+    chat_messages: list[dict],
+    num_predict: int,
+    temperature: float,
+    grammar: Optional[object],
+) -> str:
+    global _sidecar_llm_used
+    spec = _sidecar_worker_spec()
+    grammar_text = get_grammar_text(grammar) if grammar is not None else ""
+    with _infer_lock:
+        started = time.perf_counter()
+        response = sidecar_client.chat_completion(
+            chat_messages,
+            spec=spec,
+            max_tokens=num_predict,
+            temperature=temperature,
+            grammar=grammar_text or None,
+        )
+        _sidecar_llm_used = True
+        timings = response.get("telemetry")
+        telemetry.record_llm(
+            time.perf_counter() - started,
+            response.get("usage"),
+            perf=None
+            if not timings
+            else {
+                "prefill_ms": timings.get("prompt_eval_ms"),
+                "decode_ms": timings.get("eval_ms"),
+                "evaluated_prompt_tokens": timings.get("tokens_evaluated"),
+                "reused_tokens": timings.get("tokens_cached"),
+            },
+        )
+    choice = response["choices"][0]
+    content = (choice["message"].get("content") or "").strip()
+    if not content:
+        LOGGER.warning("LLM empty response: finish_reason=%s", choice.get("finish_reason"))
+    return content
 
 
 def unload_llm(wait_s: float = 0.0) -> bool:
@@ -400,13 +469,16 @@ def unload_llm(wait_s: float = 0.0) -> bool:
 
     Raises LLMBusyError if an in-flight generation does not release the inference lock within wait_s.
     """
-    global _llm_instance, _mm_llm_instance, _mlx_instance, _mlx_prompt_cache
+    global _llm_instance, _mm_llm_instance, _mlx_instance, _mlx_prompt_cache, _sidecar_llm_used
     if not _infer_lock.acquire(timeout=max(0.0, wait_s)):
         raise LLMBusyError("LLM inference is active")
     try:
         with _llm_lock:
             was_loaded = is_llm_loaded()
+            if INFER_MODE == "sidecar":
+                _evict_sidecar_llm()
             _llm_instance = _mm_llm_instance = _mlx_instance = _mlx_prompt_cache = None
+            _sidecar_llm_used = False
     finally:
         _infer_lock.release()
     gc.collect()
@@ -502,6 +574,13 @@ def call_llm(
             return text
         except Exception as exc:
             LOGGER.error("llm: MLX generation failed: %s", exc)
+            raise
+
+    if INFER_MODE == "sidecar" and not (images and MMPROJ_PATH):
+        try:
+            return _call_llm_sidecar(chat_messages, num_predict, temperature, grammar)
+        except Exception as exc:
+            LOGGER.error("llm: sidecar generation failed: %s", exc)
             raise
 
     llm = _get_mm_llm() if (images and MMPROJ_PATH) else _get_llm()

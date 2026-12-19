@@ -38,6 +38,12 @@ PROMPT_COMPRESSION_ENABLED = not _CONSTRAINED and _flag("LOKI_PROMPT_COMPRESSION
 TERSE_SYSTEM_ENABLED = _flag("LOKI_TERSE_SYSTEM", "0")
 SPECULATIVE_UI_GATE = _flag("LOKI_SPECULATIVE_UI_GATE", "1")
 
+INFER_MODE = os.getenv("LOKI_INFER_MODE", "inprocess").strip().lower()
+if INFER_MODE not in ("inprocess", "sidecar"):
+    LOGGER.warning("Unknown LOKI_INFER_MODE=%r; using inprocess", INFER_MODE)
+    INFER_MODE = "inprocess"
+INFER_SOCK = os.getenv("LOKI_INFER_SOCK", "~/.loki/run/infer.sock")
+
 EMBED_MODEL = os.getenv("LOKI_EMBED_MODEL", "google/embeddinggemma-300m")
 EMBED_GGUF_PATH = os.getenv("LOKI_EMBED_GGUF_PATH", "").strip()
 EMBED_ONNX_PATH = os.getenv("LOKI_EMBED_ONNX_PATH", "").strip()
@@ -63,7 +69,11 @@ def over_budget_settings() -> list[str]:
 def log_memory_profile() -> None:
     LOGGER.info(
         "Memory profile: %s (mlock=%s, prompt_cache_mb=%d, n_batch=%d, vision=%s)",
-        MEMORY_PROFILE, USE_MLOCK, PROMPT_CACHE_MB, N_BATCH, "on" if MMPROJ_PATH else "off",
+        MEMORY_PROFILE,
+        USE_MLOCK,
+        PROMPT_CACHE_MB,
+        N_BATCH,
+        "on" if MMPROJ_PATH else "off",
     )
     for issue in over_budget_settings():
         LOGGER.warning("8 GB memory profile: %s", issue)

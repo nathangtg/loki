@@ -124,6 +124,16 @@ def _last_used(target: str) -> Optional[float]:
     return _stt_last_used
 
 
+def model_idle_s() -> dict[str, Optional[float]]:
+    """Seconds since each loaded model was last used; None when unloaded or never used."""
+    now = time.monotonic()
+    loaded = loaded_models()
+    return {
+        t: (None if not loaded[t] or (last := _last_used(t)) is None else round(max(0.0, now - last), 1))
+        for t in EVICT_TARGETS
+    }
+
+
 def _evict_one(target: str, wait_s: float) -> str:
     if target == "llm":
         mod = _loaded_module("src.inference.llm")

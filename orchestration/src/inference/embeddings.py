@@ -8,7 +8,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from src.inference.config import EMBED_DIM, EMBED_GGUF_PATH, EMBED_MODEL, EMBED_ONNX_PATH
+from src.inference import sidecar_client
+from src.inference.config import EMBED_DIM, EMBED_GGUF_PATH, EMBED_MODEL, EMBED_ONNX_PATH, INFER_MODE
 from src.inference.embedding_artifacts import resolve_model_file
 from src.runtime_memory import is_constrained
 from src.runtime_policy import OfflinePolicyError, strict_offline
@@ -24,6 +25,8 @@ _EMBED_DIM = EMBED_DIM
 _QUERY_PROMPT = "task: search result | query: "
 _DOCUMENT_PROMPT = "title: none | text: "
 _GGUF_CONTEXT_TOKENS = 512
+# Conservative character cap (~4 chars/token) so inputs fit the worker's 512-token window.
+_SIDECAR_MAX_CHARS = 1800
 
 _embedding_model = None
 _embedding_lock = threading.Lock()
@@ -125,6 +128,30 @@ class _LlamaCppEmbeddingBackend:
         return np.concatenate(chunks, axis=0) if chunks else np.empty((0, _EMBED_DIM), dtype=np.float32)
 
 
+class _SidecarEmbeddingBackend(_LlamaCppEmbeddingBackend):
+    """EmbeddingGemma in a loki-runtime worker; the process starts on first use and exits when evicted."""
+
+    def __init__(self, model_path: str) -> None:
+        self._spec = sidecar_client.worker_spec(
+            model_path, n_ctx=_GGUF_CONTEXT_TOKENS, n_gpu_layers=-1, n_batch=_GGUF_CONTEXT_TOKENS
+        )
+
+    def _encode(self, texts: list[str]) -> Any:
+        import numpy as np
+
+        # The worker rejects inputs past its context window instead of truncating like llama-cpp-python does.
+        clipped = [t[:_SIDECAR_MAX_CHARS] for t in texts]
+        return np.asarray(sidecar_client.embed(clipped, spec=self._spec), dtype=np.float32)
+
+    def close(self) -> None:
+        try:
+            sidecar_client.evict(["embeddings"])
+        except sidecar_client.SidecarBusy:
+            pass
+        except sidecar_client.SidecarUnavailable:
+            pass
+
+
 def _gguf_model_path() -> str:
     if _EMBED_GGUF_PATH:
         return _EMBED_GGUF_PATH
@@ -169,6 +196,12 @@ def unload_embedding_model() -> bool:
         model, _embedding_model = _embedding_model, None
     if model is None:
         return False
+    close = getattr(model, "close", None)
+    if close is not None:
+        try:
+            close()
+        except Exception as exc:
+            LOGGER.warning("embeddings: closing the backend failed: %s", exc)
     del model
     gc.collect()
     LOGGER.info("Embedding model unloaded")
@@ -187,7 +220,10 @@ def get_embedding_model():
         if _embedding_model is not None:
             return _embedding_model
         gguf_path = _gguf_model_path()
-        if gguf_path:
+        if gguf_path and INFER_MODE == "sidecar":
+            LOGGER.info("Using GGUF embedding model %s via the loki-runtime sidecar (dim=%d)", gguf_path, _EMBED_DIM)
+            _embedding_model = _SidecarEmbeddingBackend(gguf_path)
+        elif gguf_path:
             LOGGER.info("Loading GGUF embedding model from %s via llama.cpp (dim=%d) ...", gguf_path, _EMBED_DIM)
             _embedding_model = _LlamaCppEmbeddingBackend(gguf_path)
         elif _EMBED_ONNX_PATH:

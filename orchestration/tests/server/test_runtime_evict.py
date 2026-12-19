@@ -140,6 +140,8 @@ def test_readiness_reports_loaded_models_footprint_and_thermal_level(monkeypatch
     _, payload = readiness.readiness()
     assert payload["loaded_models"]["embeddings"] is True
     assert payload["phys_footprint_mb"] == 512.0
+    assert set(payload["idle_s"]) == set(config.EVICT_TARGETS)
+    assert payload["idle_s"]["llm"] is None
     assert payload["thermal_level"] == "nominal"
 
 

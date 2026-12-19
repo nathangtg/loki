@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 
+from src.inference.config import INFER_MODE
+
 LOGGER = logging.getLogger(__name__)
 
 _COMMON = r"""
@@ -12,7 +14,9 @@ string    ::= "\"" ( [^"\\] | "\\" ["\\bfnrt/] )* "\""
 bool      ::= "true" | "false"
 """
 
-GENERIC_JSON_OBJECT_GRAMMAR = _COMMON + r"""
+GENERIC_JSON_OBJECT_GRAMMAR = (
+    _COMMON
+    + r"""
 root   ::= ws object ws
 object ::= "{" ws (pair (ws "," ws pair)*)? ws "}"
 pair   ::= string ws ":" ws value
@@ -20,6 +24,7 @@ value  ::= object | array | string | number | bool | "null"
 array  ::= "[" ws (value (ws "," ws value)*)? ws "]"
 number ::= "-"? digits ("." digits)?
 """
+)
 
 
 _GRAMMAR_TEXT_BY_ID: dict[int, str] = {}
@@ -45,6 +50,9 @@ def grammar_cache_stats() -> dict[str, int]:
 
 
 def load_grammar(grammar_text: str):
+    if INFER_MODE == "sidecar":
+        # llama-server compiles GBNF itself; there is no in-process llama_cpp to compile it here.
+        return grammar_text
     try:
         return _compile(grammar_text)
     except Exception as exc:

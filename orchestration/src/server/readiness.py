@@ -34,7 +34,7 @@ def readiness() -> tuple[int, dict]:
 
     with _lock:
         components = dict(_components, accessibility=accessibility)
-    from src.server.config import get_thermal_level, loaded_models
+    from src.server.config import get_thermal_level, loaded_models, model_idle_s
 
     state = components["text"]["state"]
     footprint = phys_footprint()
@@ -43,6 +43,7 @@ def readiness() -> tuple[int, dict]:
         "profile": "strict_offline" if strict_offline() else "standard",
         "memory_profile": memory_profile(),
         "loaded_models": loaded_models(),
+        "idle_s": model_idle_s(),
         "phys_footprint_mb": None if footprint is None else round(footprint / 2**20, 1),
         "thermal_level": get_thermal_level(),
         "components": components,
