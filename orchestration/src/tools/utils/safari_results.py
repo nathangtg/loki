@@ -56,6 +56,7 @@ def _walk(root: Any, *, limit: int, stop_roles: tuple[str, ...] = ()) -> Iterato
             return
         node, depth = stack.pop()
         role = str(ax_attr(node, "AXRole") or "")
+        # Safari nests AXWebArea inside AXTabGroup -> AXGroup -> AXScrollArea; never exclude AXTabGroup.
         if role in _EXCLUDED_ROLES:
             continue
         yield node, role
@@ -64,23 +65,62 @@ def _walk(root: Any, *, limit: int, stop_roles: tuple[str, ...] = ()) -> Iterato
             stack.extend((child, depth + 1) for child in reversed(children))
 
 
+def _has_accessibility_permission() -> bool:
+    try:
+        from ApplicationServices import AXIsProcessTrusted
+
+        return bool(AXIsProcessTrusted())
+    except (ImportError, OSError):
+        return False
+
+
+def _is_google_search_url(url: str) -> bool:
+    parts = _url_parts(url)
+    return bool(parts and parts[0] in _GOOGLE_HOSTS and parts[1:3] == (443, "/search"))
+
+
 def _focused_page() -> _Page | None:
     try:
         from AppKit import NSWorkspace
         from ApplicationServices import AXIsProcessTrusted, AXUIElementCreateApplication, AXUIElementSetMessagingTimeout
 
-        running = NSWorkspace.sharedWorkspace().frontmostApplication()
-        if running is None or running.bundleIdentifier() != "com.apple.Safari" or not AXIsProcessTrusted():
+        if not AXIsProcessTrusted():
+            return None
+        ws = NSWorkspace.sharedWorkspace()
+        running = ws.frontmostApplication()
+        if running is None or running.bundleIdentifier() != "com.apple.Safari":
+            # Find Safari even when another window (LokiOrb, Terminal, etc.) currently holds focus.
+            running = next(
+                (app for app in ws.runningApplications() if app.bundleIdentifier() == "com.apple.Safari"),
+                None,
+            )
+        if running is None:
             return None
         app = AXUIElementCreateApplication(running.processIdentifier())
-        if AXUIElementSetMessagingTimeout(app, 0.15) != 0:
+        if AXUIElementSetMessagingTimeout(app, 0.25) != 0:
             return None
-        window = ax_attr(app, "AXFocusedWindow")
-        if window is None:
-            return None
-        for node, role in _walk(window, limit=100):
-            if role == "AXWebArea" and running.isActive():
-                return _Page(app, window, node, _url(node))
+
+        windows: list[Any] = []
+        for attr in ("AXFocusedWindow", "AXMainWindow"):
+            win = ax_attr(app, attr)
+            if win is not None and win not in windows:
+                windows.append(win)
+        for win in ax_attr(app, "AXWindows") or ():
+            if win is not None and win not in windows:
+                windows.append(win)
+
+        fallback_page: _Page | None = None
+        for window in windows:
+            for node, role in _walk(window, limit=600):
+                if role != "AXWebArea":
+                    continue
+                page = _Page(app, window, node, _url(node))
+                if _is_google_search_url(page.url):
+                    return page
+                if fallback_page is None:
+                    fallback_page = page
+                break
+        return fallback_page
     except (ImportError, AttributeError, OSError, ValueError):
         pass
     return None
@@ -177,8 +217,15 @@ def select_safari_result(
 ) -> str:
     page = _focused_page()
     if page is None:
-        raise SafariResultError("Keep Safari in front with Google results open and use the voice shortcut. "
-                                "LOKI needs Accessibility permission. Nothing was clicked.")
+        if not _has_accessibility_permission():
+            raise SafariResultError(
+                "LOKI's server process does not have Accessibility permission yet. "
+                "Enable your Terminal app (or Loki.app) in System Settings > Privacy & Security > Accessibility, "
+                "then restart LOKI. Nothing was clicked."
+            )
+        raise SafariResultError(
+            "Safari is not open with a Google search page. Run a web search in Safari first, then try again. Nothing was clicked."
+        )
     result = _regular_result_at(page, position)
     if result is None or not _is_visible(page, result):
         raise SafariResultError(f"I couldn't identify visible result {position} on this Safari page. Nothing was clicked.")

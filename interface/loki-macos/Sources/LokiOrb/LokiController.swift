@@ -750,7 +750,9 @@ final class LokiController: ObservableObject {
             speechOutput.stop()
             activityLabel = nil
             phase = .thinking
+            onFocusRequest?(false)
             Task {
+                try? await Task.sleep(nanoseconds: 60_000_000)
                 do {
                     if stream != nil {
                         try await client.sendVoiceReply(sessionID: id, reply: trimmed)
@@ -774,9 +776,12 @@ final class LokiController: ObservableObject {
         announcer.beginJob()
         activityLabel = nil
         phase = .thinking
+        // Return focus to the user's active macOS app so Accessibility / browser commands target it.
+        onFocusRequest?(false)
 
         pollTask?.cancel()
         pollTask = Task {
+            try? await Task.sleep(nanoseconds: 60_000_000)
             do {
                 let accepted = try await client.sendTextCommand(trimmed)
                 activeJobId = accepted.jobId
