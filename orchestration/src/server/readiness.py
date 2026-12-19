@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 
 from src.runtime_memory import memory_profile, phys_footprint
@@ -7,6 +8,18 @@ from src.runtime_policy import strict_offline
 
 _lock = threading.Lock()
 _components = {name: {"state": "starting"} for name in ("text", "voice_input", "voice_output", "app_inventory")}
+
+
+def _host_app_hint() -> str:
+    term = (os.getenv("TERM_PROGRAM") or "").strip()
+    mapping = {
+        "Apple_Terminal": "Terminal",
+        "iTerm.app": "iTerm",
+        "vscode": "Visual Studio Code",
+        "ghostty": "Ghostty",
+        "WarpTerminal": "Warp",
+    }
+    return mapping.get(term, term) or "your Terminal app (or Loki.app)"
 
 
 def set_component(name: str, *, ready: bool, detail: str | None = None) -> None:
@@ -26,7 +39,10 @@ def readiness() -> tuple[int, dict]:
             if AXIsProcessTrusted()
             else {
                 "state": "unavailable",
-                "detail": "Grant Accessibility to the process running orchestration for local screen inspection.",
+                "detail": (
+                    f"Grant Accessibility to {_host_app_hint()} in System Settings > "
+                    "Privacy & Security > Accessibility, then restart LOKI."
+                ),
             }
         )
     except (ImportError, OSError):

@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 final class OnboardingModel: ObservableObject {
     @Published var accessibilityGranted = false
+    @Published var serverAccessibilityDetail: String?
     @Published var microphoneGranted = false
     @Published var screenRecordingGranted = false
     @Published var serverReachable = false
@@ -17,7 +18,8 @@ final class OnboardingModel: ObservableObject {
     private let client = OrchestrationClient()
 
     func refresh() {
-        accessibilityGranted = AXIsProcessTrusted()
+        let localAX = AXIsProcessTrusted()
+        accessibilityGranted = localAX && serverAccessibilityDetail == nil
         microphoneGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         screenRecordingGranted = CGPreflightScreenCaptureAccess()
         checkServer()
@@ -29,12 +31,23 @@ final class OnboardingModel: ObservableObject {
         Task {
             let ok = await client.checkHealth()
             serverReachable = ok
-            if ok, let ready = try? await client.checkReadiness(), let active = ready.activeLlm {
-                let prefix = active.backendKind?.shortBadge ?? active.backend
-                activeModelLabel = "\(prefix) · \(active.displayName)"
+            if ok, let ready = try? await client.checkReadiness() {
+                if let active = ready.activeLlm {
+                    let prefix = active.backendKind?.shortBadge ?? active.backend
+                    activeModelLabel = "\(prefix) · \(active.displayName)"
+                }
+                if let ax = ready.components["accessibility"], ax.state != "ready" {
+                    serverAccessibilityDetail =
+                        ax.detail
+                        ?? "Grant Accessibility to your Terminal app (or Loki.app) so the server can control apps."
+                } else {
+                    serverAccessibilityDetail = nil
+                }
             } else if !ok {
                 activeModelLabel = nil
+                serverAccessibilityDetail = nil
             }
+            accessibilityGranted = AXIsProcessTrusted() && serverAccessibilityDetail == nil
             checkingServer = false
         }
     }
@@ -97,7 +110,8 @@ struct OnboardingView: View {
                 PermissionRow(
                     icon: "accessibility",
                     title: "Accessibility",
-                    subtitle: "Required to read UI elements, press buttons, and watch for Double-Esc stop.",
+                    subtitle: model.serverAccessibilityDetail
+                        ?? "Required to read UI elements, press buttons, and watch for Double-Esc stop.",
                     granted: model.accessibilityGranted,
                     actionTitle: "Allow",
                     action: model.requestAccessibility

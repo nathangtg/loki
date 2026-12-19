@@ -12,7 +12,7 @@ from src.graph.instant import InstantActionError, execute_instant_action
 from src.graph.safety_gate import evaluate_action, is_affirmative
 from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.safari import read_safari_front_document
-from src.tools.utils.ax_locator import activate_app, find_app_pid, wait_for_safari_ready
+from src.tools.utils.ax_locator import activate_app, activate_pid, find_app_pid, wait_for_safari_ready
 from src.tools.utils.cgevent_poster import execution_mode, get_poster
 from src.skills.web_search_skill import open_in_safari
 from src.tools.macui_tools import AXLocatorClickTool, AXLocatorSetValueTool
@@ -165,10 +165,11 @@ def _handle_click(
     selector = _resolve_element(raw_sel, elements_str)
 
     _ensure_app_focused(state)
+    pid = _target_pid(state)
 
     exact_locator = _resolve_locator(raw_sel, state.get("_locator_map"))
     if exact_locator:
-        res = AXLocatorClickTool()._run(exact_locator)
+        res = AXLocatorClickTool().run_for_pid(exact_locator, target_pid=pid)
         if "Error" not in res and "no element found" not in res:
             if (state.get("_opened_app_name") or "").lower() == "safari":
                 wait_for_safari_ready(timeout=1.2)
@@ -177,7 +178,10 @@ def _handle_click(
     coords = _resolve_coords(raw_sel, state)
     if coords is not None:
         cx, cy, label = coords
-        post_res = get_poster().click(cx, cy, target_pid=_target_pid(state))
+        post_res = get_poster().click(cx, cy, target_pid=pid)
+        if not post_res.ok and pid is not None and post_res.error.startswith("off_target_window"):
+            if activate_pid(pid, wait_timeout=0.4):
+                post_res = get_poster().click(cx, cy, target_pid=pid)
         if post_res.ok:
             if (state.get("_opened_app_name") or "").lower() == "safari":
                 wait_for_safari_ready(timeout=1.2)
@@ -194,7 +198,7 @@ def _handle_click(
         except Exception as exc:
             LOGGER.debug("act: coordinate click fallback failed: %s", exc)
 
-    res = AXLocatorClickTool()._run(selector)
+    res = AXLocatorClickTool().run_for_pid(selector, target_pid=pid)
     if "Error" not in res and "no element found" not in res:
         if (state.get("_opened_app_name") or "").lower() == "safari":
             wait_for_safari_ready(timeout=1.2)

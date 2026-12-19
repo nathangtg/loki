@@ -106,3 +106,63 @@ def test_does_not_report_success_when_the_click_destination_is_unverified(safari
         results.select_safari_result(1, authorize=lambda _: None, cancelled=lambda: False)
 
     assert presses == [first]
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.google.com/search?q=spongebob", True),
+        ("https://www.google.com.sg/search?q=spongebob", True),
+        ("https://www.google.co.uk/search?q=spongebob", True),
+        ("https://google.de/search?q=spongebob", True),
+        ("https://www.google.com.example/search?q=spongebob", False),
+        ("https://evilgoogle.com/search?q=spongebob", False),
+        ("https://example.org/search?q=spongebob", False),
+    ],
+)
+def test_google_search_host_matching_accepts_regional_and_rejects_spoofed(url, expected):
+    assert results._is_google_search_url(url) is expected
+
+
+def test_extracts_title_from_child_static_text_and_fallback_search_container(monkeypatch):
+    static = _AX("AXStaticText")
+    static.attributes["AXValue"] = "SpongeBob SquarePants - Wikipedia"
+    heading = _AX("AXHeading", static, title="")
+    link = _AX("AXLink", heading, url="https://en.wikipedia.org/wiki/SpongeBob")
+    container = _AX("AXGroup", link, identifier="search")
+    page = results._Page(
+        object(),
+        object(),
+        _AX("AXWebArea", container),
+        "https://www.google.com.sg/search?q=spongebob",
+    )
+    monkeypatch.setattr(results, "ax_attr", lambda ref, key: ref.attributes.get(key))
+
+    found = results._regular_result_at(page, 1)
+    assert found is not None
+    assert found.title == "SpongeBob SquarePants - Wikipedia"
+    assert found.url == "https://en.wikipedia.org/wiki/SpongeBob"
+
+
+def test_bfs_reaches_webarea_past_deep_bookmark_sidebar(monkeypatch):
+    sidebar_rows = tuple(_AX("AXRow", title=f"Bookmark {i}") for i in range(700))
+    sidebar = _AX("AXOutline", *sidebar_rows)
+    webarea = _AX("AXWebArea", url="https://www.google.com/search?q=spongebob")
+    window = _AX("AXWindow", _AX("AXSplitGroup", sidebar, _AX("AXTabGroup", _AX("AXScrollArea", webarea))))
+    monkeypatch.setattr(results, "ax_attr", lambda ref, key: ref.attributes.get(key))
+
+    found = next(
+        (
+            node
+            for node, role in results._walk_bfs(window, limit=100, skip_roles=frozenset({"AXOutline"}))
+            if role == "AXWebArea"
+        ),
+        None,
+    )
+    assert found is webarea
+
+
+def test_same_destination_site_handles_mobile_and_www_redirects():
+    assert results._same_destination_site("en.m.wikipedia.org", "en.wikipedia.org") is True
+    assert results._same_destination_site("www.example.org", "example.org") is True
+    assert results._same_destination_site("evil.org", "example.org") is False

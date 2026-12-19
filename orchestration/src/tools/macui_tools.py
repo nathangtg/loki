@@ -11,6 +11,7 @@ from src.tools.utils.ax_locator import (
     ax_attr,
     ax_attrs_batch,
     activate_app,
+    activate_pid,
     build_locator_tree,
     clear_locator_cache,
     find_app_pid,
@@ -18,10 +19,16 @@ from src.tools.utils.ax_locator import (
     find_by_text,
     get_all_locators,
     get_cached_ax_node,
+    resolve_frontmost_target_pid,
     verify_ax_node_fresh,
 )
 from src.knowledge.app_knowledge import AppKnowledge
-from src.tools.utils.cgevent_poster import execution_mode, get_poster
+from src.tools.utils.cgevent_poster import (
+    execution_mode,
+    find_target_window_id,
+    get_poster,
+    list_on_screen_windows,
+)
 
 _memory = SessionMemory()
 
@@ -61,23 +68,30 @@ _TEXT_INPUT_ROLES: frozenset[str] = frozenset(
 )
 
 
+_ANCESTOR_CLICKABLE_ROLES: frozenset[str] = _CLICKABLE_ROLES | frozenset(
+    {"AXRow", "AXCell", "AXOutlineRow"}
+)
+
+
 def _resolve_ax_node(
     target_str: str,
     preferred_roles: Iterable[str] = _CLICKABLE_ROLES,
     *,
     use_cache: bool = True,
+    target_pid: int | None = None,
 ) -> tuple[AXNode | None, str | None]:
     if use_cache and "/" in target_str and "[" in target_str:
         cached = get_cached_ax_node(target_str)
         if cached is not None:
             return cached, None
 
-    target_pid = None
-    m_app = re.match(r"^AXApplication\[([^\]]+)\]", target_str)
-    if m_app:
-        target_pid = find_app_pid(m_app.group(1).strip())
+    resolved_pid = target_pid
+    if resolved_pid is None:
+        m_app = re.match(r"^AXApplication\[([^\]]+)\]", target_str)
+        if m_app:
+            resolved_pid = find_app_pid(m_app.group(1).strip())
 
-    tree = build_locator_tree(pid=target_pid)
+    tree = build_locator_tree(pid=resolved_pid)
     if tree is None:
         return None, "Error: could not build accessibility tree."
 
@@ -94,6 +108,34 @@ def _resolve_ax_node(
     if node is None:
         return None, f"Error: no element found for '{target_str}'."
     return node, None
+
+
+def _perform_ax_click(node: AXNode) -> str | None:
+    if node._ax_ref is None:
+        return None
+    try:
+        import ApplicationServices as _AS
+
+        perform = getattr(_AS, "AXUIElementPerformAction")
+        for action in ("AXPress", "AXConfirm"):
+            if perform(node._ax_ref, action) == 0:
+                return action
+        # Text labels/icons inside buttons, links, or table rows often reject AXPress directly.
+        if node.role in ("AXStaticText", "AXImage", "AXHeading", "AXGroup"):
+            parent = ax_attr(node._ax_ref, "AXParent")
+            for _ in range(3):
+                if parent is None:
+                    break
+                parent_role = str(ax_attr(parent, "AXRole") or "")
+                if parent_role in _ANCESTOR_CLICKABLE_ROLES:
+                    if perform(parent, "AXPress") == 0:
+                        return "AXPress(parent)"
+                    if perform(parent, "AXConfirm") == 0:
+                        return "AXConfirm(parent)"
+                parent = ax_attr(parent, "AXParent")
+    except Exception:
+        pass
+    return None
 
 
 class FindMacApplicationsTool(BaseTool):
@@ -180,11 +222,18 @@ end tell
             pid = find_app_pid(target_app) if target_app else None
             app_label = target_app.strip()
             if pid is None:
-                front = ws.frontmostApplication()
-                if front is None:
-                    return None
-                pid = int(front.processIdentifier())
-                app_label = str(front.localizedName() or "Unknown")
+                pid = resolve_frontmost_target_pid()
+                if pid is not None:
+                    for app in ws.runningApplications():
+                        if int(app.processIdentifier()) == pid:
+                            app_label = str(app.localizedName() or "Unknown")
+                            break
+                if pid is None:
+                    front = ws.frontmostApplication()
+                    if front is None:
+                        return None
+                    pid = int(front.processIdentifier())
+                    app_label = str(front.localizedName() or "Unknown")
 
             ax_app = getattr(_AS, "AXUIElementCreateApplication")(pid)
             if ax_app is None:
@@ -360,6 +409,9 @@ class AXLocatorClickTool(BaseTool):
     )
 
     def _run(self, input: Any = "") -> str:
+        return self.run_for_pid(input, target_pid=None)
+
+    def run_for_pid(self, input: Any = "", target_pid: int | None = None) -> str:
         target_str = str(input).strip() if input else ""
         if not target_str:
             return "Error: pass a locator path or text label."
@@ -369,7 +421,10 @@ class AXLocatorClickTool(BaseTool):
                 coords_part = target_str[len("coord:") :].strip()
                 cx_str, cy_str = coords_part.split(",", 1)
                 cx, cy = int(float(cx_str)), int(float(cy_str))
-                post_res = get_poster().click(cx, cy)
+                post_res = get_poster().click(cx, cy, target_pid=target_pid)
+                if not post_res.ok and target_pid is not None and post_res.error.startswith("off_target_window"):
+                    if activate_pid(target_pid, wait_timeout=0.4):
+                        post_res = get_poster().click(cx, cy, target_pid=target_pid)
                 if not post_res.ok:
                     return f"Error clicking coordinate '{target_str}': {post_res.error}"
                 result = f"Clicked coordinate ({cx},{cy}) via {post_res.via}."
@@ -378,14 +433,16 @@ class AXLocatorClickTool(BaseTool):
             except Exception as exc:
                 return f"Error clicking coordinate '{target_str}': {exc}"
 
-        node, err = _resolve_ax_node(target_str, _CLICKABLE_ROLES)
+        node, err = _resolve_ax_node(target_str, _CLICKABLE_ROLES, target_pid=target_pid)
         if err or node is None:
             return err or f"Error: no element found for '{target_str}'."
 
         stale_reason = verify_ax_node_fresh(node)
         if stale_reason is not None:
             clear_locator_cache()
-            fresh_node, fresh_err = _resolve_ax_node(target_str, _CLICKABLE_ROLES, use_cache=False)
+            fresh_node, fresh_err = _resolve_ax_node(
+                target_str, _CLICKABLE_ROLES, use_cache=False, target_pid=target_pid
+            )
             if fresh_err or fresh_node is None:
                 return f"Error: stale_target ({stale_reason}) for '{target_str}'."
             node = fresh_node
@@ -394,24 +451,20 @@ class AXLocatorClickTool(BaseTool):
                 return f"Error: stale_target ({recheck}) for '{target_str}'."
 
         for attempt in range(2):
-            if node._ax_ref is not None:
-                try:
-                    import ApplicationServices as _AS
-
-                    AXUIElementPerformAction = getattr(_AS, "AXUIElementPerformAction")
-                    if AXUIElementPerformAction(node._ax_ref, "AXPress") == 0:
-                        result = (
-                            f"Pressed '{node.label}' via AXPress action. "
-                            f"Locator: {node.locator_path}"
-                        )
-                        _memory.record_action(
-                            "native", "AXLocatorClickTool", node.label, result
-                        )
-                        return result
-                except Exception:
-                    pass
+            via_ax = _perform_ax_click(node)
+            if via_ax is not None:
+                result = (
+                    f"Pressed '{node.label}' via {via_ax} action. "
+                    f"Locator: {node.locator_path}"
+                )
+                _memory.record_action(
+                    "native", "AXLocatorClickTool", node.label, result
+                )
+                return result
             if attempt == 0 and "/" in target_str and "[" in target_str:
-                fresh_node, _ = _resolve_ax_node(target_str, _CLICKABLE_ROLES, use_cache=False)
+                fresh_node, _ = _resolve_ax_node(
+                    target_str, _CLICKABLE_ROLES, use_cache=False, target_pid=target_pid
+                )
                 if fresh_node is not None:
                     node = fresh_node
                     continue
@@ -421,7 +474,7 @@ class AXLocatorClickTool(BaseTool):
         if center is None:
             return f"Error: element '{node.label}' has no screen position."
 
-        node_pid: int | None = None
+        node_pid: int | None = target_pid
         if node._ax_ref is not None:
             try:
                 import ApplicationServices as _AS
@@ -433,8 +486,27 @@ class AXLocatorClickTool(BaseTool):
                         node_pid = int(pid_val)
             except Exception:
                 pass
+        if node_pid is None:
+            m_app = re.match(r"^AXApplication\[([^\]]+)\]", node.locator_path or target_str)
+            if m_app:
+                node_pid = find_app_pid(m_app.group(1).strip())
 
-        post_res = get_poster().click(center[0], center[1], target_pid=node_pid)
+        active_mode = execution_mode()
+        if (
+            active_mode == "background"
+            and node_pid is not None
+            and find_target_window_id(list_on_screen_windows(), node_pid, center[0], center[1]) is None
+        ):
+            # Target window is not currently on-screen at the element's coordinates; raise it first.
+            if activate_pid(node_pid, wait_timeout=0.4):
+                post_res = get_poster().click(center[0], center[1], target_pid=node_pid, mode="drive")
+            else:
+                post_res = get_poster().click(center[0], center[1], target_pid=node_pid)
+        else:
+            post_res = get_poster().click(center[0], center[1], target_pid=node_pid)
+            if not post_res.ok and node_pid is not None and post_res.error.startswith("off_target_window"):
+                if activate_pid(node_pid, wait_timeout=0.4):
+                    post_res = get_poster().click(center[0], center[1], target_pid=node_pid, mode="drive")
         if not post_res.ok:
             return f"Error clicking '{node.label}': {post_res.error}"
         result = (

@@ -270,3 +270,69 @@ def test_parse_size_val_zero_size_returns_none(monkeypatch):
         lambda: _fake_ax_value_funcs((True, _Size(0, 0))),
     )
     assert _parse_size_val(object()) is None
+
+
+def test_resolve_frontmost_target_pid_skips_loki_orb(monkeypatch):
+    import sys
+    import types
+    import src.tools.utils.ax_locator as ax_locator
+    from src.tools.utils.cgevent_poster import WindowEntry
+
+    class _FrontApp:
+        def processIdentifier(self):
+            return 999
+
+        def bundleIdentifier(self):
+            return "com.loki.assistant"
+
+        def localizedName(self):
+            return "LokiOrb"
+
+    class _Workspace:
+        @staticmethod
+        def sharedWorkspace():
+            return types.SimpleNamespace(frontmostApplication=lambda: _FrontApp())
+
+    monkeypatch.setattr(ax_locator.platform, "system", lambda: "Darwin")
+    monkeypatch.setitem(sys.modules, "Cocoa", types.SimpleNamespace(NSWorkspace=_Workspace))
+    monkeypatch.setattr(
+        "src.tools.utils.cgevent_poster.list_on_screen_windows",
+        lambda: [
+            WindowEntry(1, 999, "LokiOrb", layer=0, x=0, y=0, width=400, height=400, alpha=1.0),
+            WindowEntry(2, 4242, "Safari", layer=0, x=0, y=0, width=1200, height=800, alpha=1.0),
+        ],
+    )
+    assert ax_locator.resolve_frontmost_target_pid() == 4242
+
+
+def test_ax_click_tool_raises_and_retries_when_occluded(monkeypatch):
+    import src.tools.macui_tools as macui_mod
+    from src.tools.utils.cgevent_poster import PostResult
+
+    node = _make_node("AXButton", title="Play", position=(100, 100), size=(60, 24))
+    node.locator_path = "AXApplication[Music]/AXButton[Play]"
+
+    monkeypatch.setattr(macui_mod, "_resolve_ax_node", lambda *a, **k: (node, None))
+    monkeypatch.setattr(macui_mod, "verify_ax_node_fresh", lambda *a, **k: None)
+    monkeypatch.setattr(macui_mod, "_perform_ax_click", lambda *a, **k: None)
+    monkeypatch.setattr(macui_mod, "execution_mode", lambda: "drive")
+    monkeypatch.setattr(macui_mod, "find_app_pid", lambda name: 777 if name == "Music" else None)
+
+    activated: list[int] = []
+    monkeypatch.setattr(macui_mod, "activate_pid", lambda pid, **k: activated.append(pid) or True)
+
+    attempts: list[tuple[float, float, int | None, str | None]] = []
+
+    class _FakePoster:
+        def click(self, x, y, *, target_pid=None, mode=None, click_count=1):
+            attempts.append((x, y, target_pid, mode))
+            if len(attempts) == 1:
+                return PostResult(False, "none", error="off_target_window: blocked by Terminal")
+            return PostResult(True, "hid-events", message="Clicked")
+
+    monkeypatch.setattr(macui_mod, "get_poster", lambda: _FakePoster())
+
+    out = macui_mod.AXLocatorClickTool()._run("Play")
+    assert out.startswith("Clicked 'Play' at (130,112) via hid-events.")
+    assert activated == [777]
+    assert len(attempts) == 2
