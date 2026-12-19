@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 
 _DIRECT_WEB_SEARCH_RE = re.compile(
@@ -84,19 +85,23 @@ _SAFARI_PAGE_RESULT_RE = re.compile(
 )
 
 
-def safari_result_position(goal: str) -> int | None:
+@dataclass(frozen=True)
+class SearchSelection:
+    position: int
+    page_result: bool
+
+
+def match_search_selection(goal: str) -> SearchSelection | None:
     clean = " ".join(goal.split())
     match = _ORDINAL_SELECTION_RE.match(clean)
-    if match and _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end()):
-        return _RESULT_POSITIONS[match.group(1).lower()]
+    if match is None:
+        return None
+    position = _RESULT_POSITIONS[match.group(1).lower()]
+    if _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end()):
+        return SearchSelection(position, page_result=True)
+    if _SEARCH_LIST_RE.match(clean, match.end()):
+        return SearchSelection(position, page_result=False)
     return None
-
-
-def is_ordinal_search_selection(goal: str) -> bool:
-    clean = " ".join(goal.split())
-    match = _ORDINAL_SELECTION_RE.match(clean)
-    return bool(match and (_SEARCH_LIST_RE.match(clean, match.end())
-                           or _SAFARI_PAGE_RESULT_RE.fullmatch(clean, match.end())))
 
 
 def is_safari_status_query(goal: str) -> bool:
