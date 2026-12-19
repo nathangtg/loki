@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import platform
 import re
 import subprocess
@@ -345,10 +346,72 @@ def _get_ax_value_funcs() -> tuple[Any, Any, Any] | None:
         return None
 
 
+_LOKI_BUNDLE_IDS: frozenset[str] = frozenset({"com.loki.assistant", "com.nathangtg.loki"})
+_LOKI_APP_NAMES: frozenset[str] = frozenset({"loki", "lokiorb", "loki orb"})
+_SYSTEM_OVERLAY_OWNERS: frozenset[str] = frozenset(
+    {
+        "loki",
+        "lokiorb",
+        "loki orb",
+        "window server",
+        "control center",
+        "dock",
+        "notification center",
+        "systemuiserver",
+        "spotlight",
+    }
+)
+
+
+def _is_loki_app(bundle_id: str | None, name: str | None, pid: int | None = None) -> bool:
+    if pid is not None and pid == os.getpid():
+        return True
+    if bundle_id and bundle_id.strip().lower() in _LOKI_BUNDLE_IDS:
+        return True
+    if name and name.strip().lower() in _LOKI_APP_NAMES:
+        return True
+    return False
+
+
+def resolve_frontmost_target_pid() -> int | None:
+    """Return the frontmost non-LOKI application PID, falling back to top Z-order window."""
+    if platform.system() != "Darwin":
+        return None
+    try:
+        import Cocoa
+
+        ws = getattr(Cocoa, "NSWorkspace").sharedWorkspace()
+        front = ws.frontmostApplication()
+        if front is not None:
+            front_pid = int(front.processIdentifier())
+            front_bundle = str(front.bundleIdentifier() or "")
+            front_name = str(front.localizedName() or "")
+            if not _is_loki_app(front_bundle, front_name, front_pid):
+                return front_pid
+    except Exception:
+        front_pid = None
+
+    try:
+        from src.tools.utils.cgevent_poster import list_on_screen_windows
+
+        for win in list_on_screen_windows():
+            if win.layer != 0 or win.alpha <= 0 or win.width <= 0 or win.height <= 0:
+                continue
+            owner_lower = win.owner_name.strip().lower()
+            if owner_lower in _SYSTEM_OVERLAY_OWNERS or win.owner_pid == os.getpid():
+                continue
+            if win.owner_pid > 0:
+                return win.owner_pid
+    except Exception:
+        pass
+
+    return front_pid if "front_pid" in locals() else None
+
+
 def find_app_pid(app_name: str) -> int | None:
     if not app_name or platform.system() != "Darwin":
         return None
-    target_lower = app_name.strip().lower()
+    target_lower = app_name.strip().lower().removesuffix(".app")
     try:
         import Cocoa
 
@@ -356,18 +419,61 @@ def find_app_pid(app_name: str) -> int | None:
         front = ws.frontmostApplication()
         if front and (front.localizedName() or "").lower() == target_lower:
             return int(front.processIdentifier())
-        for app in ws.runningApplications():
+        apps = list(ws.runningApplications())
+        for app in apps:
             if (app.localizedName() or "").lower() == target_lower:
+                return int(app.processIdentifier())
+        for app in apps:
+            name_lower = (app.localizedName() or "").lower()
+            bundle_lower = (app.bundleIdentifier() or "").lower()
+            if target_lower and (target_lower in name_lower or bundle_lower.endswith(f".{target_lower}")):
                 return int(app.processIdentifier())
     except Exception:
         pass
     return None
 
 
+def activate_pid(pid: int, wait_timeout: float = 0.5) -> bool:
+    """Bring a running macOS process and its main window to the foreground by PID."""
+    if not pid or platform.system() != "Darwin":
+        return False
+    try:
+        import ApplicationServices as _AS
+        import Cocoa
+
+        app = getattr(Cocoa, "NSRunningApplication").runningApplicationWithProcessIdentifier_(int(pid))
+        if app is None:
+            return False
+        if not app.isActive():
+            # NSApplicationActivateIgnoringOtherApps = 1 << 1 = 2
+            app.activateWithOptions_(2)
+        try:
+            ax_app = getattr(_AS, "AXUIElementCreateApplication")(int(pid))
+            if ax_app is not None:
+                win = ax_attr(ax_app, "AXMainWindow") or ax_attr(ax_app, "AXFocusedWindow")
+                if win is None:
+                    wins = ax_attr(ax_app, "AXWindows") or ()
+                    win = wins[0] if wins else None
+                if win is not None:
+                    getattr(_AS, "AXUIElementPerformAction")(win, "AXRaise")
+        except Exception:
+            pass
+        if wait_timeout <= 0:
+            return True
+        deadline = time.monotonic() + wait_timeout
+        while time.monotonic() < deadline:
+            if app.isActive():
+                return True
+            time.sleep(0.03)
+        return bool(app.isActive())
+    except Exception:
+        return False
+
+
 def activate_app(app_name: str, wait_timeout: float = 0.0) -> int | None:
     if not app_name or platform.system() != "Darwin":
         return None
-    target_lower = app_name.strip().lower()
+    target_lower = app_name.strip().lower().removesuffix(".app")
     try:
         import Cocoa
 
@@ -377,6 +483,10 @@ def activate_app(app_name: str, wait_timeout: float = 0.0) -> int | None:
             return int(front.processIdentifier())
     except Exception:
         ws = None
+
+    existing_pid = find_app_pid(app_name)
+    if existing_pid is not None and activate_pid(existing_pid, wait_timeout=max(wait_timeout, 0.25)):
+        return existing_pid
 
     try:
         subprocess.run(
@@ -430,19 +540,14 @@ def build_locator_tree(
 
     try:
         import ApplicationServices as _AS
-        import Cocoa as _Cocoa
 
         AXUIElementCreateApplication = getattr(_AS, "AXUIElementCreateApplication")
-        NSWorkspace = getattr(_Cocoa, "NSWorkspace")
     except (ImportError, AttributeError):
         return None
 
     if pid is None:
-        try:
-            ws = NSWorkspace.sharedWorkspace()
-            app = ws.frontmostApplication()
-            pid = app.processIdentifier()
-        except Exception:
+        pid = resolve_frontmost_target_pid()
+        if pid is None:
             return None
 
     ax_app = AXUIElementCreateApplication(pid)
