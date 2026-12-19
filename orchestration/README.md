@@ -74,7 +74,7 @@ The fallback launches `/usr/bin/say` directly with an argument vector and writes
 
 ## Inference Settings
 
-llama.cpp reuses its live KV prefix and retains a 512 MB RAM snapshot cache for returning to older prompt prefixes. Keep `LOKI_PROMPT_CACHE_MB=512` for mixed workloads like the benchmark below. Set it to `0` to skip snapshots; llama.cpp can still reuse its current prefix. The MLX prefix-cache default is unchanged.
+llama.cpp reuses its live KV prefix on every call. The optional `LlamaRAMCache` snapshot cache (`LOKI_PROMPT_CACHE_MB`) is off by default: each snapshot also copies the logits buffer outside the cache's size cap, and in testing the process grew by about 250 MB per call with no latency gain (see [BENCHMARKS.md](../BENCHMARKS.md)). Only set it above `0` if a benchmark of your workload shows a gain. The MLX prefix-cache default is unchanged.
 
 `LOKI_SPECULATIVE_MODE=prompt_lookup` enables optional n-gram self-speculation without a second model. Ordinary decoding is the default unless `LOKI_DRAFT_MODEL_PATH` is set. A separate draft model requires standard mode; it remains disallowed in strict offline mode.
 
