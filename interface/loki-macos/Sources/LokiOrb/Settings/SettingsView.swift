@@ -1,4 +1,5 @@
 import AppKit
+import LokiOrbCore
 import SwiftUI
 
 /// Drives the "Check Server" button.
@@ -7,21 +8,34 @@ final class ServerCheckModel: ObservableObject {
     enum State: Equatable {
         case unchecked
         case checking
-        case reachable
-        case unreachable
+        case ready(String)
+        case notReady(String)
     }
 
     @Published private(set) var state: State = .unchecked
+    @Published private(set) var readiness: ServerReadiness?
     private let client = OrchestrationClient()
 
     func check() {
         guard state != .checking else { return }
         state = .checking
         Task {
-            let ok = await client.checkHealth()
-            state = ok ? .reachable : .unreachable
+            do {
+                let result = try await client.checkReadiness()
+                if let text = result.components["text"], text.state == "ready" {
+                    let label = result.profile == "strict_offline" ? "Strict offline" : "Text ready"
+                    state = .ready(label)
+                } else {
+                    state = .notReady(result.components["text"]?.detail ?? "The text model is starting. Check again shortly.")
+                }
+                readiness = result
+            } catch {
+                readiness = nil
+                state = .notReady((error as? LocalAPIError)?.localizedDescription ?? "Could not check the local server.")
+            }
         }
     }
+
 }
 
 struct SettingsView: View {
@@ -354,9 +368,16 @@ private struct AboutSettingsTab: View {
                     Spacer()
                     statusView
                 }
+                if let components = check.readiness?.components {
+                    ForEach(["voice_input", "voice_output", "accessibility"], id: \.self) { key in
+                        if let detail = components[key]?.detail {
+                            Text(detail).font(.callout).foregroundColor(.secondary)
+                        }
+                    }
+                }
             } footer: {
                 Text(
-                    "Loki talks to the orchestration server on this address. Set LOKI_ORCHESTRATION_BASE to change it."
+                    "Loki connects only to the local Mac. Set LOKI_ORCHESTRATION_BASE to change the loopback port."
                 )
                 .font(.callout)
                 .foregroundColor(.secondary)
@@ -376,11 +397,11 @@ private struct AboutSettingsTab: View {
                 ProgressView().controlSize(.small)
                 Text("Checking…").foregroundColor(.secondary)
             }
-        case .reachable:
-            Label("Reachable", systemImage: "checkmark.circle.fill")
+        case .ready(let title):
+            Label(title, systemImage: "checkmark.circle.fill")
                 .foregroundColor(.green)
-        case .unreachable:
-            Label("Unreachable", systemImage: "xmark.octagon.fill")
+        case .notReady(let detail):
+            Label(detail, systemImage: "exclamationmark.circle")
                 .foregroundColor(.red)
         }
     }

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from src.graph.config import Action, HistoryEntry, LokiState
+from src.graph.instant import InstantActionError, execute_instant_action
 from src.graph.safety_gate import evaluate_action, is_affirmative
 from src.graph.tool_registry import get_native_tools, live_title, live_url
 from src.tools.utils.safari import read_safari_front_document
@@ -20,6 +21,7 @@ from src.agents.content_agent import ContentAgent
 from src.skills import find_skill_by_name
 from src.knowledge.app_knowledge import AppKnowledge
 from src.memory import SessionMemory
+from src.runtime_policy import LOCAL_GRAPH_ACTIONS, OFFLINE_BLOCKED, strict_offline
 from src.knowledge.site_knowledge import SiteKnowledge
 
 LOGGER = logging.getLogger(__name__)
@@ -495,6 +497,8 @@ def _dispatch(
     if action == "click":
         return _handle_click(decision, state, updates, bt, nt), False
     if action == "read_page":
+        if strict_offline():
+            return f"Read {len(state.get('page_text') or '')} characters from local Accessibility.", False
         return _handle_read_page(updates, nt), False
     if action == "web_search":
         return _handle_web_search(decision, state, updates), False
@@ -613,7 +617,7 @@ def _check_safety_gate(action: str, decision: Action, state: LokiState) -> str |
     return f"Cancelled by user: {verdict.reason}"
 
 
-def act_node(state: LokiState) -> dict[str, Any]:
+def act_node(state: LokiState, *, instant: bool = False) -> dict[str, Any]:
     cancel_ev = state.get("cancel_event")
     if cancel_ev is not None and cancel_ev.is_set():
         return {
@@ -624,9 +628,9 @@ def act_node(state: LokiState) -> dict[str, Any]:
 
     decision = state.get("next_action", {})
     action = decision.get("action", "done")
+    if strict_offline() and action not in LOCAL_GRAPH_ACTIONS:
+        return {"done": True, "error": OFFLINE_BLOCKED, "result": OFFLINE_BLOCKED}
     history = list(state.get("history", []))
-    nt = get_native_tools()
-    bt: dict[str, Any] = {}
 
     LOGGER.info("act: %s", decision)
     updates: dict[str, Any] = {}
@@ -637,12 +641,27 @@ def act_node(state: LokiState) -> dict[str, Any]:
         history.append(entry)
         _record_and_notify(state, action, target, blocked_msg)
         updates["history"] = history
+        if instant:
+            updates.update(result=blocked_msg, error=blocked_msg)
         return updates
 
+    if cancel_ev is not None and cancel_ev.is_set():
+        return {"done": True, "error": "Cancelled by user", "result": "Cancelled by user."}
+
     try:
-        result, is_blocked = _dispatch(action, decision, state, updates, bt, nt)
+        if instant:
+            cancelled = cancel_ev.is_set if cancel_ev is not None else None
+            result, is_blocked = execute_instant_action(decision, cancelled=cancelled), False
+        else:
+            result, is_blocked = _dispatch(action, decision, state, updates, {}, get_native_tools())
+    except InstantActionError as exc:
+        result, is_blocked = str(exc), False
+        updates["error"] = result
     except Exception as exc:
-        result, is_blocked = f"Error: {exc}", False
+        result = "Could not complete the instant command." if instant else f"Error: {exc}"
+        is_blocked = False
+        if instant:
+            updates["error"] = result
         LOGGER.error("act failed: %s", exc)
 
     if is_blocked:
@@ -651,7 +670,7 @@ def act_node(state: LokiState) -> dict[str, Any]:
         return updates
 
     on_message = state.get("on_message")
-    if on_message and action not in ("ask_user",):
+    if on_message and action != "ask_user" and not (instant and updates.get("error")):
         on_message("step", _human_label(action, decision, state.get("screen_elements", "")))
 
     entry, target = _history_entry(action, decision, result)
@@ -660,4 +679,6 @@ def act_node(state: LokiState) -> dict[str, Any]:
 
     LOGGER.info("act result: %s", str(result)[:_REPORTED_RESULT_CHARS])
     updates["history"] = history
+    if instant:
+        updates["result"] = result
     return updates

@@ -3,31 +3,43 @@ from __future__ import annotations
 import argparse
 import os
 import threading
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+_inherited_api_token = os.environ.get("LOKI_API_TOKEN")
 _env_file = Path(__file__).resolve().parent.parent / ".env"
 if not _env_file.exists():
     _env_file = Path(__file__).resolve().parent / ".env"
 load_dotenv(_env_file, override=False)
+os.environ.pop("LOKI_API_TOKEN", None)
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
+from src.runtime_policy import configure_offline_environment
+
+configure_offline_environment()
+
 from src.graph.config import LLM_BACKEND, MODEL_PATH, MLX_MODEL_PATH
 from src.server.config import LOGGER
-from src.server.handler import LokiHandler
+from src.server.handler import LokiHTTPServer
+from src.server.local_auth import LocalAuthError, load_local_api_token
 from src.server.warmup import warmup
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description="Loki orchestration server")
     parser.add_argument("--port", type=int, default=9820)
     args = parser.parse_args()
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), LokiHandler)
-    LOGGER.info("Loki orchestration server running on http://127.0.0.1:%d", args.port)
+    try:
+        api_token = load_local_api_token(_inherited_api_token)
+    except LocalAuthError as exc:
+        LOGGER.error("%s", exc)
+        return 1
+
+    server = LokiHTTPServer(args.port, api_token)
+    LOGGER.info("Loki orchestration server running on http://127.0.0.1:%d", server.server_port)
     LOGGER.info("LLM backend: %s | model: %s", LLM_BACKEND, MLX_MODEL_PATH if LLM_BACKEND == "mlx" else MODEL_PATH or "(LOKI_MODEL_PATH not set)")
     LOGGER.info("POST /assist  — run pipeline")
     LOGGER.info("GET  /health  — health check")
@@ -40,12 +52,13 @@ def main():
 
     threading.Thread(target=warmup, daemon=True, name="loki-warmup").start()
 
-    try:
+    with server:
         server.serve_forever()
-    except KeyboardInterrupt:
-        LOGGER.info("Shutting down.")
-        server.shutdown()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        LOGGER.info("Shutting down.")

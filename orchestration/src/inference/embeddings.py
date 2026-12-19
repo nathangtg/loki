@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from src.inference.config import EMBED_DIM, EMBED_MODEL, EMBED_ONNX_PATH
+from src.runtime_policy import OfflinePolicyError, strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -97,6 +98,8 @@ def _apply_mrl(vec: Any) -> Any:
 
 
 def get_embedding_model():
+    if strict_offline():
+        raise OfflinePolicyError("Strict offline mode uses lexical ranking instead of optional embedding models.")
     global _embedding_model
     if _embedding_model is not None:
         return _embedding_model

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import LokiOrbCore
 
 final class AudioCaptureService {
     private static let targetSampleRate: Double = 16_000
@@ -8,6 +9,8 @@ final class AudioCaptureService {
     private var samples: [Float] = []
     private var inputSampleRate: Double = 16_000
     private var isRecording = false
+    private var stream: AsyncThrowingStream<Data, Error>.Continuation?
+    private var encoder: VoicePCMEncoder?
     /// Frames still to drop from the start of a recording (see `startRecording(discardingFirst:)`).
     private var framesToDiscard = 0
 
@@ -15,28 +18,30 @@ final class AudioCaptureService {
 
     /// - Parameter discardingFirst: seconds of audio to drop from the start of the recording, so a
     ///   cue sound played just before capture begins is not sent to the server as speech.
-    func startRecording(discardingFirst seconds: TimeInterval = 0) throws {
-        lock.lock()
-        if isRecording {
-            lock.unlock()
-            return
-        }
-        samples.removeAll(keepingCapacity: true)
-        isRecording = true
-        lock.unlock()
-
+    func startRecording(
+        discardingFirst seconds: TimeInterval = 0,
+        stream: AsyncThrowingStream<Data, Error>.Continuation? = nil
+    ) throws {
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
+        guard format.sampleRate.isFinite, format.sampleRate > 0, format.channelCount > 0 else {
             throw NSError(
                 domain: "LokiAudioCapture",
                 code: 1,
                 userInfo: [NSLocalizedDescriptionKey: "No valid microphone input format available"]
             )
         }
-        inputSampleRate = format.sampleRate
         lock.lock()
+        if isRecording {
+            lock.unlock()
+            return
+        }
+        samples.removeAll(keepingCapacity: true)
+        inputSampleRate = format.sampleRate
+        self.stream = stream
+        encoder = stream == nil ? nil : VoicePCMEncoder(sourceRate: format.sampleRate)
         framesToDiscard = max(0, Int(seconds * format.sampleRate))
+        isRecording = true
         lock.unlock()
 
         inputNode.removeTap(onBus: 0)
@@ -45,10 +50,15 @@ final class AudioCaptureService {
         }
 
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            _ = stopRecording(submit: false)
+            throw error
+        }
     }
 
-    func stopRecording() -> Data? {
+    func stopRecording(submit: Bool = true) -> Data? {
         lock.lock()
         guard isRecording else {
             lock.unlock()
@@ -66,9 +76,27 @@ final class AudioCaptureService {
         lock.lock()
         let captured = samples
         let sourceRate = inputSampleRate
+        let stream = stream
+        var encoder = encoder
         samples.removeAll(keepingCapacity: false)
+        self.encoder = nil
+        self.stream = nil
         lock.unlock()
 
+        if let stream {
+            guard submit else {
+                stream.finish(throwing: CancellationError())
+                return nil
+            }
+            do {
+                if let tail = try encoder?.finish(), !tail.isEmpty { try Self.enqueue(tail, to: stream) }
+                stream.finish()
+            } catch {
+                stream.finish(throwing: error)
+            }
+            return nil
+        }
+        guard submit else { return nil }
         guard !captured.isEmpty else { return nil }
         let resampled = Self.resampleTo16kHz(samples: captured, sourceRate: sourceRate)
         return Self.encodePCM16WAV(samples: resampled, sampleRate: Int(Self.targetSampleRate))
@@ -126,12 +154,33 @@ final class AudioCaptureService {
         if isRecording {
             let dropped = min(framesToDiscard, monoChunk.count)
             framesToDiscard -= dropped
-            samples.append(contentsOf: dropped > 0 ? monoChunk[dropped...] : monoChunk[...])
+            let kept = monoChunk[dropped...]
+            if let stream {
+                do {
+                    if let packets = try encoder?.append(kept) {
+                        for packet in packets { try Self.enqueue(packet, to: stream) }
+                    }
+                } catch {
+                    encoder = nil
+                    stream.finish(throwing: error)
+                }
+            } else {
+                samples.append(contentsOf: kept)
+            }
         }
         lock.unlock()
 
         DispatchQueue.main.async { [weak self] in
             self?.onAmplitudeUpdate?(normalized)
+        }
+    }
+
+    private static func enqueue(_ packet: Data, to stream: AsyncThrowingStream<Data, Error>.Continuation) throws {
+        switch stream.yield(packet) {
+        case .enqueued: break
+        case .dropped: throw VoiceStreamError.uploadBacklog
+        case .terminated: throw CancellationError()
+        @unknown default: throw VoiceStreamError.invalidResponse
         }
     }
 

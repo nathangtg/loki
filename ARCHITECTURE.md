@@ -6,9 +6,12 @@ LOKI is two programs on one Mac. A native SwiftUI app (`interface/loki-macos`) h
 
 ```mermaid
 flowchart TD
-    A[Swift app: text or speech] -->|POST /assist or /assist/audio| B[server.handler]
+    A[Swift app] -->|POST /assist| B[server.handler]
+    A -->|stream PCM to /voice/session| V[Moonshine streaming recognition]
+    V -->|final transcript only| C
     B --> C[server.pipeline: one run at a time]
     C --> D{graph.runner}
+    D -->|exact instant command| I[shared act node and SafetyGate, 0 LLM calls]
     D -->|known macro| M[replay macro, 0 LLM turns]
     D -->|known login playbook and credentials| L[replay login]
     D --> G
@@ -25,10 +28,10 @@ flowchart TD
         reflect --> finish
     end
     G --> R[record playbook or macro on success]
-    A -.->|poll /result/id| C
+    A -.->|long poll voice events or text job progress| C
 ```
 
-Before the graph runs, `graph/runner.py` tries two shortcuts. A goal that succeeded before is replayed as a recorded accessibility-path macro with no LLM calls. A known website login is replayed from its playbook when credentials are available.
+Before the graph runs, `graph/runner.py` first checks a small set of exact instant commands. These run one action through the same `act` node and SafetyGate, without a model call or learned replay. For other goals, the runner can replay a recorded accessibility-path macro or a known website login when credentials are available. Strict offline mode skips all three routes.
 
 Inside the graph, each node does one job:
 
@@ -72,14 +75,17 @@ Two rules keep imports simple. `graph/__init__.py` is empty on purpose: importin
 | `GET /result/<id>` | Poll a job: status, steps, messages, any question for the user. |
 | `POST /reply/<id>` | Answer a question the agent asked. |
 | `POST /tts/stop` | Stop spoken output. |
-| `GET /health` | Readiness check. |
+| `GET /health` | Unauthenticated liveness check; does not check model readiness. |
+| `GET /ready` | Authenticated text-model readiness and separate voice, app inventory, and Accessibility status. |
 | `/voice/session/...` | Streaming voice sessions: create, push audio, poll events, pull audio, reply, cancel. |
 
-Only one pipeline runs at a time (`pipeline_lock` in `server/config.py`).
+All other routes require the local API bearer credential in the `Authorization` header. Use the native app or an authorized local client, not browser JavaScript. Only one pipeline runs at a time (`pipeline_lock` in `server/config.py`).
 
 ## Models and memory
 
 Four models stay loaded with the default settings: Gemma 4 E2B (planning, routing, UI actions), Moonshine Tiny and Small (speech recognition), and EmbeddingGemma-300M (ranking interface elements). The README has the memory figure and the settings behind it. Kokoro speech synthesis, prompt compression and a draft LLM are opt-in.
+
+With `LOKI_OFFLINE_STRICT=1`, the runtime verifies installed GGUF and speech artifacts, avoids Hub resolution and optional embedding/compression loaders, and uses an allowlist for skills and graph actions. Read-only AX observation does not open or script apps; web tools, arbitrary apps, and saved automation are not used in this profile.
 
 ## Where state lives
 

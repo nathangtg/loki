@@ -3,14 +3,15 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 import tempfile
 import threading
 import urllib.parse
 import uuid
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from src.server.voice import get_voice_manager
+from src.server.voice import cancel_voice_sessions, get_voice_manager
 from src.server.config import (
     LOGGER,
     get_stt_engine,
@@ -19,21 +20,23 @@ from src.server.config import (
     job_cancel_events,
     job_events,
     job_done_events,
+    job_progress,
 )
 from src.server.pipeline import run_pipeline_async, stop_system_speech
+from src.server.readiness import readiness
 from src.server.screen_buffer import get_screen_buffer
 from src.tools.utils.cgevent_poster import get_poster
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
 from src.voice.wav_utils import VOICE_SAMPLE_RATE_HZ, read_wav_as_16k_mono_f32
 from src.graph.llm import call_llm_audio
+from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
 
 VOICE_LOGGER = LOGGER.getChild("voice.http")
 
 _STT_CHUNK_SECONDS = 0.1
 _AUDIO_SUFFIXES = (("mp3", ".mp3"), ("flac", ".flac"))
 _TRUTHY_HEADER_VALUES = ("1", "true", "yes")
-_LOG_COMMAND_CHARS = 80
 
 
 def _audio_suffix(content_type: str) -> str:
@@ -55,16 +58,17 @@ def _transcribe_with_stt(wav_path: str) -> tuple[str, Any]:
     audio_samples = read_wav_as_16k_mono_f32(wav_path)
     session = engine.create_session(f"assist-audio-{uuid.uuid4().hex[:8]}")
     chunk_samples = int(VOICE_SAMPLE_RATE_HZ * _STT_CHUNK_SECONDS)
-    for i in range(0, len(audio_samples), chunk_samples):
-        session.add_audio(audio_samples[i : i + chunk_samples])
-    transcription = session.finalize().text
-    metrics = session.get_metrics()
-    engine.release_session(session.session_id)
+    try:
+        for i in range(0, len(audio_samples), chunk_samples):
+            session.add_audio(audio_samples[i : i + chunk_samples])
+        transcription = session.finalize().text
+        metrics = session.get_metrics()
+    finally:
+        engine.release_session(session.session_id)
     LOGGER.info(
-        "Transcribed audio via Speculative STT (savings=%.1f%%, verified=%s): %s",
+        "Transcribed audio via Speculative STT (savings=%.1f%%, verified=%s)",
         metrics.compute_savings_pct,
         metrics.verification_triggered,
-        transcription[:_LOG_COMMAND_CHARS],
     )
     return transcription, metrics
 
@@ -76,6 +80,8 @@ def _transcribe_audio(audio_data: bytes, suffix: str) -> tuple[str, Any]:
     try:
         return _transcribe_with_stt(wav_path)
     except Exception as stt_err:
+        if strict_offline():
+            raise OfflinePolicyError("Local speech recognition is unavailable. Verify Moonshine or submit text.") from None
         LOGGER.warning("Speculative STT failed, falling back to LLM audio: %s", stt_err)
         return call_llm_audio(wav_path), None
     finally:
@@ -106,7 +112,7 @@ def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: di
             "question": None,
         }
 
-    LOGGER.info("Accepted %s %s: %s", label, job_id, command[:_LOG_COMMAND_CHARS])
+    LOGGER.info("Accepted %s", label)
     stop_system_speech()
     threading.Thread(
         target=run_pipeline_async,
@@ -119,7 +125,29 @@ def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: di
 
 
 class LokiHandler(BaseHTTPRequestHandler):
+    def _accept_local_request(self, *, public: bool = False) -> bool:
+        hosts = self.headers.get_all("Host", [])
+        if self.server.server_port == 80:
+            allowed_hosts = ("127.0.0.1", "127.0.0.1:80")
+        else:
+            allowed_hosts = (f"127.0.0.1:{self.server.server_port}",)
+        if len(hosts) != 1 or hosts[0] not in allowed_hosts or "Origin" in self.headers:
+            self._respond(403, {"status": "error", "message": "Local native clients only"})
+            return False
+        if public:
+            return True
+
+        headers = self.headers.get_all("Authorization", [])
+        scheme, _, value = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
+        if (scheme.lower() != "bearer" or not value.isascii()
+                or not secrets.compare_digest(value, self.server.api_token)):
+            self._respond(401, {"status": "error", "message": "Local API authentication required"})
+            return False
+        return True
+
     def do_POST(self):
+        if not self._accept_local_request():
+            return
         path, query = self._split_path()
         if path == "/assist":
             return self._handle_assist()
@@ -196,10 +224,13 @@ class LokiHandler(BaseHTTPRequestHandler):
                     if job is not None:
                         job["answer"] = ""
                     ask_ev.set()
+        cancel_voice_sessions()
         LOGGER.info("Cancel requested via HTTP (signalled %d active job(s))", cancelled)
         self._respond(200, {"status": "ok", "cancelled": cancelled})
 
     def _handle_screen_frame(self):
+        if strict_offline():
+            return self._respond(403, {"status": "error", "message": OFFLINE_BLOCKED})
         try:
             length = int(self.headers.get("Content-Length", 0))
             if length <= 0 or length > 8 * 1024 * 1024:
@@ -257,6 +288,8 @@ class LokiHandler(BaseHTTPRequestHandler):
                 resp_payload["stt_metrics"] = _stt_metrics_payload(metrics)
             self._respond(202, resp_payload)
 
+        except OfflinePolicyError as exc:
+            self._respond(503, {"status": "error", "message": str(exc)})
         except Exception as exc:
             LOGGER.exception("Audio assist failed")
             self._respond(500, {"status": "error", "message": str(exc)})
@@ -335,19 +368,29 @@ class LokiHandler(BaseHTTPRequestHandler):
     def _handle_voice_create_session(self):
         try:
             length = int(self.headers.get("Content-Length", 0))
+            if not 0 <= length <= 1024:
+                raise ValueError
             body = json.loads(self.rfile.read(length)) if length else {}
-        except Exception:
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, UnicodeError):
             self._respond(400, {"status": "error", "message": "Invalid JSON"})
             return
 
         activation_source = body.get("activation_source", "push_to_talk")
+        if activation_source not in ("push_to_talk", "wake_word"):
+            return self._respond(400, {"status": "error", "message": "Invalid activation source"})
         try:
-            session = get_voice_manager().create_session(activation_source=activation_source)
+            session = get_voice_manager().create_session(
+                activation_source=activation_source, client_handles_tts=_client_wants_tts(self.headers),
+            )
         except VoiceError as exc:
             return self._respond_voice_error(exc)
-        except Exception as exc:
+        except OfflinePolicyError as exc:
+            return self._respond(503, {"status": "error", "message": str(exc)})
+        except Exception:
             VOICE_LOGGER.exception("voice: failed to create session")
-            return self._respond(500, {"status": "error", "message": str(exc)})
+            return self._respond(500, {"status": "error", "message": "Could not start local streaming voice."})
 
         self._respond(
             201,
@@ -356,28 +399,30 @@ class LokiHandler(BaseHTTPRequestHandler):
 
     def _handle_voice_push_audio(self, session_id: str, query: dict[str, list[str]]):
         try:
-            sequence = int(query.get("seq", ["0"])[0])
-        except (ValueError, IndexError):
-            return self._respond(400, {"status": "error", "message": "Invalid or missing 'seq' query parameter"})
+            sequence = int(query["seq"][0])
+            length = int(self.headers.get("Content-Length", 0))
+        except (KeyError, ValueError, IndexError):
+            return self._respond(400, {"status": "error", "message": "Invalid audio sequence or content length"})
         is_final = query.get("final", ["false"])[0].lower() in ("1", "true", "yes")
 
-        length = int(self.headers.get("Content-Length", 0))
-        if length <= 0:
-            return self._respond(400, {"status": "error", "message": "Empty audio payload"})
         if length > MAX_AUDIO_CHUNK_BYTES:
             return self._respond(
                 413, {"status": "error", "message": f"Audio chunk exceeds {MAX_AUDIO_CHUNK_BYTES} bytes"}
             )
+        if sequence < 0 or length < 0 or length % 4 or (not length and (not is_final or sequence == 0)):
+            return self._respond(400, {"status": "error", "message": "Invalid PCM audio payload"})
         pcm_bytes = self.rfile.read(length)
+        if len(pcm_bytes) != length:
+            return self._respond(400, {"status": "error", "message": "Incomplete PCM audio payload"})
 
         try:
             session = get_voice_manager().get_session(session_id)
             ack = session.push_audio(sequence, pcm_bytes, is_final)
         except VoiceError as exc:
             return self._respond_voice_error(exc)
-        except Exception as exc:
-            VOICE_LOGGER.exception("voice: push_audio failed for %s", session_id)
-            return self._respond(500, {"status": "error", "message": str(exc)})
+        except Exception:
+            VOICE_LOGGER.exception("voice: audio upload failed")
+            return self._respond(500, {"status": "error", "message": "Could not process local audio."})
 
         self._respond(202, {"status": "ok", **ack})
 
@@ -391,14 +436,18 @@ class LokiHandler(BaseHTTPRequestHandler):
     def _handle_voice_reply(self, session_id: str):
         try:
             length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 16_384:
+                raise ValueError
             body = json.loads(self.rfile.read(length))
-        except Exception:
+            reply_text = body.get("reply") if isinstance(body, dict) else None
+            if not isinstance(reply_text, str) or not reply_text.strip():
+                raise ValueError
+        except (ValueError, UnicodeError):
             return self._respond(400, {"status": "error", "message": "Invalid JSON"})
 
-        reply_text = (body.get("reply") or "").strip()
         try:
             session = get_voice_manager().get_session(session_id)
-            session.submit_reply(reply_text)
+            session.submit_reply(reply_text.strip())
         except VoiceError as exc:
             return self._respond_voice_error(exc)
         self._respond(200, {"status": "ok"})
@@ -406,12 +455,15 @@ class LokiHandler(BaseHTTPRequestHandler):
     def _handle_voice_poll_events(self, session_id: str, query: dict[str, list[str]]):
         try:
             after = int(query.get("after", ["0"])[0])
+            wait_ms = max(0, min(2000, int(query.get("wait_ms", ["0"])[0])))
+            if after < 0:
+                raise ValueError
         except (ValueError, IndexError):
-            return self._respond(400, {"status": "error", "message": "Invalid 'after' query parameter"})
+            return self._respond(400, {"status": "error", "message": "Invalid event cursor or wait"})
 
         try:
             session = get_voice_manager().get_session(session_id)
-            events, latest, dropped = session.poll_events(after)
+            state, events, latest, dropped = session.poll_update(after, wait_ms / 1000.0)
         except VoiceError as exc:
             return self._respond_voice_error(exc)
 
@@ -419,7 +471,7 @@ class LokiHandler(BaseHTTPRequestHandler):
             200,
             {
                 "status": "ok",
-                "state": session.state.value,
+                "state": state,
                 "cursor": latest,
                 "dropped": dropped,
                 "events": [{"sequence": e.sequence, "type": e.type, **e.data} for e in events],
@@ -464,8 +516,14 @@ class LokiHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, query = self._split_path()
+        if not self._accept_local_request(public=path == "/health"):
+            return
         if path == "/health":
             self._respond(200, {"status": "ok"})
+            return
+        if path == "/ready":
+            code, data = readiness()
+            self._respond(code, data)
             return
 
         voice_match = self._match_voice_session_path(path)
@@ -481,7 +539,18 @@ class LokiHandler(BaseHTTPRequestHandler):
             wait_ms = 0
             try:
                 wait_ms = max(0, min(2000, int(query.get("wait_ms", ["0"])[0])))
+                after = max(0, int(query["after"][0])) if "after" in query else None
             except (ValueError, IndexError):
+                wait_ms = 0
+                after = None
+
+            if after is not None and wait_ms:
+                def has_progress() -> bool:
+                    job = jobs.get(job_id)
+                    return job is None or job.get("status") != "running" or len(job.get("messages", ())) > after
+
+                with job_progress:
+                    job_progress.wait_for(has_progress, wait_ms / 1000.0)
                 wait_ms = 0
 
             with jobs_lock:
@@ -501,10 +570,14 @@ class LokiHandler(BaseHTTPRequestHandler):
 
             with jobs_lock:
                 job = jobs.get(job_id)
-            if job is None:
+                safe = {k: v for k, v in job.items() if k != "answer"} if job is not None else None
+                if safe is not None:
+                    for key in ("messages", "steps"):
+                        if key in safe:
+                            safe[key] = list(safe[key])
+            if safe is None:
                 self._respond(404, {"status": "error", "message": "Job not found"})
             else:
-                safe = {k: v for k, v in job.items() if k != "answer"}
                 self._respond(200, safe)
             return
 
@@ -515,8 +588,9 @@ class LokiHandler(BaseHTTPRequestHandler):
             body = json.dumps(data).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Cache-Control", "no-store")
+            if code == 401:
+                self.send_header("WWW-Authenticate", 'Bearer realm="LOKI local API"')
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -524,14 +598,16 @@ class LokiHandler(BaseHTTPRequestHandler):
             pass
 
     def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+        self._respond(405, {"status": "error", "message": "Method not allowed"})
 
     def log_message(self, format, *args):
         msg = format % args if args else format
-        if "GET /result/" in msg:
+        if "GET /result/" in msg or "/voice/session/" in msg or "POST /reply/" in msg:
             return
         LOGGER.info(format, *args)
+
+
+class LokiHTTPServer(ThreadingHTTPServer):
+    def __init__(self, port: int, api_token: str) -> None:
+        self.api_token = api_token
+        super().__init__(("127.0.0.1", port), LokiHandler)

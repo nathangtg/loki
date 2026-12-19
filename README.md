@@ -36,7 +36,7 @@ LOKI began as a Final Year Project at Sunway University, Malaysia — built from
 | | **LOKI** | **Freefall** | **OpenAI Skydive** |
 | :--- | :--- | :--- | :--- |
 | **Open source** | **Yes (Apache 2.0)** | Yes (MIT) | No |
-| **Works 100% offline (Airplane Mode)** | **Yes — by design** | Optional local fallback | No (cloud only) |
+| **Offline after setup** | **Local inference and speech; strict offline profile** | Local planners and on-device speech can be configured | No (cloud only) |
 | **Cost** | **$0 forever** | Model API usage | $100+/mo (ChatGPT Pro) |
 | **Primary control layer** | **Native Skills / AppleScript + 7 ms AX Tree** (Vision fallback) | Cloud VLM screen stream + AX | Cloud VLM screen stream |
 | **Memory footprint** | **~4.6 GB unified RAM** (LLM + STT + TTS + Embeddings) | Thin client + cloud APIs | Cloud |
@@ -129,6 +129,8 @@ make dev          # starts the local server, waits for /health, launches the mac
 - **Optional, recommended (`make embeddings`):** UI element ranking uses EmbeddingGemma-300M (gated on Hugging Face: accept terms at https://huggingface.co/google/embeddinggemma-300m and run `make login`). Without it, LOKI still runs offline with keyword-based ranking.
 - **Persistent macOS permissions across rebuilds:** Run `make app-stable` to build `Loki.app` signed with a persistent local keychain identity so Accessibility, Screen Recording, and Microphone permissions survive rebuilds.
 - **Hotkeys:** Press **⌘⇧V** to speak, **⌘⇧Space** to type, or **Esc twice** within 1 second to stop everything.
+
+**Strict offline:** After asset setup, use `LOKI_OFFLINE_STRICT=1 UV_OFFLINE=1 make dev`. This profile verifies the local Gemma GGUF, uses local speech and lexical ranking, and allows local chat, app inventory, read-only Accessibility, and system volume/mute skills. It blocks web tools, general app automation, shortcuts, playbook replay, and image frame ingestion rather than delegating to apps that could use the network. See [strict offline setup](orchestration/README.md#strict-offline-runtime).
 
 ---
 

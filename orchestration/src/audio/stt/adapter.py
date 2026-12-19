@@ -34,7 +34,9 @@ from src.audio.stt.artifacts import (
     MoonshineVariant,
     resolve_model_path,
     verify_artifacts,
+    verify_crc32c,
 )
+from src.runtime_policy import strict_offline
 
 LOGGER = logging.getLogger("loki.stt")
 
@@ -171,8 +173,10 @@ def load_transcriber(
 
     LOGGER.info("stt: loading %s from %s", variant.value, model_dir)
 
-    if verify:
+    if verify or strict_offline():
         errors = verify_artifacts(variant, model_dir)
+        if strict_offline() and not errors:
+            errors = verify_crc32c(variant, model_dir)
         if errors:
             msg = (
                 f"Moonshine {variant.value} artifacts failed verification "

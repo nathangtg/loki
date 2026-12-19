@@ -5,6 +5,9 @@ from typing import Any, Callable
 
 from src.graph import telemetry
 from src.graph.builder import build_loki_graph
+from src.graph.config import LokiState
+from src.graph.instant import match_instant_command
+from src.graph.nodes.act import act_node
 from src.knowledge.app_knowledge import AppKnowledge
 from src.graph.replay import extract_credentials_from_goal, replay_login, replay_native_macro
 from src.knowledge.playbook import (
@@ -16,6 +19,7 @@ from src.knowledge.playbook import (
 )
 from src.knowledge.site_knowledge import SiteKnowledge
 from src.memory import SessionMemory
+from src.runtime_policy import strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,13 +50,31 @@ def _run(
     if cancel_event is not None and cancel_event.is_set():
         return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
 
-    macro_message = _replay_known_macro(goal, on_step)
-    if macro_message is not None:
-        return {"status": "ok", "message": macro_message, "turns": 0}
+    offline = strict_offline()
+    if not offline:
+        instant = match_instant_command(goal)
+        if instant is not None:
+            state: LokiState = {
+                "next_action": instant,
+                "on_step": on_step,
+                "on_message": on_message,
+                "ask_user": ask_user,
+                "cancel_event": cancel_event,
+            }
+            with telemetry.stage("instant_command"):
+                outcome = act_node(state, instant=True)
+            status = "error" if outcome.get("error") else "ok"
+            if cancel_event is not None and cancel_event.is_set():
+                return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
+            return {"status": status, "message": outcome["result"], "turns": 0}
+
+        macro_message = _replay_known_macro(goal, on_step)
+        if macro_message is not None:
+            return {"status": "ok", "message": macro_message, "turns": 0}
 
     graph = build_loki_graph()
     apps = _installed_apps()
-    replay_history = _replay_login_if_known(goal, memory, on_step)
+    replay_history = [] if offline else _replay_login_if_known(goal, memory, on_step)
 
     final = graph.invoke(
         _initial_state(
@@ -67,10 +89,14 @@ def _run(
         ),
         config={"recursion_limit": RECURSION_LIMIT},
     )
-    _record_outcome(goal, memory, final)
+    if not offline:
+        _record_outcome(goal, memory, final)
 
     return {
-        "status": "cancelled" if (cancel_event is not None and cancel_event.is_set()) else "ok",
+        "status": (
+            "cancelled" if (cancel_event is not None and cancel_event.is_set())
+            else "error" if offline and final.get("error") else "ok"
+        ),
         "message": final.get("result", ""),
         "turns": final.get("turn", 0),
     }

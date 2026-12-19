@@ -13,6 +13,7 @@ from src.graph.goal_patterns import (
 from src.graph.grammars import grammar_for_skill_candidates
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import SKILL_ROUTE_SYSTEM
+from src.runtime_policy import OfflinePolicyError
 from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills_loaded, iter_goal_matches
 from src.skills.registry import find_skill_by_name
 
@@ -68,6 +69,8 @@ def _run_skill(
     try:
         result_msg = skill.execute(intent_name, params)
         LOGGER.info("skill_node: executed %s.%s → %s", skill.name, intent_name, result_msg[:120])
+    except OfflinePolicyError as exc:
+        return {"done": True, "result": str(exc), "error": str(exc)}
     except Exception as exc:
         LOGGER.warning("skill_node: %s.%s failed: %s", skill.name, intent_name, exc)
         return None
