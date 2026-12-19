@@ -11,7 +11,7 @@ LLM_FILES  ?= gemma-4-E2B-it-Q4_K_M.gguf mmproj-BF16.gguf
 UV := uv run --frozen --project $(ORCH_DIR)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup quickstart login models llm tts stt embeddings verify test lint build server interface app app-stable open-app dev
+.PHONY: help setup quickstart login models llm tts stt embeddings embeddings-gguf verify test lint build server interface app app-stable open-app dev
 
 help:
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -46,6 +46,9 @@ stt: ## Download Moonshine tiny + small streaming and verify CRC32C
 
 embeddings: ## Download EmbeddingGemma-300M (gated: accept the terms and run `hf auth login` first)
 	$(UV) hf download google/embeddinggemma-300m
+
+embeddings-gguf: ## Download the pinned EmbeddingGemma Q8_0 GGUF (llama.cpp, no torch) and verify SHA-256
+	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/models/prepare_embedding_model.py
 
 verify: ## Check downloaded model files against their manifests (no download)
 	cd $(ORCH_DIR) && PYTHONPATH=. uv run --frozen python scripts/models/verify_models.py

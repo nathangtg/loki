@@ -142,7 +142,7 @@ Four models stay resident in one local Python process by default (~**4.6 GB** pe
 | :-- | :-- | :-- |
 | **Gemma 4 E2B** (`Q4_K_M` + `mmproj`) | Planning, routing, UI actions, optional vision | llama.cpp on Metal |
 | **Moonshine Tiny + Small Streaming** | Draft + verifier speech-to-text | ONNX on CPU |
-| **EmbeddingGemma-300M** | UI element ranking & local Qdrant retrieval | sentence-transformers |
+| **EmbeddingGemma-300M** | UI element ranking & local Qdrant retrieval | llama.cpp GGUF (`make embeddings-gguf`) or sentence-transformers |
 
 Kokoro TTS (`LOKI_TTS_BACKEND=kokoro`), LLMLingua prompt compression (`LOKI_PROMPT_COMPRESSION=1`), and a draft LLM (`LOKI_SPECULATIVE_MODE=draft_model`) are opt-in.
 
@@ -160,7 +160,13 @@ All settings live in `.env` at the repository root (see `.env.example`):
 | `LOKI_VISION_FALLBACK` | `0` | Set `1` to attach redacted `ScreenCaptureKit` frames when AX trees are sparse or unchanged. |
 | `LOKI_LLM_BACKEND` | `llamacpp` | `llamacpp` or `mlx` (`mlx-lm` optional). |
 | `LOKI_TTS_BACKEND` | `system` | `system` (macOS `say`) or `kokoro` (Kokoro-82M 4-bit MLX). |
-| `LOKI_MLOCK` | `1` | Keeps weights pinned in RAM (set `0` on 8 GB Macs). |
+| `LOKI_MEMORY_PROFILE` | `auto` | `auto` picks `8gb` on Macs with ≤ 8 GB RAM, else `standard`. `8gb` disables mlock, vision (`LOKI_MMPROJ_PATH`), LLMLingua and the torch embedding backend, uses `n_batch=256`, and caps the MLX cache. |
+| `LOKI_MLOCK` | `1` (`0` on `8gb`) | Keeps weights pinned in RAM. |
+| `LOKI_PROMPT_CACHE_MB` | `0` | llama-cpp `LlamaRAMCache`. Each cached prompt also keeps a full logits copy (up to ~512 MB with Gemma's 262k vocabulary), so it stays off unless measured to help. |
+| `LOKI_EMBED_GGUF_PATH` | *(set by `make embeddings-gguf`)* | EmbeddingGemma GGUF run by llama.cpp, used for dense UI ranking without torch. |
+| `LOKI_MLX_CACHE_MB` | `0` (`256` on `8gb`) | MLX buffer cache limit shared by the MLX LLM and Kokoro. |
+
+Measure the combined footprint of the server and LokiOrb with `uv run --frozen python scripts/benchmarks/memory_budget.py --watch 120` (from `orchestration/`); the 8 GB target is a peak of 4.5 GB. Measured results are recorded in [BENCHMARKS.md](BENCHMARKS.md).
 
 ---
 
