@@ -13,6 +13,16 @@ struct AcceptedJobResponse: Decodable {
     }
 }
 
+struct ServerReadiness: Decodable {
+    struct Component: Decodable {
+        let state: String
+        let detail: String?
+    }
+
+    let profile: String
+    let components: [String: Component]
+}
+
 struct OrchestrateResultPayload: Decodable {
     let status: String
     let message: String?
@@ -148,11 +158,11 @@ final class OrchestrationClient {
         return try endpoint.authorizedRequest(path, method: method, token: token, query: query)
     }
 
-    private func send(_ request: URLRequest, allowNotFound: Bool = false) async throws -> Data {
+    private func send(_ request: URLRequest, accepting expectedStatus: Int? = nil) async throws -> Data {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 || http.statusCode == 403 { throw LocalAPIError.unauthorized }
-        guard (200..<300).contains(http.statusCode) || (allowNotFound && http.statusCode == 404)
+        guard (200..<300).contains(http.statusCode) || http.statusCode == expectedStatus
         else { throw URLError(.badServerResponse) }
         return data
     }
@@ -181,7 +191,7 @@ final class OrchestrationClient {
         let query = waitMs > 0 ? [URLQueryItem(name: "wait_ms", value: String(waitMs))] : []
         var req = try await request("result/\(jobId)", method: "GET", query: query)
         req.timeoutInterval = 5
-        let data = try await send(req, allowNotFound: true)
+        let data = try await send(req, accepting: 404)
         return try JSONDecoder().decode(JobPollResponse.self, from: data)
     }
 
@@ -196,6 +206,13 @@ final class OrchestrationClient {
     func checkHealth() async -> Bool {
         guard let endpoint else { return false }
         return (try? await send(endpoint.healthRequest())) != nil
+    }
+
+    func checkReadiness() async throws -> ServerReadiness {
+        var req = try await request("ready", method: "GET")
+        req.timeoutInterval = 5
+        let data = try await send(req, accepting: 503)
+        return try JSONDecoder().decode(ServerReadiness.self, from: data)
     }
 
     func stopServerSpeech() {

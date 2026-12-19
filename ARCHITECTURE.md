@@ -73,6 +73,7 @@ Two rules keep imports simple. `graph/__init__.py` is empty on purpose: importin
 | `POST /reply/<id>` | Answer a question the agent asked. |
 | `POST /tts/stop` | Stop spoken output. |
 | `GET /health` | Unauthenticated liveness check; does not check model readiness. |
+| `GET /ready` | Authenticated text-model readiness and separate voice, app inventory, and Accessibility status. |
 | `/voice/session/...` | Streaming voice sessions: create, push audio, poll events, pull audio, reply, cancel. |
 
 All other routes require the local API bearer credential in the `Authorization` header. Use the native app or an authorized local client, not browser JavaScript. Only one pipeline runs at a time (`pipeline_lock` in `server/config.py`).
@@ -80,6 +81,8 @@ All other routes require the local API bearer credential in the `Authorization` 
 ## Models and memory
 
 Four models stay loaded with the default settings: Gemma 4 E2B (planning, routing, UI actions), Moonshine Tiny and Small (speech recognition), and EmbeddingGemma-300M (ranking interface elements). The README has the memory figure and the settings behind it. Kokoro speech synthesis, prompt compression and a draft LLM are opt-in.
+
+With `LOKI_OFFLINE_STRICT=1`, the runtime verifies installed GGUF and speech artifacts, avoids Hub resolution and optional embedding/compression loaders, and uses an allowlist for skills and graph actions. Read-only AX observation does not open or script apps; web tools, arbitrary apps, and saved automation are not used in this profile.
 
 ## Where state lives
 

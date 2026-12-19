@@ -5,6 +5,7 @@ import os
 import threading
 from typing import TYPE_CHECKING, Optional
 
+from src.runtime_policy import OfflinePolicyError, strict_offline
 # The speech engines are imported inside their getters, so a missing or broken engine fails at first use
 # (warmup logs it and the server keeps running) instead of when this module is imported.
 if TYPE_CHECKING:
@@ -89,6 +90,8 @@ def get_active_tts_adapter() -> KokoroStreamingAdapter | MacOSSystemSpeechAdapte
                 adapter.load()
             return adapter
         except Exception as exc:
+            if strict_offline():
+                raise OfflinePolicyError("Local Kokoro is unavailable. Verify its artifacts or select system speech.") from None
             LOGGER.warning("voice: Kokoro TTS load failed (%s), falling back to macOS system speech", exc)
     sys_adapter = get_system_tts_adapter()
     if not sys_adapter.is_loaded:

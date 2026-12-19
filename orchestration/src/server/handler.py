@@ -22,12 +22,14 @@ from src.server.config import (
     job_done_events,
 )
 from src.server.pipeline import run_pipeline_async, stop_system_speech
+from src.server.readiness import readiness
 from src.server.screen_buffer import get_screen_buffer
 from src.tools.utils.cgevent_poster import get_poster
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
 from src.voice.wav_utils import VOICE_SAMPLE_RATE_HZ, read_wav_as_16k_mono_f32
 from src.graph.llm import call_llm_audio
+from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
 
 VOICE_LOGGER = LOGGER.getChild("voice.http")
 
@@ -77,6 +79,8 @@ def _transcribe_audio(audio_data: bytes, suffix: str) -> tuple[str, Any]:
     try:
         return _transcribe_with_stt(wav_path)
     except Exception as stt_err:
+        if strict_offline():
+            raise OfflinePolicyError("Local speech recognition is unavailable. Verify Moonshine or submit text.") from None
         LOGGER.warning("Speculative STT failed, falling back to LLM audio: %s", stt_err)
         return call_llm_audio(wav_path), None
     finally:
@@ -223,6 +227,8 @@ class LokiHandler(BaseHTTPRequestHandler):
         self._respond(200, {"status": "ok", "cancelled": cancelled})
 
     def _handle_screen_frame(self):
+        if strict_offline():
+            return self._respond(403, {"status": "error", "message": OFFLINE_BLOCKED})
         try:
             length = int(self.headers.get("Content-Length", 0))
             if length <= 0 or length > 8 * 1024 * 1024:
@@ -280,6 +286,8 @@ class LokiHandler(BaseHTTPRequestHandler):
                 resp_payload["stt_metrics"] = _stt_metrics_payload(metrics)
             self._respond(202, resp_payload)
 
+        except OfflinePolicyError as exc:
+            self._respond(503, {"status": "error", "message": str(exc)})
         except Exception as exc:
             LOGGER.exception("Audio assist failed")
             self._respond(500, {"status": "error", "message": str(exc)})
@@ -368,6 +376,8 @@ class LokiHandler(BaseHTTPRequestHandler):
             session = get_voice_manager().create_session(activation_source=activation_source)
         except VoiceError as exc:
             return self._respond_voice_error(exc)
+        except OfflinePolicyError as exc:
+            return self._respond(503, {"status": "error", "message": str(exc)})
         except Exception as exc:
             VOICE_LOGGER.exception("voice: failed to create session")
             return self._respond(500, {"status": "error", "message": str(exc)})
@@ -491,6 +501,10 @@ class LokiHandler(BaseHTTPRequestHandler):
             return
         if path == "/health":
             self._respond(200, {"status": "ok"})
+            return
+        if path == "/ready":
+            code, data = readiness()
+            self._respond(code, data)
             return
 
         voice_match = self._match_voice_session_path(path)

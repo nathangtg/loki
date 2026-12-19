@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from src.graph.config import LokiState
+from src.runtime_policy import strict_offline
 from src.tools.utils.ax_locator import activate_app, build_locator_tree, find_app_pid, get_all_locators
 from src.tools.utils.cgevent_poster import execution_mode
 from src.tools.utils.safari import read_safari_front_document, read_safari_front_url
@@ -41,6 +42,10 @@ def observe_node(state: LokiState) -> dict[str, Any]:
     cancel_ev = state.get("cancel_event")
     if cancel_ev is not None and cancel_ev.is_set():
         return {"done": True, "error": "Cancelled by user", "result": "Cancelled by user."}
+
+    if strict_offline():
+        elements, _, text, _, _, _, _ = _try_ax_locator_tier(None)
+        return {"screen_elements": elements, "page_text": text, "current_url": "", "screenshot_b64": ""}
 
     history = state.get("history", [])
     if history:

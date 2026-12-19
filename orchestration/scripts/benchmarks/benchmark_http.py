@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import http.client
+import io
+import json
+import re
+import secrets
+import threading
+import time
+import wave
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from src.inference.telemetry import last_run, summarize
+from src.knowledge.app_knowledge import AppKnowledge
+from src.runtime_policy import strict_offline
+from src.server import handler
+from src.server import pipeline
+
+_CASES = ("text_action", "batch_audio_action", "text_answer", "cancel")
+_POLL_WAIT_MS = 400
+_RESUBMIT_DELAY_S = 0.05
+_CASE_TIMEOUT_S = 5
+_ANSWER = "The fixture is ready."
+_LOCAL_CASES = {
+    "apps_list": "What apps do I have installed?",
+    "chat_math": "What is the sum of 21 and 21? Give the numeric result.",
+}
+
+
+def _wav() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as file:
+        file.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        file.writeframes(bytes(3200))
+    return buffer.getvalue()
+
+
+def _request(port: int, token: str, method: str, path: str, body: bytes | None = None, mime: str = "") -> dict:
+    headers = {"X-Loki-Client-TTS": "1"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if mime:
+        headers["Content-Type"] = mime
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=_CASE_TIMEOUT_S)) as conn:
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        result = json.load(response)
+        if response.status >= 400:
+            raise RuntimeError("Fixture HTTP request failed")
+        return result
+
+
+@dataclass
+class _Fixture:
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _value: int = 0
+    _posted_at: float | None = None
+    _cancelled_at: float | None = None
+    started: threading.Event = field(default_factory=threading.Event)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._value, self._posted_at, self._cancelled_at = 0, None, None
+            self.started.clear()
+
+    def snapshot(self) -> tuple[int, float | None, float | None]:
+        with self._lock:
+            return self._value, self._posted_at, self._cancelled_at
+
+    def run(self, case: str, *, on_step, on_message, ask_user, cancel_event) -> dict:
+        on_message("thinking", "Running fixture")
+        self.started.set()
+        if case == "cancel":
+            if not cancel_event.wait(_CASE_TIMEOUT_S):
+                return {"status": "error", "message": "Fixture cancellation timed out."}
+            with self._lock:
+                self._cancelled_at = time.perf_counter()
+            return {"status": "cancelled", "message": "Cancelled."}
+        if case in ("text_action", "batch_audio_action"):
+            with self._lock:
+                self._posted_at = time.perf_counter()
+                self._value += 1
+            on_step("increment", "fixture", "posted")
+        return {"status": "ok", "message": _ANSWER}
+
+
+def _run_case(port: int, token: str, fixture: _Fixture, case: str) -> dict:
+    fixture.reset()
+    body = _wav() if case == "batch_audio_action" else json.dumps({"command": case}).encode()
+    submit_at = time.perf_counter()
+    marks = {}
+    cancel_at = None
+    if case == "batch_audio_action":
+        accepted = _request(port, token, "POST", "/assist/audio", body, "audio/wav")
+        if accepted.get("transcription") != case:
+            raise RuntimeError("Unexpected fixture transcript")
+        marks["final_transcript_ms"] = (time.perf_counter() - submit_at) * 1000
+    else:
+        accepted = _request(port, token, "POST", "/assist", body, "application/json")
+    marks["accepted_ms"] = (time.perf_counter() - submit_at) * 1000
+
+    if case == "cancel":
+        if not fixture.started.wait(_CASE_TIMEOUT_S):
+            raise TimeoutError("Fixture did not enter the running state")
+        cancel_at = time.perf_counter()
+        _request(port, token, "POST", "/cancel")
+        marks["cancel_ack_ms"] = (time.perf_counter() - cancel_at) * 1000
+
+    status = "timeout"
+    verified = False
+    value: int | None = None
+    while time.perf_counter() - submit_at < _CASE_TIMEOUT_S:
+        job = _request(port, token, "GET", f"/result/{accepted['job_id']}?wait_ms={_POLL_WAIT_MS}")
+        value, posted_at, cancelled_at = fixture.snapshot()
+        now = time.perf_counter()
+        elapsed = (now - submit_at) * 1000
+        result = job.get("result") or {}
+        if any(m.get("type") != "transcription" for m in job["messages"]):
+            marks.setdefault("first_client_feedback_ms", elapsed)
+        if posted_at is not None:
+            marks["first_action_posted_ms"] = (posted_at - submit_at) * 1000
+        if value == 1 and case in ("text_action", "batch_audio_action"):
+            marks.setdefault("verified_result_ms", elapsed)
+        if cancel_at is not None and cancelled_at is not None:
+            marks["cancel_observed_ms"] = (cancelled_at - cancel_at) * 1000
+        if job["status"] != "running":
+            marks["completion_ms"] = elapsed
+            status = result.get("status", job["status"])
+            if case != "cancel" and result.get("message") == _ANSWER:
+                marks["first_text_reply_ms"] = elapsed
+            if case == "cancel":
+                verified = status == "cancelled" and value == 0 and cancelled_at is not None
+            elif case == "text_answer":
+                verified = status == "ok" and value == 0 and "first_text_reply_ms" in marks
+            else:
+                verified = status == "ok" and "verified_result_ms" in marks
+            break
+        time.sleep(_RESUBMIT_DELAY_S)
+    return {"status": status, "verified": verified, "clocks_ms": marks}
+
+
+def _summarize(runs: list[dict]) -> dict:
+    names = sorted({name for run in runs for name in run["clocks_ms"]})
+    clocks = {}
+    for name in names:
+        samples = [run["clocks_ms"][name] for run in runs if name in run["clocks_ms"]]
+        p50, p95 = summarize(samples)
+        clocks[name] = {"p50": p50, "p95": p95, "samples": len(samples)}
+    return {"runs": len(runs), "verified": sum(run["verified"] for run in runs), "clocks_ms": clocks}
+
+
+@contextmanager
+def _serve(token: str):
+    with handler.LokiHTTPServer(0, token) as server:
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            worker.join(timeout=_CASE_TIMEOUT_S)
+
+
+def run_http_benchmark(runs: int, only: set[str] | None = None) -> dict:
+    if runs < 2 or (only and not only <= set(_CASES)):
+        raise ValueError("Use at least two runs and select: " + ", ".join(_CASES))
+
+    app = _Fixture()
+    cases: dict[str, dict] = {}
+    token = secrets.token_hex(32)
+    # Benchmark-only substitutions: no real audio engine, model inference, speech, or desktop input.
+    with patch.multiple(
+        handler, _transcribe_audio=lambda *_: ("batch_audio_action", None),
+        stop_system_speech=lambda: None, get_poster=lambda: SimpleNamespace(release_all=lambda: None),
+    ), patch.object(pipeline, "run_pipeline", app.run):
+        started = time.perf_counter()
+        with _serve(token) as port:
+            _request(port, "", "GET", "/health")
+            http_ready_ms = (time.perf_counter() - started) * 1000
+            for case in _CASES:
+                if only and case not in only:
+                    continue
+                raw = []
+                for index in range(runs):
+                    try:
+                        run = _run_case(port, token, app, case)
+                    except (OSError, ValueError, RuntimeError, KeyError) as exc:
+                        run = {"status": type(exc).__name__, "verified": False, "clocks_ms": {}}
+                    raw.append({**run, "warmup_run": index == 0})
+                cases[case] = {"summary": _summarize(raw[1:]), "raw": raw}
+    return {
+        "lane": "simulated_no_model_http",
+        "start_reference": "client submission; batch WAV is synthetic; no microphone or Orb rendering measured",
+        "audio_reply": "not measured",
+        "http_ready_ms": http_ready_ms,
+        "cases": cases,
+    }
+
+
+def _run_local_case(port: int, token: str, case: str, expected_app: str) -> dict:
+    body = json.dumps({"command": _LOCAL_CASES[case]}).encode()
+    started = time.perf_counter()
+    accepted = _request(port, token, "POST", "/assist", body, "application/json")
+    marks = {"accepted_ms": (time.perf_counter() - started) * 1000}
+    while time.perf_counter() - started < 120:
+        job = _request(port, token, "GET", f"/result/{accepted['job_id']}?wait_ms={_POLL_WAIT_MS}")
+        elapsed = (time.perf_counter() - started) * 1000
+        if job["messages"]:
+            marks.setdefault("first_client_feedback_ms", elapsed)
+        if job["status"] != "running":
+            result = job.get("result") or {}
+            reply = result.get("message") or ""
+            if reply:
+                marks["first_text_reply_ms"] = elapsed
+            marks["completion_ms"] = elapsed
+            verified = bool(expected_app and expected_app in reply) if case == "apps_list" else bool(re.search(r"\b42\b", reply))
+            trace = last_run()
+            return {
+                "status": result.get("status", job["status"]),
+                "verified": verified and result.get("status") == "ok",
+                "llm_calls": len(trace.llm_calls) if trace else None,
+                "clocks_ms": marks,
+            }
+        time.sleep(_RESUBMIT_DELAY_S)
+    return {"status": "timeout", "verified": False, "clocks_ms": marks}
+
+
+def run_local_http_benchmark(runs: int, only: set[str] | None = None) -> dict:
+    if not strict_offline():
+        raise ValueError("Set LOKI_OFFLINE_STRICT=1 to benchmark the real local runtime.")
+    if runs < 2 or (only and not only <= set(_LOCAL_CASES)):
+        raise ValueError("Use at least two runs and select: " + ", ".join(_LOCAL_CASES))
+
+    token = secrets.token_hex(32)
+    cases = {}
+    started = time.perf_counter()
+    with _serve(token) as port:
+        _request(port, "", "GET", "/health")
+        http_ready_ms = (time.perf_counter() - started) * 1000
+        apps = AppKnowledge().get_canonical_names()
+        for case in _LOCAL_CASES:
+            if only and case not in only:
+                continue
+            raw = []
+            for index in range(runs):
+                try:
+                    run = _run_local_case(port, token, case, apps[0] if apps else "")
+                except (OSError, ValueError, RuntimeError, KeyError) as exc:
+                    run = {"status": type(exc).__name__, "verified": False, "clocks_ms": {}}
+                raw.append({**run, "warmup_run": index == 0})
+                if run["status"] == "timeout":
+                    break
+            cases[case] = {"summary": _summarize(raw[1:]), "raw": raw}
+    return {
+        "lane": "real_offline_http_read_only",
+        "start_reference": "client submission; first sample includes initialization; no Orb rendering measured",
+        "audio_reply": "not measured",
+        "http_ready_ms": http_ready_ms,
+        "cases": cases,
+    }

@@ -93,7 +93,25 @@ LOKI_MODEL_PATH=/path/to/qwen2.5-1.5b-instruct-q4.gguf LOKI_CHAT_FORMAT=chatml \
 Each model runs in its own process (the `Llama` singleton loads once per
 process from `LOKI_MODEL_PATH`).
 
+## Strict offline runtime
+
+Prepare dependencies and weights on a connection with `make quickstart` from the repository root. After setup, run `LOKI_OFFLINE_STRICT=1 UV_OFFLINE=1 make dev` (or `LOKI_OFFLINE_STRICT=1 UV_OFFLINE=1 make server` for a Finder-launched app). `UV_OFFLINE=1` also stops the dependency launcher from using the network. In Settings → About → Check Server, text, voice, and Accessibility are checked separately. The authenticated `GET /ready` provides the same diagnostics; public `GET /health` still only indicates liveness.
+
+- Strict mode currently supports llama.cpp with a verified, local `.gguf`. The bundled digest allowlist covers the documented Gemma and projector artifacts from Hugging Face. For a different locally provisioned GGUF, set `LOKI_MODEL_PATH_SHA256` (and `LOKI_MMPROJ_PATH_SHA256` if using a different projector) to its trusted SHA-256. Set paths to files on the Mac's local disk, not cloud placeholders or a network share. MLX LLM, external draft models and LoRA are not enabled in this profile.
+- Moonshine verifies the installed artifacts, and speech does not silently switch to another engine if local STT is unavailable. Configured Kokoro uses its existing manifest checks. EmbeddingGemma and prompt compression are skipped; ranking uses the existing lexical scorer.
+- Local chat, application inventory, read-only Accessibility and the system audio volume/mute intents remain available. Browser operations, web search, other app controls, Shortcuts, saved macros and login playbooks are blocked. Restart without strict mode for those operations. Strict mode does not change macOS firewall settings or third-party application traffic.
+
 ## Pipeline timing and benchmark
+
+The authenticated HTTP benchmark has two separate lanes. The first uses a simulated desktop, a synthetic WAV, and no models; it times submission, transcript availability, first feedback at the client, a simulated action with a verified postcondition, text reply, completion, and cancellation. The second uses actual verified local inference for a synthetic math question plus a read-only inventory check, without posting desktop input. Both retain failed runs and keep request/response content out of the report:
+
+```bash
+cd orchestration
+uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --http-fixture --runs 31
+LOKI_OFFLINE_STRICT=1 uv run --offline --frozen python scripts/benchmarks/benchmark_pipeline.py --http-local --runs 31
+```
+
+`--out` saves raw timings and p50/p95. The first run per scenario is printed in the raw report and excluded from percentiles; the first model-backed sample includes model initialization. These are headless HTTP timings, not microphone endpointing, audible speech, SwiftUI rendering, or real OS input latency.
 
 Every request logs one `telemetry:` line per graph stage (plan, skill, route, observe, reason, act, reflect, finish), one per LLM call with its prompt and completion token counts, and a run summary that includes time spent outside any stage. The MLX backend reports time only, because it returns no token usage.
 

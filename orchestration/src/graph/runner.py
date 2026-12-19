@@ -16,6 +16,7 @@ from src.knowledge.playbook import (
 )
 from src.knowledge.site_knowledge import SiteKnowledge
 from src.memory import SessionMemory
+from src.runtime_policy import strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -46,13 +47,15 @@ def _run(
     if cancel_event is not None and cancel_event.is_set():
         return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
 
-    macro_message = _replay_known_macro(goal, on_step)
-    if macro_message is not None:
-        return {"status": "ok", "message": macro_message, "turns": 0}
+    offline = strict_offline()
+    if not offline:
+        macro_message = _replay_known_macro(goal, on_step)
+        if macro_message is not None:
+            return {"status": "ok", "message": macro_message, "turns": 0}
 
     graph = build_loki_graph()
     apps = _installed_apps()
-    replay_history = _replay_login_if_known(goal, memory, on_step)
+    replay_history = [] if offline else _replay_login_if_known(goal, memory, on_step)
 
     final = graph.invoke(
         _initial_state(
@@ -67,10 +70,14 @@ def _run(
         ),
         config={"recursion_limit": RECURSION_LIMIT},
     )
-    _record_outcome(goal, memory, final)
+    if not offline:
+        _record_outcome(goal, memory, final)
 
     return {
-        "status": "cancelled" if (cancel_event is not None and cancel_event.is_set()) else "ok",
+        "status": (
+            "cancelled" if (cancel_event is not None and cancel_event.is_set())
+            else "error" if offline and final.get("error") else "ok"
+        ),
         "message": final.get("result", ""),
         "turns": final.get("turn", 0),
     }

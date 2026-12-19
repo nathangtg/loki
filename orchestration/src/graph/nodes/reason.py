@@ -26,6 +26,7 @@ from src.graph.prompt_utils import (
 from src.graph.prompts import REASON_SYSTEM, TERSE_REASON_SYSTEM
 from src.knowledge.app_knowledge import AppKnowledge
 from src.knowledge.site_knowledge import SiteKnowledge
+from src.runtime_policy import OfflinePolicyError, strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -115,6 +116,8 @@ def _format_findings(findings: list[Finding]) -> str:
 
 
 def _native_context(state: LokiState, goal: str, current_step: str = "") -> str:
+    if strict_offline():
+        return f"MODE: strict offline, read-only Accessibility. Do not operate apps or browse.\n\nGOAL: {goal}\n"
     text = "MODE: native desktop app (use open_app, click, type_text, key_combo — NOT navigate or read_page)\n"
     app_already_open = bool(state.get("_opened_app_name")) and "open" not in (current_step or "").lower()
     if not app_already_open:
@@ -288,7 +291,7 @@ def reason_node(state: LokiState) -> dict[str, Any]:
         w in str(history[-1].get("result", "")).lower()
         for w in ("error", "no element", "could not", "failed")
     )
-    if SPECULATIVE_UI_GATE and not images and not last_failed:
+    if SPECULATIVE_UI_GATE and not strict_offline() and not images and not last_failed:
         spec_action = propose_speculative_click(
             elements,
             current_step=current_step,
@@ -342,6 +345,8 @@ def reason_node(state: LokiState) -> dict[str, Any]:
             update["result"] = str(decision.get("summary") or decision.get("reason") or "")
         return update
 
+    except OfflinePolicyError as exc:
+        return {"done": True, "result": str(exc), "error": str(exc)}
     except Exception as exc:
         LOGGER.error("reason node failed: %s", exc)
         return {"next_action": {"action": "fail", "reason": str(exc)}, "done": True}

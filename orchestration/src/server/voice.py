@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
+from src.runtime_policy import OfflinePolicyError, strict_offline
 from src.server.config import LOGGER, get_active_tts_adapter, get_stt_engine, pipeline_lock
 from src.server.pipeline import run_pipeline
 from src.voice import VoiceSessionHandles, VoiceSessionManager
@@ -22,6 +23,8 @@ def get_voice_manager() -> VoiceSessionManager:
                         try:
                             stt_engine.load()
                         except Exception as exc:
+                            if strict_offline():
+                                raise OfflinePolicyError("Local speech recognition is unavailable. Verify Moonshine or submit text.") from None
                             LOGGER.warning("voice: STT engine load failed — %s", exc)
                     tts_adapter = get_active_tts_adapter()
                     return VoiceSessionHandles(

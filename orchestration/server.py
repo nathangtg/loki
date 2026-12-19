@@ -16,6 +16,10 @@ os.environ.pop("LOKI_API_TOKEN", None)
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
+from src.runtime_policy import configure_offline_environment
+
+configure_offline_environment()
+
 from src.graph.config import LLM_BACKEND, MODEL_PATH, MLX_MODEL_PATH
 from src.server.config import LOGGER
 from src.server.handler import LokiHTTPServer

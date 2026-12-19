@@ -6,6 +6,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 from src.memory import SessionMemory
+from src.runtime_policy import reject_network_in_offline
 from src.tools.utils.constants import SCREENSHOTS_DIR
 
 LOGGER = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class BrowserConnection:
 
     @classmethod
     def get_page(cls):
+        reject_network_in_offline()
         import threading
 
         current_thread = threading.current_thread().ident

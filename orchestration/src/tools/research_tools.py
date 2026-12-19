@@ -10,6 +10,7 @@ from typing import Any
 import requests
 from langchain_core.tools import BaseTool
 from src.memory import SessionMemory
+from src.runtime_policy import reject_network_in_offline
 from src.tools.browser_tools import BrowserConnection
 
 LOGGER = logging.getLogger(__name__)
@@ -130,6 +131,7 @@ def _ddg_lite_results(query: str) -> list[dict[str, str]]:
 
 
 def web_search(query: str, max_results: int = MAX_RESULTS) -> list[dict[str, str]]:
+    reject_network_in_offline()
     errors: list[str] = []
     for fetch in (_ddg_html_results, _ddg_lite_results):
         try:
