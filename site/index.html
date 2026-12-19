@@ -2,7 +2,10 @@
 <html lang="en">
     <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1, viewport-fit=cover"
+        />
         <meta
             http-equiv="Content-Security-Policy"
             content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
@@ -203,6 +206,7 @@
                     >
                         <figcaption>
                             <b>Fig. 1</b> LLM process after ten calls
+                            <span class="delta-pill">&minus;89%</span>
                             <span class="stamp"
                                 >Mac16,12, 2026-12-19,
                                 <button type="button" class="n" data-prov="llm">
@@ -245,6 +249,7 @@
                     >
                         <figcaption>
                             <b>Fig. 2</b> Embedding model, footprint added
+                            <span class="delta-pill">&minus;78%</span>
                             <span class="stamp"
                                 >Mac16,12, 2026-12-19,
                                 <button
@@ -291,6 +296,7 @@
                     >
                         <figcaption>
                             <b>Fig. 3</b> Kokoro speech, after synthesis
+                            <span class="delta-pill">&minus;60%</span>
                             <span class="stamp"
                                 >Mac16,12, 2026-12-19,
                                 <button
@@ -350,6 +356,7 @@
                     >
                         <figcaption>
                             <b>Fig. 4</b> Text-to-phonemes step, footprint added
+                            <span class="delta-pill">&minus;44%</span>
                             <span class="stamp"
                                 >Mac16,12, 2026-12-19,
                                 <button
@@ -419,19 +426,67 @@
                         </aside>
                     </div>
 
-                    <p class="keys" aria-label="Key to verdicts">
-                        <span class="v" data-state="adopted"
-                            ><span class="mark"></span>Adopted</span
+                    <div
+                        class="keys"
+                        role="group"
+                        aria-label="Filter decisions by verdict"
+                        data-verdict-filters
+                    >
+                        <button
+                            type="button"
+                            class="verdict-filter"
+                            data-verdict-filter="all"
+                            aria-pressed="true"
                         >
-                        <span class="v" data-state="rejected"
-                            ><span class="mark"></span>Rejected</span
+                            All <span class="verdict-count">(13)</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="verdict-filter v"
+                            data-state="adopted"
+                            data-verdict-filter="adopted"
+                            aria-pressed="false"
                         >
-                        <span class="v" data-state="deferred"
-                            ><span class="mark"></span>Deferred</span
+                            <span class="mark"></span>Adopted
+                            <span class="verdict-count">(6)</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="verdict-filter v"
+                            data-state="rejected"
+                            data-verdict-filter="rejected"
+                            aria-pressed="false"
                         >
-                        <span class="v" data-state="open"
-                            ><span class="mark"></span>Open</span
+                            <span class="mark"></span>Rejected
+                            <span class="verdict-count">(5)</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="verdict-filter v"
+                            data-state="deferred"
+                            data-verdict-filter="deferred"
+                            aria-pressed="false"
                         >
+                            <span class="mark"></span>Deferred
+                            <span class="verdict-count">(1)</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="verdict-filter v"
+                            data-state="open"
+                            data-verdict-filter="open"
+                            aria-pressed="false"
+                        >
+                            <span class="mark"></span>Open
+                            <span class="verdict-count">(1)</span>
+                        </button>
+                    </div>
+                    <p
+                        class="ledger-status"
+                        data-ledger-status
+                        aria-live="polite"
+                    >
+                        Showing all 13 decisions.
                     </p>
 
                     <div class="table-wrap">
@@ -931,6 +986,132 @@
                         </tbody>
                     </table>
                 </div>
+
+                <section
+                    class="explorer"
+                    data-mem-explorer
+                    aria-label="Interactive memory fixes explorer"
+                >
+                    <div class="explorer-head">
+                        <p class="explorer-title">
+                            Toggle each 8&nbsp;GB fix to see how the savings add
+                            up
+                        </p>
+                        <div class="explorer-actions">
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-mem-preset="all"
+                            >
+                                Apply all four
+                            </button>
+                            <button
+                                type="button"
+                                class="arch-btn"
+                                data-mem-preset="none"
+                            >
+                                Old defaults
+                            </button>
+                        </div>
+                    </div>
+                    <p class="explorer-sub">
+                        Each switch toggles one measured component from Figs. 1
+                        to 4 between its earlier setting and the current
+                        8&nbsp;GB profile. The black vertical rule marks the
+                        4,500&nbsp;MB ceiling.
+                    </p>
+                    <div class="fix-grid">
+                        <label class="fix-toggle">
+                            <input type="checkbox" data-fix="llm" checked />
+                            <span class="fix-meta">
+                                <strong>Prompt cache &amp; mlock off</strong>
+                                <span>2,752 &rarr; 313 MB (&minus;2,439 MB)</span>
+                            </span>
+                        </label>
+                        <label class="fix-toggle">
+                            <input type="checkbox" data-fix="embed" checked />
+                            <span class="fix-meta">
+                                <strong>GGUF Q8_0 embeddings</strong>
+                                <span>1,511 &rarr; 335 MB (&minus;1,176 MB)</span>
+                            </span>
+                        </label>
+                        <label class="fix-toggle">
+                            <input type="checkbox" data-fix="kokoro" checked />
+                            <span class="fix-meta">
+                                <strong>MLX 256 MB cache cap</strong>
+                                <span>~2,703 &rarr; ~1,070 MB (&minus;1,633 MB)</span>
+                            </span>
+                        </label>
+                        <label class="fix-toggle">
+                            <input type="checkbox" data-fix="torch" checked />
+                            <span class="fix-meta">
+                                <strong>Remove unused torch</strong>
+                                <span>333 &rarr; 187 MB (&minus;146 MB)</span>
+                            </span>
+                        </label>
+                    </div>
+                    <div class="fix-bar-track" aria-hidden="true">
+                        <div
+                            class="fix-seg fix-seg-llm"
+                            data-seg="llm"
+                        ></div>
+                        <div
+                            class="fix-seg fix-seg-embed"
+                            data-seg="embed"
+                        ></div>
+                        <div
+                            class="fix-seg fix-seg-kokoro"
+                            data-seg="kokoro"
+                        ></div>
+                        <div
+                            class="fix-seg fix-seg-torch"
+                            data-seg="torch"
+                        ></div>
+                        <div class="fix-budget-mark"></div>
+                    </div>
+                    <div class="fix-legend">
+                        <span
+                            ><i class="fix-swatch fix-seg-llm"></i>LLM:
+                            <b data-legend="llm">313 MB</b></span
+                        >
+                        <span
+                            ><i class="fix-swatch fix-seg-embed"></i>Embeddings:
+                            <b data-legend="embed">335 MB</b></span
+                        >
+                        <span
+                            ><i class="fix-swatch fix-seg-kokoro"></i>Kokoro:
+                            <b data-legend="kokoro">1,070 MB</b></span
+                        >
+                        <span
+                            ><i class="fix-swatch fix-seg-torch"></i>Phonemes:
+                            <b data-legend="torch">187 MB</b></span
+                        >
+                    </div>
+                    <dl class="fix-summary" aria-live="polite">
+                        <div>
+                            <dt>Sum of isolated components</dt>
+                            <dd data-mem-total>1,905 MB</dd>
+                        </div>
+                        <div>
+                            <dt>Saved vs. old defaults</dt>
+                            <dd data-mem-saved>&minus;5,394 MB (&minus;74%)</dd>
+                        </div>
+                        <div>
+                            <dt>Against 4,500 MB ceiling</dt>
+                            <dd data-mem-status>
+                                Under 4,500 MB ceiling (2,595 MB headroom)
+                            </dd>
+                        </div>
+                    </dl>
+                    <p class="fix-footnote">
+                        Kokoro values use the midpoint of the measured ranges
+                        (2,655&ndash;2,750&nbsp;MB and
+                        1,018&ndash;1,121&nbsp;MB). Because components were
+                        profiled in separate processes, this sum illustrates
+                        component savings; the measured combined run below is
+                        535&nbsp;MB idle and 2,195&nbsp;MB peak footprint.
+                    </p>
+                </section>
 
                 <h3>Against the 4.5&nbsp;GB budget</h3>
                 <div class="row">
@@ -1644,6 +1825,7 @@
                 >
                     <figcaption>
                         <b>Fig. 10</b> Cost of constraining one generated action
+                        <span class="delta-pill">8,763&times; faster</span>
                         <span class="stamp"
                             >Mac16,12, 2026-12-19,
                             <button type="button" class="n" data-prov="mlx">
@@ -1722,6 +1904,97 @@
                         </p>
                     </aside>
                 </div>
+                <section
+                    class="explorer"
+                    data-safety-probe
+                    aria-label="Interactive SafetyGate and router probe"
+                >
+                    <div class="explorer-head">
+                        <p class="explorer-title">
+                            Try a command against the router and SafetyGate
+                        </p>
+                    </div>
+                    <p class="explorer-sub">
+                        Pick a sample action to see whether LOKI handles it
+                        without the LLM, pauses for confirmation, blocks it
+                        unconditionally, or cancels the active run.
+                    </p>
+                    <div
+                        class="probe-pills"
+                        role="group"
+                        aria-label="Sample commands"
+                    >
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-probe-case="open_app"
+                            aria-pressed="true"
+                        >
+                            Open Safari
+                        </button>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-probe-case="mail_unread"
+                            aria-pressed="false"
+                        >
+                            Check unread mail
+                        </button>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-probe-case="close_win"
+                            aria-pressed="false"
+                        >
+                            Cmd+W / Cmd+Q
+                        </button>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-probe-case="risky_click"
+                            aria-pressed="false"
+                        >
+                            Click &ldquo;Delete&rdquo;
+                        </button>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-probe-case="shell_rm"
+                            aria-pressed="false"
+                        >
+                            rm -rf / sudo
+                        </button>
+                        <button
+                            type="button"
+                            class="arch-btn"
+                            data-probe-case="kill_switch"
+                            aria-pressed="false"
+                        >
+                            Esc &times; 2
+                        </button>
+                    </div>
+                    <div
+                        class="probe-result"
+                        data-probe-result
+                        data-verdict="allow"
+                        aria-live="polite"
+                    >
+                        <div class="probe-result-head">
+                            <code class="probe-command" data-probe-cmd
+                                >loki &quot;Open Safari&quot;</code
+                            >
+                            <span class="probe-badge" data-probe-badge
+                                >Instant command &middot; 0.10 s p50</span
+                            >
+                        </div>
+                        <p class="probe-detail" data-probe-detail>
+                            Matches a deterministic instant command and passes
+                            through SafetyGate with no LLM call. Measured p50
+                            0.10 s / p95 0.13 s (Table 6).
+                        </p>
+                    </div>
+                </section>
+
                 <div class="table-wrap">
                     <table>
                         <caption>
