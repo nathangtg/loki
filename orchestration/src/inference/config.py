@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ def load_saved_model_selection() -> dict[str, Any]:
     """Loads persisted user model selection from disk, or returns {} if absent/unreadable."""
     if _flag("LOKI_IGNORE_SAVED_MODEL", "0"):
         return {}
-    if os.getenv("PYTEST_CURRENT_TEST") and not os.getenv("LOKI_MODEL_CONFIG_PATH", "").strip():
+    if "pytest" in sys.modules and not os.getenv("LOKI_MODEL_CONFIG_PATH", "").strip():
         return {}
     path = model_selection_path()
     if not path.is_file():
