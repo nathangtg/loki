@@ -3,11 +3,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 import tempfile
 import threading
 import urllib.parse
 import uuid
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from src.server.voice import get_voice_manager
@@ -119,7 +120,29 @@ def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: di
 
 
 class LokiHandler(BaseHTTPRequestHandler):
+    def _accept_local_request(self, *, public: bool = False) -> bool:
+        hosts = self.headers.get_all("Host", [])
+        if self.server.server_port == 80:
+            allowed_hosts = ("127.0.0.1", "127.0.0.1:80")
+        else:
+            allowed_hosts = (f"127.0.0.1:{self.server.server_port}",)
+        if len(hosts) != 1 or hosts[0] not in allowed_hosts or "Origin" in self.headers:
+            self._respond(403, {"status": "error", "message": "Local native clients only"})
+            return False
+        if public:
+            return True
+
+        headers = self.headers.get_all("Authorization", [])
+        scheme, _, value = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
+        if (scheme.lower() != "bearer" or not value.isascii()
+                or not secrets.compare_digest(value, self.server.api_token)):
+            self._respond(401, {"status": "error", "message": "Local API authentication required"})
+            return False
+        return True
+
     def do_POST(self):
+        if not self._accept_local_request():
+            return
         path, query = self._split_path()
         if path == "/assist":
             return self._handle_assist()
@@ -464,6 +487,8 @@ class LokiHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path, query = self._split_path()
+        if not self._accept_local_request(public=path == "/health"):
+            return
         if path == "/health":
             self._respond(200, {"status": "ok"})
             return
@@ -515,8 +540,9 @@ class LokiHandler(BaseHTTPRequestHandler):
             body = json.dumps(data).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Cache-Control", "no-store")
+            if code == 401:
+                self.send_header("WWW-Authenticate", 'Bearer realm="LOKI local API"')
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -524,14 +550,16 @@ class LokiHandler(BaseHTTPRequestHandler):
             pass
 
     def do_OPTIONS(self):
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
+        self._respond(405, {"status": "error", "message": "Method not allowed"})
 
     def log_message(self, format, *args):
         msg = format % args if args else format
         if "GET /result/" in msg:
             return
         LOGGER.info(format, *args)
+
+
+class LokiHTTPServer(ThreadingHTTPServer):
+    def __init__(self, port: int, api_token: str) -> None:
+        self.api_token = api_token
+        super().__init__(("127.0.0.1", port), LokiHandler)

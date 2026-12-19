@@ -72,10 +72,10 @@ Two rules keep imports simple. `graph/__init__.py` is empty on purpose: importin
 | `GET /result/<id>` | Poll a job: status, steps, messages, any question for the user. |
 | `POST /reply/<id>` | Answer a question the agent asked. |
 | `POST /tts/stop` | Stop spoken output. |
-| `GET /health` | Readiness check. |
+| `GET /health` | Unauthenticated liveness check; does not check model readiness. |
 | `/voice/session/...` | Streaming voice sessions: create, push audio, poll events, pull audio, reply, cancel. |
 
-Only one pipeline runs at a time (`pipeline_lock` in `server/config.py`).
+All other routes require the local API bearer credential in the `Authorization` header. Use the native app or an authorized local client, not browser JavaScript. Only one pipeline runs at a time (`pipeline_lock` in `server/config.py`).
 
 ## Models and memory
 

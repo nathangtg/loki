@@ -1,4 +1,5 @@
 import Foundation
+import LokiOrbCore
 
 struct AcceptedJobResponse: Decodable {
     let status: String
@@ -69,92 +70,152 @@ struct JobPollResponse: Decodable {
     }
 }
 
-final class OrchestrationClient {
-    private let baseURL: URL
-    private let session: URLSession
+private final class LocalAPICredential: @unchecked Sendable {
+    static let shared = LocalAPICredential()
+    private let queue = DispatchQueue(label: "com.loki.assistant.local-api")
+    private var cachedToken: String?
 
-    var baseURLString: String { baseURL.absoluteString }
+    func token() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                if let cached = self.cachedToken { return continuation.resume(returning: cached) }
+                do {
+                    let token = try self.load()
+                    self.cachedToken = token
+                    continuation.resume(returning: token)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func load() throws -> String {
+        if let override = ProcessInfo.processInfo.environment["LOKI_API_TOKEN"] {
+            guard LocalAPIEndpoint.validToken(override) else { throw LocalAPIError.missingCredential }
+            return override
+        }
+
+        let process = Process()
+        let output = Pipe()
+        let finished = DispatchSemaphore(value: 0)
+        let keychain = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Keychains/login.keychain-db").path
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        process.arguments = [
+            "find-generic-password", "-s", "com.loki.assistant.local-api", "-a", "orchestration", "-w", keychain,
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = output
+        process.terminationHandler = { _ in finished.signal() }
+        do {
+            try process.run()
+        } catch {
+            throw LocalAPIError.missingCredential
+        }
+        if finished.wait(timeout: .now() + 10) == .timedOut {
+            if process.isRunning { process.terminate() }
+            throw LocalAPIError.missingCredential
+        }
+        guard process.terminationStatus == 0,
+            var token = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+        else { throw LocalAPIError.missingCredential }
+        if token.hasSuffix("\n") { token.removeLast() }
+        guard LocalAPIEndpoint.validToken(token) else { throw LocalAPIError.missingCredential }
+        return token
+    }
+}
+
+final class OrchestrationClient {
+    private let endpoint: LocalAPIEndpoint?
+    private let session = URLSession(
+        configuration: LocalAPITransport.configuration(), delegate: LocalAPITransport(), delegateQueue: nil
+    )
+
+    var baseURLString: String { endpoint?.url.absoluteString ?? "Invalid local server address" }
 
     init() {
         let baseStr = ProcessInfo.processInfo.environment["LOKI_ORCHESTRATION_BASE"] ?? "http://127.0.0.1:9820"
-        self.baseURL = URL(string: baseStr)!
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: config)
+        endpoint = try? LocalAPIEndpoint(baseStr)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    private func request(_ path: String, method: String, query: [URLQueryItem] = []) async throws -> URLRequest {
+        guard let endpoint else { throw LocalAPIError.invalidEndpoint }
+        let token = try await LocalAPICredential.shared.token()
+        return try endpoint.authorizedRequest(path, method: method, token: token, query: query)
+    }
+
+    private func send(_ request: URLRequest, allowNotFound: Bool = false) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 401 || http.statusCode == 403 { throw LocalAPIError.unauthorized }
+        guard (200..<300).contains(http.statusCode) || (allowNotFound && http.statusCode == 404)
+        else { throw URLError(.badServerResponse) }
+        return data
     }
 
     func sendTextCommand(_ command: String) async throws -> AcceptedJobResponse {
-        var req = URLRequest(url: baseURL.appendingPathComponent("assist"))
-        req.httpMethod = "POST"
+        var req = try await request("assist", method: "POST")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("1", forHTTPHeaderField: "X-Loki-Client-TTS")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["command": command])
 
-        let (data, _) = try await session.data(for: req)
+        let data = try await send(req)
         return try JSONDecoder().decode(AcceptedJobResponse.self, from: data)
     }
 
     func sendVoiceAudio(_ wavData: Data) async throws -> AcceptedJobResponse {
-        var req = URLRequest(url: baseURL.appendingPathComponent("assist/audio"))
-        req.httpMethod = "POST"
+        var req = try await request("assist/audio", method: "POST")
         req.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         req.setValue("1", forHTTPHeaderField: "X-Loki-Client-TTS")
         req.httpBody = wavData
 
-        let (data, response) = try await session.data(for: req)
-        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-            let errText = String(data: data, encoding: .utf8) ?? "Audio upload failed"
-            throw NSError(domain: "LokiClient", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: errText])
-        }
+        let data = try await send(req)
         return try JSONDecoder().decode(AcceptedJobResponse.self, from: data)
     }
 
     func pollResult(jobId: String, waitMs: Int = 400) async throws -> JobPollResponse {
-        var comps = URLComponents(url: baseURL.appendingPathComponent("result/\(jobId)"), resolvingAgainstBaseURL: false)!
-        if waitMs > 0 {
-            comps.queryItems = [URLQueryItem(name: "wait_ms", value: String(waitMs))]
-        }
-        var req = URLRequest(url: comps.url!)
+        let query = waitMs > 0 ? [URLQueryItem(name: "wait_ms", value: String(waitMs))] : []
+        var req = try await request("result/\(jobId)", method: "GET", query: query)
         req.timeoutInterval = 5
-        let (data, _) = try await session.data(for: req)
+        let data = try await send(req, allowNotFound: true)
         return try JSONDecoder().decode(JobPollResponse.self, from: data)
     }
 
     func sendReply(jobId: String, reply: String) async throws {
-        var req = URLRequest(url: baseURL.appendingPathComponent("reply/\(jobId)"))
-        req.httpMethod = "POST"
+        var req = try await request("reply/\(jobId)", method: "POST")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["reply": reply])
-        _ = try await session.data(for: req)
+        _ = try await send(req)
     }
 
     /// Read-only reachability check against `GET /health`.
     func checkHealth() async -> Bool {
-        var req = URLRequest(url: baseURL.appendingPathComponent("health"))
-        req.timeoutInterval = 5
-        guard let (_, response) = try? await session.data(for: req),
-              let http = response as? HTTPURLResponse
-        else { return false }
-        return (200..<300).contains(http.statusCode)
+        guard let endpoint else { return false }
+        return (try? await send(endpoint.healthRequest())) != nil
     }
 
     func stopServerSpeech() {
-        var req = URLRequest(url: baseURL.appendingPathComponent("tts/stop"))
-        req.httpMethod = "POST"
-        req.timeoutInterval = 2
-        session.dataTask(with: req).resume()
+        postInBackground("tts/stop")
     }
 
     func cancelActiveJob() {
-        var req = URLRequest(url: baseURL.appendingPathComponent("cancel"))
-        req.httpMethod = "POST"
-        req.timeoutInterval = 2
-        session.dataTask(with: req).resume()
+        postInBackground("cancel")
+    }
+
+    private func postInBackground(_ path: String) {
+        Task {
+            guard var req = try? await request(path, method: "POST") else { return }
+            req.timeoutInterval = 2
+            _ = try? await send(req)
+        }
     }
 
     func uploadScreenFrame(_ frame: CapturedScreenFrame) async {
-        var req = URLRequest(url: baseURL.appendingPathComponent("screen/frame"))
-        req.httpMethod = "POST"
+        guard var req = try? await request("screen/frame", method: "POST") else { return }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 3
         let payload: [String: Any] = [
@@ -175,6 +236,6 @@ final class OrchestrationClient {
         ]
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
         req.httpBody = body
-        _ = try? await session.data(for: req)
+        _ = try? await send(req)
     }
 }

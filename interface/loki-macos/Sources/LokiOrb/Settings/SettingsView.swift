@@ -356,7 +356,7 @@ private struct AboutSettingsTab: View {
                 }
             } footer: {
                 Text(
-                    "Loki talks to the orchestration server on this address. Set LOKI_ORCHESTRATION_BASE to change it."
+                    "Loki connects only to the local Mac. Set LOKI_ORCHESTRATION_BASE to change the loopback port."
                 )
                 .font(.callout)
                 .foregroundColor(.secondary)

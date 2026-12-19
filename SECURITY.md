@@ -38,6 +38,12 @@ their behalf. Users should be aware of the following security considerations:
   model downloads (`make models`) and the web search and browsing tasks you ask for
 - Session memory and credentials remain on the local machine
 
+### Local API
+
+- The HTTP server binds to `127.0.0.1`, checks the loopback `Host`, rejects browser origins, and does not allow cross-origin requests. `GET /health` exposes only liveness; command, result, voice, frame, and cancel routes require a bearer credential.
+- The app and server normally share a random credential in the macOS login Keychain. Authorized terminal workflows can use an explicitly inherited `LOKI_API_TOKEN` instead. Do not store it in `.env`, pass it on a command line, or put it in a URL.
+- This protects the API from callers without the credential; it is not a sandbox for processes already running as the same macOS user. Keep the service on loopback and do not publish it through a proxy or tunnel. If an override leaks, replace it with a freshly generated value and restart both processes.
+
 ### Credential Handling
 
 - Site passwords are read from the macOS Keychain, not stored by LOKI. Only
