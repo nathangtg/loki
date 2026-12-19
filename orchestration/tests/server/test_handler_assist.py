@@ -90,7 +90,12 @@ def test_text_assist_creates_a_job_and_starts_the_pipeline(env):
     (code, payload), = h.responses
     assert code == 202 and payload["status"] == "accepted"
     job = handler_mod.jobs[payload["job_id"]]
-    assert job == {"status": "running", "result": None, "steps": [], "messages": [], "question": None}
+    assert job["status"] == "running"
+    assert job["result"] is None
+    assert job["steps"] == []
+    assert job["messages"] == []
+    assert job["question"] is None
+    assert isinstance(job.get("started_at"), float)
     (spec,) = _Thread.started
     assert spec["target"] is handler_mod.run_pipeline_async
     assert spec["args"] == (payload["job_id"], "open notes")

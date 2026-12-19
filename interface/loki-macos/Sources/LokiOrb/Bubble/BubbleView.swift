@@ -44,6 +44,7 @@ struct BubbleView: View {
                 burstStart: model.burstStart,
                 interval: model.phase.renderInterval,
                 paused: !model.isRendering
+                    || (model.phase == .idle && !model.isHovering)
                     || (reduce && model.phase != .listening && model.phase != .confirming),
                 frozen: reduce
             )
