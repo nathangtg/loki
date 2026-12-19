@@ -4,6 +4,7 @@ import logging
 import re
 import threading
 from src.knowledge.vector_store import embed_query, embed_documents
+from src.runtime_policy import strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ def _get_compressor():
 
 
 def compress_page_text(text: str, ratio: float = 0.5, min_chars: int = 400) -> str:
-    if len(text) < min_chars:
+    if strict_offline() or len(text) < min_chars:
         return text
 
     compressor = _get_compressor()
@@ -181,7 +182,7 @@ def rank_elements(
         return elements[:top_k]
 
     lex_scores, has_exact_hit = compute_lexical_role_scores(elements, current_step, goal)
-    if use_fast_gate and has_exact_hit:
+    if strict_offline() or (use_fast_gate and has_exact_hit):
         ranked_lex = sorted(range(len(elements)), key=lambda i: lex_scores[i], reverse=True)
         return [elements[i] for i in ranked_lex[:top_k]]
 

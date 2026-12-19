@@ -99,7 +99,7 @@ class MoonshineStreamSession:
                 )
             self._stream.start()
             self.state = SessionState.LISTENING
-            LOGGER.debug("stt: session %s started", self.session_id)
+            LOGGER.debug("stt: session started")
 
     def _handle_text_changed(self, text: str) -> None:
         clean = text.strip()
@@ -206,8 +206,7 @@ class MoonshineStreamSession:
             self.state = SessionState.COMPLETED
 
         LOGGER.info(
-            "stt: session %s finalized (duration=%.2fs, lines=%d, wake_trimmed=%s)",
-            self.session_id,
+            "stt: session finalized (duration=%.2fs, lines=%d, wake_trimmed=%s)",
             dur,
             len(all_lines),
             wake_prefix_removed,
@@ -226,7 +225,7 @@ class MoonshineStreamSession:
             if self.state in (SessionState.COMPLETED, SessionState.CANCELLED):
                 return
             self.state = SessionState.CANCELLED
-            LOGGER.info("stt: session %s cancelled (reason=%s)", self.session_id, reason)
+            LOGGER.info("stt: session cancelled (reason=%s)", reason)
 
         try:
             self._stream.stop()

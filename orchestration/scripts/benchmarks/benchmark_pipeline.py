@@ -19,6 +19,10 @@ _env_file = Path(__file__).resolve().parents[3] / ".env"
 load_dotenv(_env_file, override=False)
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
+from src.runtime_policy import configure_offline_environment
+
+configure_offline_environment()
+
 from src.graph import config, telemetry
 from src.graph.runner import run_graph
 
@@ -166,10 +170,35 @@ def main() -> int:
     parser.add_argument("--only", default="", help="Comma-separated goal ids to run")
     parser.add_argument("--runs", type=int, default=4, help="Runs per goal; the first is a warm-up and is not counted")
     parser.add_argument("--out", type=Path, default=None, help="Write full results as JSON to this path")
+    http_mode = parser.add_mutually_exclusive_group()
+    http_mode.add_argument("--http-fixture", action="store_true", help="Measure the authenticated HTTP path with a simulated desktop")
+    http_mode.add_argument("--http-local", action="store_true", help="Measure read-only authenticated requests with the real strict offline runtime")
     args = parser.parse_args()
 
-    goals = json.loads(args.goals.read_text())
     wanted = {g.strip() for g in args.only.split(",") if g.strip()}
+    if args.http_fixture or args.http_local:
+        from scripts.benchmarks.benchmark_http import run_http_benchmark, run_local_http_benchmark
+
+        try:
+            bench = run_http_benchmark if args.http_fixture else run_local_http_benchmark
+            report = bench(args.runs, wanted)
+        except ValueError as exc:
+            parser.error(str(exc))
+        report["machine"] = _machine()
+        if args.http_local:
+            report["settings"] = _settings()
+        report["fixture_process_rss_mb"] = {"current": _current_rss_mb(), "peak": _peak_rss_mb()}
+        print(f"HTTP listener ready in {report['http_ready_ms']:.1f} ms (not a cold application launch).")
+        for case, data in report["cases"].items():
+            summary = data["summary"]
+            print(f"{case}: {summary['verified']}/{summary['runs']} verified")
+            for name, clocks in summary["clocks_ms"].items():
+                print(f"  {name:<27} {clocks['p50']:.2f} / {clocks['p95']:.2f} ms ({clocks['samples']} samples)")
+        if args.out:
+            args.out.write_text(json.dumps(report, indent=2))
+        return int(any(data["summary"]["verified"] != args.runs - 1 for data in report["cases"].values()))
+
+    goals = json.loads(args.goals.read_text())
     if wanted:
         goals = [g for g in goals if g["id"] in wanted]
     if not goals:

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from src.runtime_policy import enforce_skill_policy
+
 GoalMatcher = Callable[[str], Optional[tuple[str, dict]]]
 
 
@@ -41,6 +43,7 @@ class Skill:
         return "\n".join(lines)
 
     def execute(self, intent_name: str, params: dict) -> str:
+        enforce_skill_policy(self.name, intent_name)
         intent = self.intents.get(intent_name)
         if intent is None:
             raise ValueError(f"Skill '{self.name}' has no intent '{intent_name}'")

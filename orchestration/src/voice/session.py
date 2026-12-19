@@ -51,12 +51,14 @@ class VoiceSession:
         activation_source: str = "push_to_talk",
         ttl_seconds: float = DEFAULT_SESSION_TTL_SECONDS,
         text_only: bool = False,
+        client_handles_tts: bool = False,
     ):
         self.session_id = session_id
         self._handles = handles
         self.activation_source = activation_source
         self.ttl_seconds = ttl_seconds
         self.text_only = text_only
+        self.client_handles_tts = client_handles_tts
 
         self.events = VoiceEventLog()
         self.output_audio = VoicePCMQueue()
@@ -64,6 +66,8 @@ class VoiceSession:
         self.state = VoiceSessionState.LISTENING
         self._next_input_sequence = 0
         self._lock = threading.RLock()
+        self._upload_lock = threading.Lock()
+        self._cancel_event = threading.Event()
         self._last_activity = time.monotonic()
         self._worker: Optional[threading.Thread] = None
         self._reply_event: Optional[threading.Event] = None
@@ -86,16 +90,11 @@ class VoiceSession:
     def is_expired(self, now: Optional[float] = None) -> bool:
         now = time.monotonic() if now is None else now
         with self._lock:
-            if self.state in (
-                VoiceSessionState.DONE,
-                VoiceSessionState.CANCELLED,
-                VoiceSessionState.ERROR,
-            ):
-                return (now - self._last_activity) > self.ttl_seconds
             return (now - self._last_activity) > self.ttl_seconds
 
     def _on_partial_transcript(self, text: str, revision: int) -> None:
-        self.events.emit("transcript.partial", text=text, revision=revision)
+        if not self._cancel_event.is_set():
+            self.events.emit("transcript.partial", text=text, revision=revision)
 
     def push_audio(self, sequence: int, pcm_bytes: bytes, is_final: bool) -> dict:
         if self.text_only:
@@ -103,6 +102,10 @@ class VoiceSession:
         if len(pcm_bytes) > MAX_AUDIO_CHUNK_BYTES:
             raise VoiceBodyTooLargeError(MAX_AUDIO_CHUNK_BYTES)
 
+        with self._upload_lock:
+            return self._push_audio(sequence, pcm_bytes, is_final)
+
+    def _push_audio(self, sequence: int, pcm_bytes: bytes, is_final: bool) -> dict:
         with self._lock:
             self.touch()
             if self.state != VoiceSessionState.LISTENING:
@@ -117,7 +120,8 @@ class VoiceSession:
             self._next_input_sequence = expected + 1
 
         try:
-            self._stt_session.add_audio(pcm_bytes, is_final=False)
+            if pcm_bytes:
+                self._stt_session.add_audio(pcm_bytes, is_final=False)
         except (STTError, STTCancelledError) as exc:
             with self._lock:
                 self._fail_locked(getattr(exc, "code", "voice.stt_error"))
@@ -135,10 +139,13 @@ class VoiceSession:
             self.touch()
             if self.state != VoiceSessionState.LISTENING:
                 raise VoiceInvalidStateError(self.state.value, "finalize")
-        self._finalize_locked_entry()
+        with self._upload_lock:
+            self._finalize_locked_entry()
 
     def _finalize_locked_entry(self) -> None:
         with self._lock:
+            if self.state != VoiceSessionState.LISTENING:
+                return
             self.state = VoiceSessionState.FINALIZING
 
         try:
@@ -148,13 +155,7 @@ class VoiceSession:
                 self._fail_locked(getattr(exc, "code", "voice.stt_error"))
             return
 
-        self.events.emit(
-            "transcript.final",
-            text=transcript.text,
-            duration_seconds=transcript.duration_seconds,
-        )
-
-        self._start_processing(transcript.text)
+        self._start_processing(transcript.text, transcript.duration_seconds)
 
     def finalize_with_transcript(self, text: str) -> None:
         with self._lock:
@@ -167,17 +168,18 @@ class VoiceSession:
                 self._stt_session.cancel("bypassed")
             except Exception:
                 pass
-        self.events.emit("transcript.final", text=text, duration_seconds=0.0)
-        self._start_processing(text)
+        self._start_processing(text, 0.0)
 
-    def _start_processing(self, text: str) -> None:
-        if not text.strip():
-            with self._lock:
-                self.state = VoiceSessionState.DONE
-            self.events.emit("voice.no_speech")
-            return
-
+    def _start_processing(self, text: str, duration_seconds: float) -> None:
         with self._lock:
+            if self.state != VoiceSessionState.FINALIZING:
+                return
+            self.events.emit("transcript.final", text=text, duration_seconds=duration_seconds)
+            if not text.strip():
+                self.events.emit("voice.no_speech")
+                self.output_audio.close()
+                self.state = VoiceSessionState.DONE
+                return
             self.state = VoiceSessionState.PROCESSING
         self._worker = threading.Thread(
             target=self._run_pipeline_and_speak,
@@ -208,29 +210,28 @@ class VoiceSession:
                     on_step=on_step,
                     on_message=on_message,
                     ask_user=ask_user,
+                    cancel_event=self._cancel_event,
                 )
-        except Exception as exc:
-            LOGGER.exception("voice: pipeline failed for session %s", self.session_id)
+        except Exception:
+            LOGGER.exception("voice: pipeline failed")
             with self._lock:
                 self._fail_locked("voice.pipeline_failed")
-            self.events.emit("error", code="voice.pipeline_failed", message=str(exc))
-            return
-
-        if self._is_terminal():
             return
 
         message = (result or {}).get("message", "") or ""
-        self.events.emit(
-            "assistant.text",
-            text=message,
-            elapsed_seconds=round(time.monotonic() - start, 3),
-        )
-
-        if not message.strip():
-            with self._lock:
+        with self._lock:
+            if self._is_terminal():
+                return
+            self.events.emit(
+                "assistant.text",
+                text=message,
+                status=(result or {}).get("status", "ok"),
+                elapsed_seconds=round(time.monotonic() - start, 3),
+            )
+            if self.client_handles_tts or not message.strip():
                 self.state = VoiceSessionState.DONE
-            self.output_audio.close()
-            return
+                self.output_audio.close()
+                return
 
         self._speak(message, goal=command)
 
@@ -243,10 +244,11 @@ class VoiceSession:
             self._pending_reply = ""
 
         self.events.emit("question", text=question)
-        try:
-            self._speak(question, final_turn=False)
-        except TTSError:
-            LOGGER.warning("voice: failed to speak question for session %s", self.session_id)
+        if not self.client_handles_tts:
+            try:
+                self._speak(question, final_turn=False)
+            except TTSError:
+                LOGGER.warning("voice: failed to speak question")
 
         assert self._reply_event is not None
         self._reply_event.wait(timeout=REPLY_WAIT_TIMEOUT_SECONDS)
@@ -306,32 +308,35 @@ class VoiceSession:
                             if close_fn is not None:
                                 close_fn()
                             if not self._is_terminal():
-                                self.events.emit("error", code="voice.audio_backpressure", message="client stopped consuming audio")
                                 with self._lock:
                                     self._fail_locked("voice.audio_backpressure")
                             return
         except TTSError as exc:
-            LOGGER.warning("voice: TTS failed for session %s: %s", self.session_id, exc)
-            self.events.emit("error", code=getattr(exc, "code", "voice.tts_error"), message=str(exc))
+            LOGGER.warning("voice: TTS failed: %s", exc)
             with self._lock:
                 self._fail_locked(getattr(exc, "code", "voice.tts_error"))
             return
 
         with self._lock:
             if self._is_terminal():
-                pass
+                return
             elif final_turn:
                 self.state = VoiceSessionState.DONE
+                self.output_audio.close()
+                self.events.emit("speaking.done")
             else:
                 self.state = previous_state
-
-        if final_turn:
-            self.output_audio.close()
-            self.events.emit("speaking.done")
 
     def poll_events(self, after: int = 0):
         self.touch()
         return self.events.poll(after)
+
+    def poll_update(self, after: int, wait_seconds: float):
+        self.touch()
+        if wait_seconds and not self.is_terminal:
+            self.events.wait(after, wait_seconds)
+        with self._lock:
+            return self.state.value, *self.events.poll(after)
 
     def pull_audio(self, after: int = 0, limit: int = 5):
         self.touch()
@@ -344,10 +349,17 @@ class VoiceSession:
             VoiceSessionState.ERROR,
         )
 
+    @property
+    def is_terminal(self) -> bool:
+        with self._lock:
+            return self._is_terminal()
+
     def _fail_locked(self, code: str) -> None:
         if self._is_terminal():
             return
         self.state = VoiceSessionState.ERROR
+        self._cancel_event.set()
+        self.events.emit("error", code=code)
         self.output_audio.cancel()
         try:
             self._stt_session.cancel(code)
@@ -362,11 +374,13 @@ class VoiceSession:
             if self._is_terminal():
                 return
             self.state = VoiceSessionState.CANCELLED
+            self._cancel_event.set()
+            self.events.emit("cancelled", reason=reason)
             reply_event = self._reply_event
-        self.events.emit("cancelled", reason=reason)
         self.output_audio.cancel()
         try:
-            self._handles.tts_adapter.cancel()
+            if self._handles.tts_adapter is not None:
+                self._handles.tts_adapter.cancel()
         except Exception:
             pass
         try:
@@ -377,11 +391,13 @@ class VoiceSession:
             reply_event.set()
 
     def close(self) -> None:
-        self.cancel("session_closed") if not self._is_terminal() else None
-        try:
-            self._stt_session.close()
-        except Exception:
-            pass
+        self.cancel("session_closed")
+        if self._stt_session is not None:
+            with self._upload_lock:
+                try:
+                    self._handles.stt_engine.release_session(f"voice-{self.session_id}")
+                except Exception:
+                    LOGGER.exception("voice: local recognizer cleanup failed")
 
 
 def new_session_id() -> str:

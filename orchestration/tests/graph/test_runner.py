@@ -98,6 +98,13 @@ def test_failed_macro_replay_falls_through_to_the_graph(monkeypatch):
     assert len(h.macro_replays) == 1 and len(h.graph.invocations) == 1
 
 
+def test_compound_instant_like_goal_reaches_the_graph(monkeypatch):
+    h = _Harness(monkeypatch)
+    goal = "Open Calculator and add 2 plus 2"
+    assert h.run(goal)["turns"] == 3
+    assert h.graph.invocations[0][0]["goal"] == goal
+
+
 def test_graph_gets_the_initial_state_and_recursion_limit(monkeypatch):
     h = _Harness(monkeypatch)
     h.run("open the portal")
