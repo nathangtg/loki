@@ -6,7 +6,7 @@ from typing import Any, Callable
 from src.graph import telemetry
 from src.graph.builder import build_loki_graph
 from src.graph.config import LokiState
-from src.graph.goal_patterns import is_first_safari_page_result, is_ordinal_search_selection
+from src.graph.goal_patterns import is_ordinal_search_selection, safari_result_position
 from src.graph.instant import match_instant_command
 from src.graph.nodes.act import act_node, check_safety_gate
 from src.knowledge.app_knowledge import AppKnowledge
@@ -21,7 +21,7 @@ from src.knowledge.playbook import (
 from src.knowledge.site_knowledge import SiteKnowledge
 from src.memory import SessionMemory
 from src.runtime_policy import OFFLINE_BLOCKED, strict_offline
-from src.tools.utils.safari_results import SafariResultError, select_first_safari_result
+from src.tools.utils.safari_results import SafariResultError, select_safari_result
 
 LOGGER = logging.getLogger(__name__)
 
@@ -53,7 +53,8 @@ def _run(
         return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
 
     offline = strict_offline()
-    if is_first_safari_page_result(goal):
+    position = safari_result_position(goal)
+    if position is not None:
         if offline:
             return {"status": "error", "message": OFFLINE_BLOCKED, "turns": 0}
 
@@ -65,7 +66,7 @@ def _run(
 
         with telemetry.stage("safari_result_selection"):
             try:
-                message = select_first_safari_result(authorize=authorize, cancelled=cancelled)
+                message = select_safari_result(position, authorize=authorize, cancelled=cancelled)
             except SafariResultError as exc:
                 if cancelled():
                     return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
@@ -78,7 +79,7 @@ def _run(
         return {
             "status": "error",
             "message": (
-                "I can't reliably identify the first item in that search list. "
+                "I can't reliably identify the requested item in that search list. "
                 "I didn't click anything or open a tab. If it's a link on the page, tell me its exact title."
             ),
             "turns": 0,

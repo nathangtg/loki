@@ -49,7 +49,7 @@ def _url_parts(url: str) -> tuple[str, int, str, str] | None:
     return None
 
 
-def _walk(root: Any, *, limit: int, stop_role: str = "") -> Iterator[tuple[Any, str]]:
+def _walk(root: Any, *, limit: int, stop_roles: tuple[str, ...] = ()) -> Iterator[tuple[Any, str]]:
     stack = [(root, 0)]
     for _ in range(limit):
         if not stack:
@@ -59,7 +59,7 @@ def _walk(root: Any, *, limit: int, stop_role: str = "") -> Iterator[tuple[Any, 
         if role in _EXCLUDED_ROLES:
             continue
         yield node, role
-        if depth < 24 and role != stop_role:
+        if depth < 24 and role not in stop_roles:
             children = ax_attr(node, "AXChildren") or ()
             stack.extend((child, depth + 1) for child in reversed(children))
 
@@ -86,7 +86,7 @@ def _focused_page() -> _Page | None:
     return None
 
 
-def _first_regular_result(page: _Page) -> _Result | None:
+def _regular_result_at(page: _Page, position: int) -> _Result | None:
     source = _url_parts(page.url)
     if not source or source[0] not in _GOOGLE_HOSTS or source[1:3] != (443, "/search"):
         return None
@@ -96,19 +96,26 @@ def _first_regular_result(page: _Page) -> _Result | None:
                       if (ax_attr(node, "AXDOMIdentifier") or ax_attr(node, "AXIdentifier")) == "rso"), None)
     if container is None:
         return None
-    for node, role in _walk(container, limit=240, stop_role="AXLink"):
+    number = 0
+    # Treat either link/heading nesting as a single result; don't visit its children again.
+    for node, role in _walk(container, limit=240, stop_roles=("AXLink", "AXHeading")):
         if role == "AXLink":
             link = node
             heading = next((x for x, r in _walk(link, limit=25) if r == "AXHeading"), None)
         elif role == "AXHeading":
             heading = node
             links = [x for x, r in _walk(heading, limit=25) if r == "AXLink"]
-            if len(links) != 1:
+            if not links:
                 continue
+            if len(links) > 1:
+                return None
             link = links[0]
         else:
             continue
         if heading is None:
+            continue
+        number += 1
+        if number != position:
             continue
         title = next((str(text).strip() for item in (heading, link)
                       for key in ("AXTitle", "AXDescription", "AXValue")
@@ -116,7 +123,7 @@ def _first_regular_result(page: _Page) -> _Result | None:
         url = _url(link)
         dest = _url_parts(url)
         enabled = ax_attr(link, "AXEnabled")
-        # Never skip a recognized first result to click the next one if this target is not usable.
+        # An unusable target doesn't shift the requested position to another result.
         if not title or not dest or dest[0] in _GOOGLE_HOSTS or (enabled is not None and not enabled):
             return None
         return _Result(link, heading, " ".join(title.split())[:120], url)
@@ -162,7 +169,8 @@ def _wait_for_destination(page: _Page, result: _Result, cancelled: Callable[[], 
     return False
 
 
-def select_first_safari_result(
+def select_safari_result(
+    position: int,
     *,
     authorize: Callable[[str], str | None],
     cancelled: Callable[[], bool],
@@ -171,9 +179,9 @@ def select_first_safari_result(
     if page is None:
         raise SafariResultError("Keep Safari in front with Google results open and use the voice shortcut. "
                                 "LOKI needs Accessibility permission. Nothing was clicked.")
-    result = _first_regular_result(page)
+    result = _regular_result_at(page, position)
     if result is None or not _is_visible(page, result):
-        raise SafariResultError("I couldn't identify a visible first regular result on this Safari page. Nothing was clicked.")
+        raise SafariResultError(f"I couldn't identify visible result {position} on this Safari page. Nothing was clicked.")
     if cancelled():
         raise SafariResultError(_CANCELLED)
     blocked = authorize(result.title)
@@ -181,10 +189,10 @@ def select_first_safari_result(
         raise SafariResultError(blocked)
 
     current = _focused_page()
-    if current is None or current != page or _first_regular_result(current) != result or not _is_visible(current, result):
+    if current is None or current != page or _regular_result_at(current, position) != result or not _is_visible(current, result):
         raise SafariResultError("The results or focused window changed before I could click. Nothing was clicked.")
     if cancelled():
         raise SafariResultError(_CANCELLED)
     if not _press(result.link) or not _wait_for_destination(page, result, cancelled):
         raise SafariResultError("I couldn't verify that Safari opened the selected result. I didn't try another click.")
-    return f"Opened the first result: {result.title}."
+    return f"Opened result {position}: {result.title}."
