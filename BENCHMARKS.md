@@ -1,0 +1,233 @@
+# Benchmark Results
+
+Measured results for LOKI's memory and latency work. Each entry records the machine, the commit, the exact
+procedure and the numbers, so a run can be repeated and compared. Estimates and targets are not listed
+here; only numbers that were measured.
+
+The target for 8 GB Macs is a combined peak `phys_footprint` (the "Memory" column in Activity Monitor) of
+**≤ 4.5 GB** for the orchestration server and LokiOrb together. Acceptance requires a real 8 GB Mac; the
+results below come from a 16 GB Mac with the 8 GB profile forced.
+
+## 2026-12-19: 8 GB memory profile
+
+| | |
+| :-- | :-- |
+| Machine | Mac16,12, Apple M4, 16 GB RAM, macOS 27.3 |
+| Base commit | `86a7738` plus the uncommitted `feat/8gb-memory-profile` changes |
+| LLM | Gemma 4 E2B `Q4_K_M` GGUF (3.1 GB), llama.cpp via llama-cpp-python 0.3.33, `n_ctx=4096`, KV `q8_0` |
+| Metric | `phys_footprint` from `proc_pid_rusage(RUSAGE_INFO_V4)` (`src/runtime_memory.py`), cross-checked against `footprint -p` and `vmmap -summary` |
+
+### LLM process: llama-cpp prompt cache and mlock
+
+Process footprint after loading the model, then after each of 10 short `call_llm` calls that rotate
+between five system prompts (`num_predict=24`).
+
+| Setting | After load | After 10 calls | Growth per call | Median call |
+| :-- | --: | --: | --: | --: |
+| Old defaults: `LOKI_MLOCK=1`, `LOKI_PROMPT_CACHE_MB=512` | 316 MB | **2,752 MB** | ~250 MB | 0.58 s |
+| 8 GB profile: mlock off, prompt cache off, `n_batch=256` | 272 MB | **313 MB** | ~4 MB | 0.58 s |
+
+- The growth comes from llama-cpp-python's `LlamaRAMCache`. After every completion, `save_state()` copies
+  the logits buffer (up to 512 rows × 262,144 vocabulary × 4 bytes ≈ 512 MiB), and the cache keeps those
+  copies outside its 512 MB cap. Turning the cache off gave no measurable latency cost on this workload.
+- The GGUF itself shows up as 2.9 GB of resident **mapped file** in `vmmap`, which `phys_footprint` does
+  not count. Without mlock those pages can be evicted, so on an 8 GB Mac also check swap and page-ins
+  (`memory_budget.py` reports both).
+
+### Dense embeddings: EmbeddingGemma-300M
+
+Footprint added by loading each backend in the same process, and agreement between them on 56 UI labels
+and 8 queries, after the 256-dimension MRL truncation the ranker uses.
+
+| Backend | Load time | Footprint added | Cosine vs sentence-transformers (min / mean) | Top-10 overlap |
+| :-- | --: | --: | :-- | --: |
+| sentence-transformers (torch, fp32) | 1.73 s | **+1,511 MB** | reference | reference |
+| llama.cpp GGUF, `embeddinggemma-300M-Q8_0` (`make embeddings-gguf`) | 0.34 s | **+335 MB** | 0.9999 / 0.9999 | 0.99 |
+
+All 8 queries returned the same top result from both backends.
+
+### Kokoro TTS (MLX)
+
+Footprint of a process running only Kokoro after load, then after synthesising the same 70-character
+sentence three times.
+
+| Setting | After load | After synthesis | Peak |
+| :-- | --: | --: | --: |
+| Standard (MLX default cache) | 406 MB | 2,655–2,750 MB | 2,922 MB |
+| 8 GB profile (`mx.set_cache_limit(256 MB)`, cache cleared after each synthesis) | 404 MB | 1,018–1,121 MB | 2,104 MB |
+
+- The first synthesis loads Kokoro's text-to-phonemes pipeline (misaki → spaCy), which adds about
+  330 MB. That pipeline imports torch and transformers without using them; they account for ~146 MB of
+  it (see the torch entry below). An earlier draft of this file attributed the whole increase to torch,
+  which was wrong.
+- MLX's peak memory during one synthesis depends on segment length: 1,317 MB for the 70-character
+  sentence in one segment, 912 MB for the same text as two shorter sentences.
+
+### Not yet measured
+
+- Moonshine STT, the Python baseline, and LokiOrb.
+- The combined peak of both processes during a real session (`memory_budget.py`).
+- Any run on a real 8 GB Mac.
+- The MLX LLM backend (no MLX model is provisioned).
+
+### How to reproduce
+
+From `orchestration/`, with the model at `../models/gemma-4-E2B-it-Q4_K_M.gguf`.
+
+LLM footprint (run once with the old settings and once with the 8 GB profile):
+
+```bash
+export LOKI_MODEL_PATH=$PWD/../models/gemma-4-E2B-it-Q4_K_M.gguf
+cat > /tmp/llm_footprint.py <<'EOF'
+import time
+from src.inference import llm
+from src.runtime_memory import phys_footprint
+llm.call_llm("You are a test.", "hi", num_predict=1)
+print("after load", phys_footprint() >> 20, "MB")
+systems = ["You plan desktop tasks as JSON.", "You route goals to skills.", "You reflect on progress.",
+           "You choose the next UI action.", "You answer briefly."]
+for i in range(10):
+    t = time.perf_counter()
+    llm.call_llm(systems[i % 5] * 20, f"Goal {i}: open calculator and compute {i}+{i}.", num_predict=24)
+    print(i, f"{time.perf_counter() - t:.2f}s", phys_footprint() >> 20, "MB")
+EOF
+LOKI_MEMORY_PROFILE=standard LOKI_MLOCK=1 LOKI_PROMPT_CACHE_MB=512 PYTHONPATH=. .venv/bin/python /tmp/llm_footprint.py
+env -u LOKI_MLOCK -u LOKI_PROMPT_CACHE_MB LOKI_MEMORY_PROFILE=8gb PYTHONPATH=. .venv/bin/python /tmp/llm_footprint.py
+```
+
+Kokoro footprint (set `LOKI_MEMORY_PROFILE=standard` or `8gb`):
+
+```bash
+LOKI_MEMORY_PROFILE=8gb .venv/bin/python -c "
+from src.audio.tts.adapter import KokoroStreamingAdapter
+from src.runtime_memory import phys_footprint, lifetime_max_phys_footprint
+a = KokoroStreamingAdapter(); a.load(); print('loaded', phys_footprint() >> 20)
+for i in range(3):
+    sum(1 for _ in a.synthesize('Your calendar is clear this afternoon, and you have two unread emails.', f's{i}'))
+    print('synth', i, phys_footprint() >> 20)
+print('peak', lifetime_max_phys_footprint() >> 20)"
+```
+
+Embedding parity needs both `make embeddings-gguf` and the gated `google/embeddinggemma-300m` in the
+Hugging Face cache. Encode the same labels and queries with `embeddings._LlamaCppEmbeddingBackend` and
+`SentenceTransformer("google/embeddinggemma-300m")` (`encode_query` / `encode_document`), apply
+`embeddings._apply_mrl`, then compare cosine similarity and top-10 rankings.
+
+Combined footprint of a running server and LokiOrb:
+
+```bash
+uv run --frozen python scripts/benchmarks/memory_budget.py --watch 120 --out /tmp/mem.json
+uv run --frozen python scripts/benchmarks/memory_budget.py --drive --voice-wav command.wav --out /tmp/mem.json
+```
+
+## 2026-12-19: Accessibility tree walk (gate for a Swift rewrite)
+
+Same machine and commit as above. The question: should `ax_locator.build_locator_tree` (run on every
+observe and on locator-cache misses in act) move to native Swift? The rule set beforehand: rewrite only
+if observe p95 stays above 300 ms after in-place fixes **and** more than 40% of the walk time is spent in
+Python rather than waiting on the target app.
+
+Apps that were already running were walked read-only. Python times are the median of 6 warm runs; Swift
+times are the median of 6 warm runs after one warm-up.
+
+| App | Nodes | Python today | Python share | Python, AXValue fix only | Native Swift walk | Python (fixed) ÷ Swift |
+| :-- | --: | --: | --: | --: | --: | --: |
+| Finder | 26 | 25–27 ms | 48% | 16.3 ms | 9.5 ms | 1.7× |
+| Safari | 97 | 89–104 ms | 53% | 67.5 ms | 36.8 ms | 1.8× |
+| Microsoft Edge | 360 | 169–252 ms | 63% | 49.5 ms | 27.2 ms | 1.8× |
+
+- Most of today's Python time is one bug. `_parse_pos_val` and `_parse_size_val` in `ax_locator.py` try
+  `pos.x`, which always raises on an `AXValueRef`, then fall back to `str()` plus a regex. That costs
+  ~108 µs per value, so ~217 µs per node. `AXValueGetValue(value, kAXValueCGPointType, None)` takes
+  ~0.6 µs.
+- With that fixed, the whole observe step for these apps is 16–68 ms. The remaining Python-vs-Swift gap
+  is 7–31 ms per walk. That is under 5% of one LLM call (0.4–0.7 s for short prompts in the table above).
+- Checking a cached element before acting (`verify_ax_node_fresh`, one AX round trip) takes 0.31–0.38 ms.
+- **Gate result:** observe stays far below 300 ms once the parsing fix is in, so a Swift rewrite is
+  **not justified** for these apps. These trees are small. A content-heavy web page can have thousands
+  of nodes, so re-run the gate on one before closing the question. At ~137 µs per node for Edge after the
+  fix, 3,000 nodes would take ~0.4 s, so the planned node budget for observe matters more than the language.
+
+### How to reproduce
+
+- **Python:** wrap `AXUIElementCopyMultipleAttributeValues` in `ax_locator._AS_CACHE` with a timer. Run
+  `build_locator_tree(pid)` once to warm up, then 6 more times per app. The Python share is total time
+  minus time inside that call.
+- **Fix:** for the "AXValue fix" column, swap in `_parse_pos_val`/`_parse_size_val` versions that call
+  `AXValueGetValue`.
+- **Swift baseline:** a standalone `swiftc -O` program that walks the same 12 attributes to depth 22,
+  prunes unfocused menus, and decodes position and size with `AXValueGetValue`.
+
+## 2026-12-19: MLX constrained decoding (gate for a Rust or Go rewrite)
+
+Same machine and commit as above. `src/inference/mlx_grammar.py` computes an allowed-token mask on every
+generated token when the MLX backend uses a grammar (the llama.cpp backend does this in C++ instead). This
+was the one CPU-bound pure-Python hot path found in the audit, so it was the only plausible Rust target.
+
+The test replays the reason-step output `{"action":"click","target":"[07]"}` (9 tokens after the forced
+prefix) through `SchemaConstraintState.allowed_mask`. It uses the 262,144-token Gemma tokenizer from the
+local `google/embeddinggemma-300m` cache and the action grammar constrained to 25 element indices.
+
+| Implementation | Constrained overhead for one action | Slowest token |
+| :-- | --: | --: |
+| Current: Python loop over all 262,144 token strings per token | **964 ms** | 262 ms |
+| Prototype: token-string → id index, look up only prefixes of the expected literal or enum value | **0.5 ms** | 0.22 ms |
+
+- Both produced identical masks for all 10 steps.
+- The one-off vocabulary table build (`_build_vocab_table`) takes 0.4 s.
+- **Gate result:** an algorithm change in Python removes ~99.95% of the cost, so a Rust or Go rewrite has
+  nothing left to win here.
+
+### How to reproduce
+
+Load the tokenizer with `AutoTokenizer.from_pretrained("google/embeddinggemma-300m")` (offline), build
+`mlx_grammar._build_vocab_table`, and create the grammar with
+`grammars._constrain_index_grammar(grammars.ACTION_GRAMMAR, ("[00]", …, "[24]"))`. Then time
+`SchemaConstraintState(grammar, initial_prefix='{"action":"').allowed_mask(text, vocab)` for each decoded
+prefix of the target action.
+
+## 2026-12-19: torch in the Kokoro voice path (port or remove?)
+
+Same machine and commit as above. Question: is it worth porting the part of the voice pipeline that pulls
+in torch?
+
+Where torch comes from (import traces):
+- `thinc/compat.py` runs `try: import torch` only to check whether torch is available. spaCy's small
+  English model (`en_core_web_sm`) runs on thinc's NumPy ops and never calls torch.
+- `spacy-curated-transformers` is installed only because `misaki[en]` lists it in its `en` extra. spaCy
+  loads it as a plugin and it imports `transformers`. Nothing in LOKI uses its transformer models
+  (Kokoro's pipeline runs misaki with `trf=False`).
+
+Text-to-phonemes step on its own (`misaki.en.G2P(trf=False)`), measured in a fresh process. "Absent"
+simulates an install without torch, transformers and the curated-transformers packages (imports fail and
+the plugin entry points are hidden):
+
+| | Footprint added | of which `import misaki` | of which spaCy model load | Time per sentence | Phonemes |
+| :-- | --: | --: | --: | --: | :-- |
+| torch installed | 333 MB | 193 MB | 139 MB | 1.1 ms | reference |
+| torch absent | 187 MB | 68 MB | 118 MB | 1.1 ms | identical |
+
+Full Kokoro with the 8 GB profile (70-character sentence, three syntheses):
+
+| | After synthesis | Peak | Synthesis works |
+| :-- | --: | --: | :-- |
+| torch installed | 980–1,050 MB | 2,093 MB | yes |
+| torch absent | 851–884 MB | 1,956 MB | yes |
+
+- Removing torch saves **~146 MB** of footprint and ~0.5 GB on disk (torch alone is 486 MB in
+  `site-packages`). Phonemes are identical. Kokoro's audio isn't bit-reproducible between runs even with
+  torch, so output was checked by successful synthesis and identical phonemes.
+- After that, the whole text-to-phonemes step costs 187 MB and 1.1 ms per sentence. Porting it to Swift,
+  Rust or Go would save at most that 187 MB, with phoneme-drift risk and a lexicon and POS-tagger rewrite.
+  Removing the unused packages captures the torch cost with no code changes.
+- Packages that require torch (from `uv.lock`): `sentence-transformers`, `llmlingua` (plus its
+  `accelerate`), and `misaki[en]` → `spacy-curated-transformers` → `curated-transformers`. `transformers`
+  itself stays, because `mlx-lm` and `mlx-audio` require it.
+
+### How to reproduce
+
+In a fresh process, install a `sys.meta_path` finder that raises `ModuleNotFoundError` for `torch`,
+`transformers`, `curated_transformers` and `spacy_curated_transformers`. Also wrap
+`importlib.metadata.entry_points` to drop entry points whose value starts with
+`spacy_curated_transformers`. Then construct `misaki.en.G2P(trf=False, british=False, fallback=None)` (or
+`KokoroStreamingAdapter`) and read `src.runtime_memory.phys_footprint()` before and after.

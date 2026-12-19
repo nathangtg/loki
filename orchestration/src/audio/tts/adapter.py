@@ -13,6 +13,7 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from src.audio.tts.artifacts import KokoroRuntime, load_kokoro_runtime
+from src.runtime_memory import release_mlx_cache
 from src.audio.tts.exceptions import (
     TTSCancelledError,
     TTSError,
@@ -219,6 +220,7 @@ class KokoroStreamingAdapter:
             raise TTSSynthesisError() from None
         finally:
             self._finish(state)
+            release_mlx_cache()
 
     def _assert_active(self, state: _GenerationState) -> None:
         with self._state_lock:
