@@ -8,6 +8,7 @@
     const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
     ).matches;
+    const isCoarsePointer = window.matchMedia("(pointer: coarse)").matches;
     let uid = 0;
 
     const svg = (name, attrs = {}, text) => {
@@ -122,8 +123,17 @@
         const data = PROV[key];
         if (!panel || !data) return false;
         panel.replaceChildren();
+        const head = document.createElement("div");
+        head.className = "prov-head";
         const title = document.createElement("strong");
         title.textContent = data.title;
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "prov-close";
+        closeBtn.textContent = "\u00D7";
+        closeBtn.setAttribute("aria-label", "Close source details");
+        closeBtn.addEventListener("click", () => hide());
+        head.append(title, closeBtn);
         const list = document.createElement("dl");
         [
             ["Measured", data.when],
@@ -139,7 +149,7 @@
         const link = document.createElement("a");
         link.href = BENCH + data.hash;
         link.textContent = "Open this entry in BENCHMARKS.md";
-        panel.append(title, list, link);
+        panel.append(head, list, link);
         return true;
     };
 
@@ -225,6 +235,77 @@
         root.append(defs);
     };
 
+    const attachPlotHover = (fig, root, items) => {
+        if (!items.length) return;
+        let readout = fig.querySelector(":scope > .plot-readout");
+        if (!readout) {
+            readout = document.createElement("p");
+            readout.className = "plot-readout";
+            readout.setAttribute("aria-live", "polite");
+            const unitEl = fig.querySelector(":scope > p.small.unit");
+            if (unitEl) unitEl.after(readout);
+            else root.after(readout);
+        }
+        const defaultText =
+            fig.dataset.readoutHint ||
+            (isCoarsePointer
+                ? "Tap any mark to inspect exact values."
+                : "Hover or focus any mark to inspect exact values.");
+        let pinnedItem = null;
+        const reset = () => {
+            pinnedItem = null;
+            root.classList.remove("has-hover");
+            items.forEach(({ el }) => el.classList.remove("is-hovered"));
+            readout.dataset.active = "false";
+            readout.textContent = defaultText;
+        };
+        const activate = (item) => {
+            root.classList.add("has-hover");
+            items.forEach(({ el }) =>
+                el.classList.toggle("is-hovered", el === item.el),
+            );
+            readout.dataset.active = "true";
+            readout.replaceChildren();
+            const label = document.createElement("strong");
+            label.textContent = item.label;
+            readout.append(label, ` — ${item.detail}`);
+        };
+        items.forEach((item) => {
+            item.el.classList.add("interactive-item");
+            item.el.setAttribute("tabindex", "0");
+            item.el.setAttribute("role", "img");
+            item.el.setAttribute(
+                "aria-label",
+                `${item.label}: ${item.detail}`,
+            );
+            item.el.addEventListener("mouseenter", () => {
+                if (!pinnedItem) activate(item);
+            });
+            item.el.addEventListener("focus", () => {
+                if (!pinnedItem) activate(item);
+            });
+            item.el.addEventListener("mouseleave", () => {
+                if (!pinnedItem) reset();
+            });
+            item.el.addEventListener("blur", () => {
+                if (!pinnedItem) reset();
+            });
+            item.el.addEventListener("click", (event) => {
+                event.stopPropagation();
+                if (pinnedItem === item) {
+                    reset();
+                } else {
+                    pinnedItem = item;
+                    activate(item);
+                }
+            });
+        });
+        root.addEventListener("click", () => {
+            if (pinnedItem) reset();
+        });
+        reset();
+    };
+
     const columns = (fig) => {
         const max = num(fig.dataset.max);
         const rows = [...fig.querySelectorAll("tbody tr")];
@@ -240,8 +321,10 @@
         const root = svg("svg", {
             viewBox: `0 0 ${W} ${H}`,
             class: "plot plot-columns",
-            "aria-hidden": "true",
-            focusable: "false",
+            role: "group",
+            "aria-label": cellText(
+                fig.querySelector("caption") || fig.querySelector("figcaption"),
+            ),
         });
         hatch(root, id);
 
@@ -263,6 +346,16 @@
                 ),
             );
         });
+
+        const midOf = (row) => {
+            const cell = row.querySelector("td");
+            if (cell.dataset.lo !== undefined) {
+                return (num(cell.dataset.lo) + num(cell.dataset.hi)) / 2;
+            }
+            return num(cell.dataset.v);
+        };
+        const oldVal = rows[0] ? midOf(rows[0]) : null;
+        const hoverItems = [];
 
         const slot = (right - left) / rows.length;
         rows.forEach((row, i) => {
@@ -337,9 +430,24 @@
                 ),
             );
             root.append(group);
+
+            const label = cellText(row.querySelector("th"));
+            const curVal = midOf(row);
+            let detail = `${cellText(cell)} MB`;
+            if (kind === "new" && oldVal && oldVal > curVal) {
+                const pct = Math.round(((oldVal - curVal) / oldVal) * 100);
+                const diff = Math.round(oldVal - curVal).toLocaleString(
+                    "en-US",
+                );
+                detail += ` (−${diff} MB, −${pct}% vs. earlier setting)`;
+            } else if (kind === "old") {
+                detail += " (baseline setting)";
+            }
+            hoverItems.push({ el: group, label, detail });
         });
 
         fig.querySelector("figcaption").after(root);
+        attachPlotHover(fig, root, hoverItems);
         return root;
     };
 
@@ -364,8 +472,20 @@
         const x0 = 10,
             x1 = w - 14,
             rowH = 46,
-            legendH = 30,
             axisH = 30;
+        const legendItems = [];
+        let lx = x0;
+        let ly = 10;
+        heads.forEach((name, i) => {
+            const itemW = 28 + name.length * 6.5;
+            if (lx > x0 && lx + itemW > x1) {
+                lx = x0;
+                ly += 20;
+            }
+            legendItems.push({ name, i, x: lx, y: ly });
+            lx += itemW;
+        });
+        const legendH = ly + 20;
         const H = legendH + rows.length * rowH + axisH;
         const px = (v) =>
             x0 +
@@ -376,22 +496,22 @@
         const root = svg("svg", {
             viewBox: `0 0 ${w} ${H}`,
             class: "plot plot-dots",
-            "aria-hidden": "true",
-            focusable: "false",
+            role: "group",
+            "aria-label": cellText(
+                fig.querySelector("caption") || fig.querySelector("figcaption"),
+            ),
         });
 
-        let lx = x0;
-        heads.forEach((name, i) => {
+        legendItems.forEach(({ name, i, x, y }) => {
             root.append(
                 svg("circle", {
                     class: `dot ${marks[i]}`,
-                    cx: lx + 5,
-                    cy: 10,
+                    cx: x + 5,
+                    cy: y,
                     r: 5,
                 }),
             );
-            root.append(svg("text", { x: lx + 16, y: 14 }, name));
-            lx += 28 + name.length * 6.4;
+            root.append(svg("text", { x: x + 16, y: y + 4 }, name));
         });
 
         ticks(fig, max).forEach((t) => {
@@ -417,11 +537,22 @@
             }),
         );
 
+        const hoverItems = [];
         rows.forEach((row, r) => {
             const top = legendH + r * rowH;
             const cells = [...row.querySelectorAll("td")];
             const values = cells.map((c) => num(c.dataset.v));
-            root.append(
+            const group = svg("g", {});
+            group.append(
+                svg("rect", {
+                    x: x0 - 4,
+                    y: top + 2,
+                    width: x1 - x0 + 8,
+                    height: rowH - 4,
+                    fill: "transparent",
+                }),
+            );
+            group.append(
                 svg(
                     "text",
                     { class: "row-label", x: x0, y: top + 16 },
@@ -429,7 +560,7 @@
                 ),
             );
             if (!narrow)
-                root.append(
+                group.append(
                     svg(
                         "text",
                         {
@@ -442,7 +573,7 @@
                     ),
                 );
             const cy = top + 32;
-            root.append(
+            group.append(
                 svg("line", {
                     class: "span",
                     x1: px(Math.min(...values)),
@@ -453,7 +584,7 @@
                 }),
             );
             values.forEach((v, i) =>
-                root.append(
+                group.append(
                     svg("circle", {
                         class: `dot ${marks[i]}`,
                         cx: px(v),
@@ -463,6 +594,16 @@
                     }),
                 ),
             );
+            root.append(group);
+
+            const pairs = heads
+                .map((h, i) => `${h}: ${cellText(cells[i])}`)
+                .join(" · ");
+            hoverItems.push({
+                el: group,
+                label: cellText(row.querySelector("th")),
+                detail: pairs,
+            });
         });
 
         fig.querySelector("figcaption").after(root);
@@ -473,6 +614,7 @@
                 fig.dataset.unit + (log ? " (logarithmic scale)" : "");
             root.after(note);
         }
+        attachPlotHover(fig, root, hoverItems);
         fig.classList.toggle("narrow", narrow);
         return root;
     };
@@ -494,8 +636,10 @@
         const root = svg("svg", {
             viewBox: `0 0 ${w} ${H}`,
             class: "plot plot-bars",
-            "aria-hidden": "true",
-            focusable: "false",
+            role: "group",
+            "aria-label": cellText(
+                fig.querySelector("caption") || fig.querySelector("figcaption"),
+            ),
         });
         hatch(root, id);
 
@@ -512,28 +656,31 @@
             root.append(axisLabel(px(t), H - 10, t, ""));
         });
         if (ref !== null) {
+            const rx = px(ref);
             root.append(
                 svg("line", {
                     class: "ref",
-                    x1: px(ref),
-                    x2: px(ref),
+                    x1: rx,
+                    x2: rx,
                     y1: top - 12,
                     y2: H - axisH,
                 }),
             );
+            const nearRight = narrow || rx > w - 72;
             root.append(
                 svg(
                     "text",
                     {
                         class: "val",
-                        x: Math.min(px(ref), x1),
+                        x: nearRight ? Math.min(rx, w - 8) : Math.min(rx, x1),
                         y: top - 16,
-                        "text-anchor": narrow ? "end" : "middle",
+                        "text-anchor": nearRight ? "end" : "middle",
                     },
                     fig.dataset.refLabel || String(ref),
                 ),
             );
         }
+        const hoverItems = [];
         rows.forEach((row, r) => {
             const cell = row.querySelector("td");
             const v = num(cell.dataset.v);
@@ -541,6 +688,15 @@
             const group = svg("g", {
                 class: row.dataset.kind === "muted" ? "muted" : "",
             });
+            group.append(
+                svg("rect", {
+                    x: x0 - 4,
+                    y: y,
+                    width: w - x0,
+                    height: rowH - 4,
+                    fill: "transparent",
+                }),
+            );
             group.append(
                 svg(
                     "text",
@@ -570,8 +726,22 @@
                 ),
             );
             root.append(group);
+
+            let detail = cellText(cell);
+            if (ref !== null && row.dataset.kind !== "muted") {
+                const pct = Math.round((v / ref) * 100);
+                detail += ` MB (${pct}% of ${ref.toLocaleString("en-US")} MB budget)`;
+            } else if (ref !== null) {
+                detail += " MB (RSS includes mmap weights; not the budget metric)";
+            }
+            hoverItems.push({
+                el: group,
+                label: cellText(row.querySelector("th")),
+                detail,
+            });
         });
         fig.querySelector("figcaption").after(root);
+        attachPlotHover(fig, root, hoverItems);
         fig.classList.toggle("narrow", false);
         return root;
     };
@@ -595,7 +765,7 @@
 
     const render = (fig) => {
         fig.querySelectorAll(
-            ":scope > svg.plot, :scope > p.small.unit",
+            ":scope > svg.plot, :scope > p.small.unit, :scope > p.plot-readout",
         ).forEach((node) => node.remove());
         const root = RENDERERS[fig.dataset.plot](fig);
         fig.classList.add("rendered");
@@ -917,6 +1087,232 @@
             });
         });
     });
+
+    // Verdict ledger filter (index.html).
+    document.querySelectorAll("[data-verdict-filters]").forEach((bar) => {
+        const buttons = [...bar.querySelectorAll("[data-verdict-filter]")];
+        const table = bar
+            .closest("section")
+            ?.querySelector("table.ledger tbody");
+        const status = bar
+            .closest("section")
+            ?.querySelector("[data-ledger-status]");
+        if (!table || !buttons.length) return;
+        const rows = [...table.querySelectorAll("tr")];
+
+        const applyVerdict = (state) => {
+            let shown = 0;
+            rows.forEach((row) => {
+                const rowState =
+                    row.querySelector("td.v")?.dataset.state || "";
+                const visible = state === "all" || rowState === state;
+                row.hidden = !visible;
+                if (visible) shown += 1;
+            });
+            buttons.forEach((btn) =>
+                btn.setAttribute(
+                    "aria-pressed",
+                    String(btn.dataset.verdictFilter === state),
+                ),
+            );
+            if (status) {
+                status.textContent =
+                    state === "all"
+                        ? `Showing all ${rows.length} decisions.`
+                        : `Showing ${shown} of ${rows.length} decisions (${state}).`;
+            }
+        };
+
+        buttons.forEach((btn) =>
+            btn.addEventListener("click", () =>
+                applyVerdict(btn.dataset.verdictFilter || "all"),
+            ),
+        );
+    });
+
+    // Interactive Memory Savings Explorer (index.html).
+    const memExplorer = document.querySelector("[data-mem-explorer]");
+    if (memExplorer) {
+        const BUDGET = 4500;
+        const MAX_SCALE = 7500;
+        const COMPONENTS = [
+            { key: "llm", oldMb: 2752, newMb: 313, label: "LLM" },
+            { key: "embed", oldMb: 1511, newMb: 335, label: "Embeddings" },
+            { key: "kokoro", oldMb: 2703, newMb: 1070, label: "Kokoro TTS" },
+            { key: "torch", oldMb: 333, newMb: 187, label: "Phonemes (G2P)" },
+        ];
+        const oldTotal = COMPONENTS.reduce((s, c) => s + c.oldMb, 0);
+        const inputs = new Map(
+            COMPONENTS.map((c) => [
+                c.key,
+                memExplorer.querySelector(`[data-fix="${c.key}"]`),
+            ]),
+        );
+        const segs = new Map(
+            COMPONENTS.map((c) => [
+                c.key,
+                memExplorer.querySelector(`[data-seg="${c.key}"]`),
+            ]),
+        );
+        const legendVals = new Map(
+            COMPONENTS.map((c) => [
+                c.key,
+                memExplorer.querySelector(`[data-legend="${c.key}"]`),
+            ]),
+        );
+        const totalEl = memExplorer.querySelector("[data-mem-total]");
+        const savedEl = memExplorer.querySelector("[data-mem-saved]");
+        const statusEl = memExplorer.querySelector("[data-mem-status]");
+        const budgetMark = memExplorer.querySelector(".fix-budget-mark");
+        if (budgetMark) {
+            budgetMark.style.setProperty(
+                "--budget-pos",
+                `${((BUDGET / MAX_SCALE) * 100).toFixed(2)}%`,
+            );
+        }
+
+        const syncMem = () => {
+            let total = 0;
+            COMPONENTS.forEach((c) => {
+                const checked = Boolean(inputs.get(c.key)?.checked);
+                const val = checked ? c.newMb : c.oldMb;
+                total += val;
+                const seg = segs.get(c.key);
+                if (seg) {
+                    seg.style.width = `${((val / MAX_SCALE) * 100).toFixed(2)}%`;
+                }
+                const leg = legendVals.get(c.key);
+                if (leg) leg.textContent = `${val.toLocaleString("en-US")} MB`;
+            });
+            const saved = oldTotal - total;
+            const pct = Math.round((saved / oldTotal) * 100);
+            if (totalEl) {
+                totalEl.textContent = `${total.toLocaleString("en-US")} MB`;
+            }
+            if (savedEl) {
+                savedEl.textContent =
+                    saved > 0
+                        ? `−${saved.toLocaleString("en-US")} MB (−${pct}%)`
+                        : "0 MB (old defaults)";
+            }
+            if (statusEl) {
+                if (total <= BUDGET) {
+                    const headroom = (BUDGET - total).toLocaleString("en-US");
+                    statusEl.textContent = `Under 4,500 MB ceiling (${headroom} MB headroom)`;
+                } else {
+                    const over = (total - BUDGET).toLocaleString("en-US");
+                    statusEl.textContent = `Over 4,500 MB ceiling by ${over} MB`;
+                }
+            }
+        };
+
+        inputs.forEach((input) =>
+            input?.addEventListener("change", syncMem),
+        );
+        memExplorer
+            .querySelector("[data-mem-preset='all']")
+            ?.addEventListener("click", () => {
+                inputs.forEach((i) => i && (i.checked = true));
+                syncMem();
+            });
+        memExplorer
+            .querySelector("[data-mem-preset='none']")
+            ?.addEventListener("click", () => {
+                inputs.forEach((i) => i && (i.checked = false));
+                syncMem();
+            });
+        syncMem();
+    }
+
+    // Interactive SafetyGate & Router Probe (index.html).
+    const probe = document.querySelector("[data-safety-probe]");
+    if (probe) {
+        const CASES = {
+            open_app: {
+                cmd: 'loki "Open Safari"',
+                verdict: "allow",
+                badge: "Instant command · 0.10 s p50",
+                detail: "Matches a deterministic instant command and passes through SafetyGate with no LLM call. Measured p50 0.10 s / p95 0.13 s (Table 6).",
+            },
+            mail_unread: {
+                cmd: 'loki "Check unread mail"',
+                verdict: "allow",
+                badge: "Read-only skill · 0.18 s p50",
+                detail: "Handled directly by the read-only mail_unread skill with zero model invocations. Measured p50 0.18 s / p95 0.29 s (Table 6).",
+            },
+            close_win: {
+                cmd: "Cmd+W / Cmd+Q",
+                verdict: "confirm",
+                badge: "Confirmed first",
+                detail: "App-closing shortcuts (Cmd+Q, Cmd+W) pause at SafetyGate for explicit user confirmation before key events are dispatched (Table 9).",
+            },
+            risky_click: {
+                cmd: 'click("Delete") / click("Send")',
+                verdict: "confirm",
+                badge: "Confirmed first",
+                detail: "Risky click targets (Send, Delete, Pay, Submit) and buttons inside destructive sheets require confirmation. Cancel and Dismiss remain allowed (Table 9).",
+            },
+            shell_rm: {
+                cmd: "rm -rf ~/Downloads  |  sudo  |  Control+Cmd+Q",
+                verdict: "deny",
+                badge: "Always denied",
+                detail: "Blocked unconditionally by SafetyGate: destructive shell payloads (rm -rf, sudo, curl | sh, diskutil erase, csrutil disable) and macOS session chords (Table 9).",
+            },
+            kill_switch: {
+                cmd: "Esc × 2 within 1 second",
+                verdict: "allow",
+                badge: "Kill switch · every mode",
+                detail: "Immediately stops speech synthesis, releases any held modifier keys or mouse buttons, and cancels the active run in every mode (Table 9).",
+            },
+        };
+        const buttons = [...probe.querySelectorAll("[data-probe-case]")];
+        const box = probe.querySelector("[data-probe-result]");
+        const cmdEl = probe.querySelector("[data-probe-cmd]");
+        const badgeEl = probe.querySelector("[data-probe-badge]");
+        const detailEl = probe.querySelector("[data-probe-detail]");
+
+        const selectCase = (key) => {
+            const item = CASES[key];
+            if (!item || !box) return;
+            box.dataset.verdict = item.verdict;
+            if (cmdEl) cmdEl.textContent = item.cmd;
+            if (badgeEl) badgeEl.textContent = item.badge;
+            if (detailEl) detailEl.textContent = item.detail;
+            buttons.forEach((btn) =>
+                btn.setAttribute(
+                    "aria-pressed",
+                    String(btn.dataset.probeCase === key),
+                ),
+            );
+        };
+        buttons.forEach((btn) =>
+            btn.addEventListener("click", () =>
+                selectCase(btn.dataset.probeCase),
+            ),
+        );
+        selectCase("open_app");
+    }
+
+    // Floating Back-to-top button on long pages.
+    const backTop = document.createElement("button");
+    backTop.type = "button";
+    backTop.className = "back-top";
+    backTop.hidden = true;
+    backTop.textContent = "↑ Top";
+    backTop.setAttribute("aria-label", "Back to top");
+    backTop.addEventListener("click", () => {
+        window.scrollTo({
+            top: 0,
+            behavior: reduceMotion ? "auto" : "smooth",
+        });
+    });
+    document.body.append(backTop);
+
+    const syncBackTop = () => {
+        backTop.hidden = window.scrollY < 560;
+    };
+    window.addEventListener("scroll", syncBackTop, { passive: true });
+    syncBackTop();
 
     // Section index: mark the section that currently holds the reading position.
     const tocLinks = [...document.querySelectorAll(".toc a")];
