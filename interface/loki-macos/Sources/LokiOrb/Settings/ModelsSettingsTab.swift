@@ -471,6 +471,9 @@ struct ModelsSettingsTab: View {
                     .background(cardBackground)
                 }
 
+                // Download GGUF directly from Hugging Face (resumable + SHA-256 verified)
+                hfGGUFSection
+
                 // Custom GGUF path + Browse
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -598,6 +601,234 @@ struct ModelsSettingsTab: View {
                 .background(cardBackground)
             }
         }
+    }
+
+    // MARK: - Hugging Face GGUF Puller
+
+    private var hfGGUFSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Download GGUF from Hugging Face")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if model.inventory?.hfTokenPresent == true {
+                    pill("HF signed in", tint: LokiDesign.Palette.mint.color)
+                }
+            }
+
+            if !model.curatedHFModels.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(model.curatedHFModels) { item in
+                        let installed = model.isLocalFilenameInstalled(item.filename)
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.displayName)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                Text("\(item.formattedSize) · \(item.repoId)")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer(minLength: 8)
+                            if installed {
+                                Label("Downloaded", systemImage: "checkmark.circle.fill")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(LokiDesign.Palette.mint.color)
+                            } else {
+                                Button("Download & Use") {
+                                    model.downloadCuratedHF(item)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(model.isStrictOffline || model.isHFDownloadRunning)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.03))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+                        )
+                    }
+                }
+            }
+
+            if !model.is8GBProfile {
+                Toggle(
+                    "Also download vision projector (mmproj) when available",
+                    isOn: $model.includeVisionProjector
+                )
+                .font(.system(size: 11.5))
+                .disabled(model.isStrictOffline || model.isHFDownloadRunning)
+            }
+
+            // Custom Hugging Face GGUF repository browser
+            HStack(spacing: 8) {
+                TextField("Any HF GGUF repo (e.g. unsloth/gemma-4-E2B-it-GGUF)", text: $model.hfRepoInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .disabled(model.isStrictOffline || model.isHFDownloadRunning)
+                    .onSubmit {
+                        if model.canInspectHFRepo { model.inspectHFRepo() }
+                    }
+
+                Button {
+                    model.inspectHFRepo()
+                } label: {
+                    if model.isInspectingHF {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Find GGUFs")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .disabled(!model.canInspectHFRepo)
+            }
+
+            if let inspection = model.hfInspection {
+                if inspection.authRequired {
+                    HStack(spacing: 8) {
+                        Image(systemName: "key.fill")
+                            .foregroundColor(.orange)
+                        Text("This repository is gated. Accept its terms on Hugging Face, run `make login`, then retry.")
+                            .font(.system(size: 11))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        Button("Open Terms") {
+                            model.openExternalURL(inspection.termsUrl)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.orange.opacity(0.10))
+                    )
+                } else if !inspection.weights.isEmpty {
+                    VStack(spacing: 5) {
+                        ForEach(inspection.weights.prefix(6)) { file in
+                            let installed = model.isLocalFilenameInstalled(file.filename)
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(file.filename)
+                                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(
+                                        file.sha256.isEmpty
+                                            ? file.formattedSize
+                                            : "\(file.formattedSize) · SHA-256 verified"
+                                    )
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                if installed {
+                                    Label("Downloaded", systemImage: "checkmark.circle.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(LokiDesign.Palette.mint.color)
+                                } else {
+                                    Button("Download & Use") {
+                                        model.downloadInspectedHFFile(file)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(model.isStrictOffline || model.isHFDownloadRunning)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.primary.opacity(0.03))
+                            )
+                        }
+                    }
+                }
+            }
+
+            if let dl = model.activeHFDownload, !dl.done {
+                hfDownloadProgressView(dl)
+            } else if let dl = model.activeHFDownload, dl.gated {
+                HStack(spacing: 8) {
+                    Text("License acceptance required on Hugging Face.")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Open Terms") {
+                        model.openExternalURL(dl.termsUrl)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            Text(
+                model.isStrictOffline
+                    ? "Downloads are disabled in strict offline mode."
+                    : "Downloads resume automatically if interrupted and verify SHA-256 before saving to models/."
+            )
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(cardBackground)
+    }
+
+    private func hfDownloadProgressView(_ dl: HFDownloadJob) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(dl.filename)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                if let pct = dl.percent {
+                    Text("\(Int(pct.rounded()))%")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+                Button("Cancel") {
+                    model.cancelActiveHFDownload()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            if let pct = dl.percent {
+                ProgressView(value: pct, total: 100)
+                    .progressViewStyle(.linear)
+            } else {
+                ProgressView()
+                    .progressViewStyle(.linear)
+            }
+
+            HStack {
+                Text(dl.phase)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer()
+                if let bytes = dl.byteProgressLabel {
+                    Text(bytes)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
     }
 
     private func discoveredFileRow(_ file: LocalModelFile) -> some View {

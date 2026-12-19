@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from src.graph.llm import call_llm_audio
+from src.inference.hf_gguf import HFDownloadError, HFGatedRepoError
 from src.inference.llm import LLMBusyError
 from src.inference.ollama import OllamaError
 from src.runtime_memory import is_constrained
@@ -211,6 +212,11 @@ class LokiHandler(BaseHTTPRequestHandler):
         pull_cancel_id = self._match_ollama_pull_path(path, expect_cancel=True)
         if pull_cancel_id is not None:
             return self._handle_models_ollama_pull_cancel(pull_cancel_id)
+        if path == "/models/hf/download":
+            return self._handle_models_hf_download()
+        hf_cancel_id = self._match_hf_download_path(path, expect_cancel=True)
+        if hf_cancel_id is not None:
+            return self._handle_models_hf_download_cancel(hf_cancel_id)
         voice_match = self._match_voice_session_path(path)
         if voice_match:
             session_id, action = voice_match
@@ -326,6 +332,79 @@ class LokiHandler(BaseHTTPRequestHandler):
         job = models_api.get_ollama_pull(pull_id)
         if job is None:
             return self._respond(404, {"status": "error", "message": "Pull job not found"})
+        self._respond(200, job)
+
+    @staticmethod
+    def _match_hf_download_path(path: str, *, expect_cancel: bool) -> str | None:
+        prefix = "/models/hf/download/"
+        if not path.startswith(prefix):
+            return None
+        rest = path[len(prefix) :]
+        if expect_cancel:
+            if not rest.endswith("/cancel"):
+                return None
+            dl_id = rest[: -len("/cancel")]
+        else:
+            dl_id = rest
+        if not dl_id or "/" in dl_id:
+            return None
+        return dl_id
+
+    def _handle_models_hf_inspect(self, query: dict[str, list[str]]):
+        repo_id = query.get("repo_id", [""])[0].strip()
+        revision = query.get("revision", ["main"])[0].strip() or "main"
+        try:
+            result = models_api.inspect_hf_repo(repo_id, revision=revision)
+        except models_api.ModelValidationError as exc:
+            return self._respond(400, {"status": "error", "message": str(exc)})
+        except OfflinePolicyError as exc:
+            return self._respond(403, {"status": "error", "message": str(exc)})
+        except HFGatedRepoError as exc:
+            return self._respond(
+                403,
+                {"status": "error", "gated": True, "terms_url": exc.terms_url, "message": str(exc)},
+            )
+        except HFDownloadError as exc:
+            return self._respond(502, {"status": "error", "message": str(exc)})
+        self._respond(200, result)
+
+    def _handle_models_hf_download(self):
+        body = self._read_small_json(max_bytes=8192)
+        if body is None:
+            return
+        try:
+            job = models_api.start_hf_download(
+                str(body.get("repo_id") or ""),
+                str(body.get("filename") or ""),
+                revision=str(body.get("revision") or "main"),
+                mmproj_filename=str(body.get("mmproj_filename") or ""),
+                expected_sha256=str(body.get("expected_sha256") or ""),
+                mmproj_sha256=str(body.get("mmproj_sha256") or ""),
+                auto_select=bool(body.get("auto_select", True)),
+            )
+        except models_api.ModelValidationError as exc:
+            return self._respond(400, {"status": "error", "message": str(exc)})
+        except OfflinePolicyError as exc:
+            return self._respond(403, {"status": "error", "message": str(exc)})
+        except HFGatedRepoError as exc:
+            return self._respond(
+                403,
+                {"status": "error", "gated": True, "terms_url": exc.terms_url, "message": str(exc)},
+            )
+        except HFDownloadError as exc:
+            return self._respond(502, {"status": "error", "message": str(exc)})
+        self._respond(202, job)
+
+    def _handle_models_hf_download_status(self, download_id: str):
+        job = models_api.get_hf_download(download_id)
+        if job is None:
+            return self._respond(404, {"status": "error", "message": "Download job not found"})
+        self._respond(200, job)
+
+    def _handle_models_hf_download_cancel(self, download_id: str):
+        job = models_api.cancel_hf_download(download_id)
+        if job is None:
+            return self._respond(404, {"status": "error", "message": "Download job not found"})
         self._respond(200, job)
 
     def _handle_models_ollama_pull_cancel(self, pull_id: str):
@@ -683,9 +762,14 @@ class LokiHandler(BaseHTTPRequestHandler):
             return
         if path == "/models":
             return self._handle_models_get(query)
+        if path == "/models/hf/inspect":
+            return self._handle_models_hf_inspect(query)
         pull_status_id = self._match_ollama_pull_path(path, expect_cancel=False)
         if pull_status_id is not None:
             return self._handle_models_ollama_pull_status(pull_status_id)
+        hf_status_id = self._match_hf_download_path(path, expect_cancel=False)
+        if hf_status_id is not None:
+            return self._handle_models_hf_download_status(hf_status_id)
 
         voice_match = self._match_voice_session_path(path)
         if voice_match:
@@ -766,7 +850,12 @@ class LokiHandler(BaseHTTPRequestHandler):
         msg = format % args if args else format
         if "GET /result/" in msg or "/voice/session/" in msg or "POST /reply/" in msg:
             return
-        if "GET /health " in msg or "GET /ready " in msg or "GET /models/ollama/pull/" in msg:
+        if (
+            "GET /health " in msg
+            or "GET /ready " in msg
+            or "GET /models/ollama/pull/" in msg
+            or "GET /models/hf/download/" in msg
+        ):
             return
         LOGGER.info(format, *args)
 

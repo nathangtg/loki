@@ -190,3 +190,72 @@ def test_ollama_pull_lifecycle_and_strict_offline_block(local_server, monkeypatc
     with models_api._pulls_lock:
         models_api._pulls.clear()
         models_api._pull_cancel_events.clear()
+
+
+def test_hf_inspect_download_and_offline_block(local_server, tmp_path, monkeypatch):
+    from src.inference import hf_gguf
+
+    monkeypatch.setenv("LOKI_MODELS_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        hf_gguf,
+        "inspect_repo",
+        lambda repo, revision="main": {
+            "status": "ok",
+            "repo_id": repo,
+            "revision": "abc123",
+            "gated": False,
+            "auth_required": False,
+            "terms_url": f"https://huggingface.co/{repo}",
+            "token_present": False,
+            "weights": [{"filename": "demo-Q4_K_M.gguf", "size_bytes": 1024, "sha256": "a" * 64}],
+            "projectors": [],
+            "error": None,
+        },
+    )
+
+    status, inspected = _request(local_server, "GET", "/models/hf/inspect?repo_id=unsloth/demo-GGUF")
+    assert status == 200
+    assert inspected["weights"][0]["filename"] == "demo-Q4_K_M.gguf"
+
+    def fake_dl(repo_id, filename, *, dest_dir, revision="main", expected_sha256=None, on_progress=None, cancel_event=None):
+        dest = dest_dir / filename
+        dest.write_bytes(b"GGUF-TEST")
+        if on_progress:
+            on_progress({"phase": "Downloading…", "completed_bytes": 9, "total_bytes": 9})
+        return {"path": str(dest), "filename": filename, "size_bytes": 9, "sha256": "a" * 64, "verified": True}
+
+    monkeypatch.setattr(hf_gguf, "download_file", fake_dl)
+
+    status, job = _request(
+        local_server,
+        "POST",
+        "/models/hf/download",
+        {"repo_id": "unsloth/demo-GGUF", "filename": "demo-Q4_K_M.gguf", "auto_select": True},
+    )
+    assert status == 202
+    dl_id = job["download_id"]
+
+    deadline = time.monotonic() + 3.0
+    final = job
+    while time.monotonic() < deadline:
+        status, final = _request(local_server, "GET", f"/models/hf/download/{dl_id}")
+        assert status == 200
+        if final["done"]:
+            break
+        time.sleep(0.05)
+
+    assert final["done"] is True
+    assert final["status"] == "completed"
+    assert final["verified_sha256"] is True
+    assert final["selected"] is True
+    assert llm.LLM_BACKEND == "llamacpp"
+    assert llm.MODEL_PATH.endswith("demo-Q4_K_M.gguf")
+
+    monkeypatch.setattr("src.runtime_policy._STRICT_OFFLINE", True)
+    status, blocked = _request(local_server, "GET", "/models/hf/inspect?repo_id=unsloth/demo-GGUF")
+    assert status == 403
+    assert "offline" in blocked["message"].lower()
+
+    with models_api._hf_lock:
+        models_api._hf_downloads.clear()
+        models_api._hf_cancel_events.clear()

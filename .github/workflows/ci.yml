@@ -25,3 +25,33 @@ jobs:
         run: uv run --no-sync ruff check .
       - name: Test
         run: uv run --no-sync pytest -q
+
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate static site (CSP, links, JS syntax)
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          pages = [
+              pathlib.Path("site/index.html"),
+              pathlib.Path("site/architecture.html"),
+              pathlib.Path("site/install.html"),
+              pathlib.Path("site/integrity.html"),
+              pathlib.Path("site/legal.html"),
+          ]
+          for html_path in pages:
+              assert html_path.is_file(), f"Missing {html_path}"
+              txt = html_path.read_text(encoding="utf-8")
+              assert not re.search(r"<style\b|\son[a-z]+\s*=|\sstyle\s*=", txt, re.I), f"CSP issue in {html_path}"
+              for m in re.finditer(r'(?:href|src)="([^"]+)"', txt):
+                  ref = m.group(1)
+                  if ref.startswith(("http://", "https://", "#")):
+                      continue
+                  target = ref.split("#", 1)[0]
+                  assert (html_path.parent / target).exists(), f"Missing asset {target} in {html_path}"
+          PY
+          node --check site/js/theme-init.js
+          node --check site/js/site.js
+          node --check site/js/architecture.js

@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-from src.inference import ollama
+from src.inference import hf_gguf, ollama
 from src.inference.config import SUPPORTED_LLM_BACKENDS, save_model_selection
 from src.inference.llm import LLMBusyError, configure_active_llm, get_active_llm_state
 from src.inference.local_artifacts import require_verified_gguf
-from src.runtime_memory import memory_profile
+from src.runtime_memory import is_constrained, memory_profile
 from src.runtime_policy import OfflinePolicyError, reject_network_in_offline, strict_offline
 from src.server.readiness import set_component
 
@@ -24,6 +25,17 @@ _pulls_lock = threading.Lock()
 _pulls: dict[str, dict[str, Any]] = {}
 _pull_cancel_events: dict[str, threading.Event] = {}
 
+_hf_lock = threading.Lock()
+_hf_downloads: dict[str, dict[str, Any]] = {}
+_hf_cancel_events: dict[str, threading.Event] = {}
+
+
+def default_models_dir() -> Path:
+    override = os.getenv("LOKI_MODELS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return _REPO_ROOT / "models"
+
 
 class ModelValidationError(ValueError):
     """Raised when a model selection or pull request contains invalid input."""
@@ -31,6 +43,7 @@ class ModelValidationError(ValueError):
 
 def _model_search_dirs(extra_path: str = "") -> list[Path]:
     candidates = [
+        default_models_dir(),
         _REPO_ROOT / "models",
         Path.home() / ".loki" / "models",
     ]
@@ -99,6 +112,8 @@ def get_models_inventory(ollama_host: Optional[str] = None) -> dict[str, Any]:
         "status": "ok",
         "strict_offline": strict_offline(),
         "memory_profile": memory_profile(),
+        "hf_token_present": hf_gguf.has_hf_token(),
+        "curated_hf_models": [dict(item) for item in hf_gguf.CURATED_HF_MODELS],
         "active": active,
         "ollama": {
             "running": probe["running"],
@@ -358,6 +373,211 @@ def cancel_ollama_pull(pull_id: str) -> Optional[dict[str, Any]]:
         if job is None:
             return None
         ev = _pull_cancel_events.get(pull_id)
+        if ev is not None:
+            ev.set()
+        if not job["done"]:
+            job["phase"] = "Cancelling…"
+            job["cancelled"] = True
+            job["_updated_at"] = time.monotonic()
+        return _public_pull_view(job)
+
+
+def inspect_hf_repo(repo_id: str, *, revision: str = "main") -> dict[str, Any]:
+    """Inspects a Hugging Face repo for downloadable .gguf weight and mmproj files."""
+    reject_network_in_offline()
+    if not hf_gguf.valid_hf_repo_id(repo_id):
+        raise ModelValidationError("Enter a valid Hugging Face repo ID (for example, unsloth/gemma-4-E2B-it-GGUF).")
+    return hf_gguf.inspect_repo(repo_id.strip(), revision=(revision or "main").strip())
+
+
+def _prune_old_hf_downloads() -> None:
+    deadline = time.monotonic() - _PULL_TTL_SECONDS
+    for dl_id in list(_hf_downloads.keys()):
+        job = _hf_downloads[dl_id]
+        if job.get("done") and job.get("_updated_at", 0.0) < deadline:
+            _hf_downloads.pop(dl_id, None)
+            _hf_cancel_events.pop(dl_id, None)
+
+
+def start_hf_download(
+    repo_id: str,
+    filename: str,
+    *,
+    revision: str = "main",
+    mmproj_filename: str = "",
+    expected_sha256: str = "",
+    mmproj_sha256: str = "",
+    auto_select: bool = True,
+) -> dict[str, Any]:
+    """Starts an async resumable Hugging Face GGUF download job."""
+    reject_network_in_offline()
+    cleaned_repo = repo_id.strip()
+    cleaned_file = filename.strip()
+    cleaned_rev = (revision or "main").strip()
+    cleaned_mmproj = "" if is_constrained() else mmproj_filename.strip()
+
+    if not hf_gguf.valid_hf_repo_id(cleaned_repo):
+        raise ModelValidationError("Enter a valid Hugging Face repo ID (owner/model-name).")
+    if not hf_gguf.valid_hf_filename(cleaned_file):
+        raise ModelValidationError("Select a valid .gguf file to download.")
+    if not hf_gguf.valid_hf_revision(cleaned_rev):
+        raise ModelValidationError("Invalid Hugging Face revision.")
+    if cleaned_mmproj and not hf_gguf.valid_hf_filename(cleaned_mmproj):
+        raise ModelValidationError("Vision projector must be a valid .gguf file.")
+
+    dest_dir = default_models_dir()
+
+    with _hf_lock:
+        _prune_old_hf_downloads()
+        for existing in _hf_downloads.values():
+            if not existing["done"] and existing["repo_id"] == cleaned_repo and existing["filename"] == cleaned_file:
+                return _public_pull_view(existing)
+
+        download_id = uuid.uuid4().hex
+        cancel_ev = threading.Event()
+        job: dict[str, Any] = {
+            "download_id": download_id,
+            "repo_id": cleaned_repo,
+            "revision": cleaned_rev,
+            "filename": cleaned_file,
+            "mmproj_filename": cleaned_mmproj,
+            "status": "downloading",
+            "phase": f"Connecting to Hugging Face ({cleaned_repo})…",
+            "completed_bytes": 0,
+            "total_bytes": 0,
+            "percent": None,
+            "verified_sha256": False,
+            "saved_path": "",
+            "saved_mmproj_path": "",
+            "done": False,
+            "cancelled": False,
+            "auto_select": bool(auto_select),
+            "selected": False,
+            "gated": False,
+            "terms_url": f"https://huggingface.co/{cleaned_repo}",
+            "error": None,
+            "_updated_at": time.monotonic(),
+        }
+        _hf_downloads[download_id] = job
+        _hf_cancel_events[download_id] = cancel_ev
+
+    def _update(phase: str, completed: int, total: int) -> None:
+        pct = round(min(100.0, (completed / total) * 100.0), 1) if total > 0 else None
+        with _hf_lock:
+            entry = _hf_downloads.get(download_id)
+            if entry is None:
+                return
+            entry["phase"] = phase
+            entry["completed_bytes"] = completed
+            entry["total_bytes"] = total
+            entry["percent"] = pct
+            entry["_updated_at"] = time.monotonic()
+
+    def _run() -> None:
+        try:
+            weight_res = hf_gguf.download_file(
+                cleaned_repo,
+                cleaned_file,
+                dest_dir=dest_dir,
+                revision=cleaned_rev,
+                expected_sha256=expected_sha256 or None,
+                on_progress=lambda u: _update(
+                    u["phase"], int(u.get("completed_bytes") or 0), int(u.get("total_bytes") or 0)
+                ),
+                cancel_event=cancel_ev,
+            )
+            saved_mmproj = ""
+            verified_all = bool(weight_res.get("verified"))
+            if cleaned_mmproj:
+                mm_res = hf_gguf.download_file(
+                    cleaned_repo,
+                    cleaned_mmproj,
+                    dest_dir=dest_dir,
+                    revision=cleaned_rev,
+                    expected_sha256=mmproj_sha256 or None,
+                    on_progress=lambda u: _update(
+                        u["phase"], int(u.get("completed_bytes") or 0), int(u.get("total_bytes") or 0)
+                    ),
+                    cancel_event=cancel_ev,
+                )
+                saved_mmproj = mm_res["path"]
+                verified_all = verified_all and bool(mm_res.get("verified"))
+
+            selected = False
+            select_error: Optional[str] = None
+            if auto_select:
+                try:
+                    select_model(
+                        {
+                            "backend": "llamacpp",
+                            "model_path": weight_res["path"],
+                            "mmproj_path": saved_mmproj,
+                        }
+                    )
+                    selected = True
+                except (ModelValidationError, LLMBusyError, OfflinePolicyError) as exc:
+                    select_error = str(exc)
+
+            with _hf_lock:
+                entry = _hf_downloads.get(download_id)
+                if entry is not None:
+                    entry["status"] = "completed"
+                    entry["phase"] = "Verified & ready" if verified_all else "Ready"
+                    entry["percent"] = 100.0
+                    entry["verified_sha256"] = verified_all
+                    entry["saved_path"] = weight_res["path"]
+                    entry["saved_mmproj_path"] = saved_mmproj
+                    entry["done"] = True
+                    entry["selected"] = selected
+                    entry["error"] = select_error
+                    entry["_updated_at"] = time.monotonic()
+        except hf_gguf.HFDownloadCancelled:
+            with _hf_lock:
+                entry = _hf_downloads.get(download_id)
+                if entry is not None:
+                    entry["status"] = "cancelled"
+                    entry["phase"] = "Cancelled (partial file kept for resume)"
+                    entry["done"] = True
+                    entry["cancelled"] = True
+                    entry["_updated_at"] = time.monotonic()
+        except hf_gguf.HFGatedRepoError as exc:
+            with _hf_lock:
+                entry = _hf_downloads.get(download_id)
+                if entry is not None:
+                    entry["status"] = "error"
+                    entry["phase"] = "License acceptance required"
+                    entry["done"] = True
+                    entry["gated"] = True
+                    entry["terms_url"] = exc.terms_url
+                    entry["error"] = str(exc)
+                    entry["_updated_at"] = time.monotonic()
+        except Exception as exc:
+            LOGGER.warning("HF GGUF download failed for %s/%s: %s", cleaned_repo, cleaned_file, exc)
+            with _hf_lock:
+                entry = _hf_downloads.get(download_id)
+                if entry is not None:
+                    entry["status"] = "error"
+                    entry["phase"] = "Failed"
+                    entry["done"] = True
+                    entry["error"] = str(exc)
+                    entry["_updated_at"] = time.monotonic()
+
+    threading.Thread(target=_run, daemon=True, name=f"loki-hf-dl-{download_id[:8]}").start()
+    return _public_pull_view(job)
+
+
+def get_hf_download(download_id: str) -> Optional[dict[str, Any]]:
+    with _hf_lock:
+        job = _hf_downloads.get(download_id)
+        return _public_pull_view(job) if job is not None else None
+
+
+def cancel_hf_download(download_id: str) -> Optional[dict[str, Any]]:
+    with _hf_lock:
+        job = _hf_downloads.get(download_id)
+        if job is None:
+            return None
+        ev = _hf_cancel_events.get(download_id)
         if ev is not None:
             ev.set()
         if not job["done"]:
