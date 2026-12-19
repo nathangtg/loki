@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 
+from src.runtime_memory import memory_profile
 from src.runtime_policy import strict_offline
 
 _lock = threading.Lock()
@@ -36,5 +37,6 @@ def readiness() -> tuple[int, dict]:
     return (200 if state == "ready" else 503), {
         "status": state,
         "profile": "strict_offline" if strict_offline() else "standard",
+        "memory_profile": memory_profile(),
         "components": components,
     }

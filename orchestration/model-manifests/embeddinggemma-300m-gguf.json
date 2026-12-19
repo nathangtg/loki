@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "model": {
+    "id": "ggml-org/embeddinggemma-300M-GGUF",
+    "revision": "0f741b5a6585bd53aeb15cd1372c56f2a0f65e12",
+    "variant": "Q8_0",
+    "base_model": "google/embeddinggemma-300m",
+    "license": "Gemma",
+    "source": "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF"
+  },
+  "file": {
+    "path": "embeddinggemma-300M-Q8_0.gguf",
+    "size_bytes": 333590944,
+    "sha256": "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63"
+  }
+}

@@ -152,6 +152,9 @@ def load_kokoro_runtime(model_dir: Path | None = None) -> KokoroRuntime:
 
     from mlx_audio.tts.utils import load_model
 
+    from src.runtime_memory import configure_mlx
+
+    configure_mlx()
     model = load_model(model_dir)
     return KokoroRuntime(
         model=model,

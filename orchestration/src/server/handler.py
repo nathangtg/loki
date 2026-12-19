@@ -30,6 +30,7 @@ from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
 from src.voice.wav_utils import VOICE_SAMPLE_RATE_HZ, read_wav_as_16k_mono_f32
 from src.graph.llm import call_llm_audio
+from src.runtime_memory import is_constrained
 from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
 
 VOICE_LOGGER = LOGGER.getChild("voice.http")
@@ -80,7 +81,8 @@ def _transcribe_audio(audio_data: bytes, suffix: str) -> tuple[str, Any]:
     try:
         return _transcribe_with_stt(wav_path)
     except Exception as stt_err:
-        if strict_offline():
+        # The LLM-audio fallback needs the multimodal projector, which the 8 GB profile never loads.
+        if strict_offline() or is_constrained():
             raise OfflinePolicyError("Local speech recognition is unavailable. Verify Moonshine or submit text.") from None
         LOGGER.warning("Speculative STT failed, falling back to LLM audio: %s", stt_err)
         return call_llm_audio(wav_path), None
@@ -231,6 +233,8 @@ class LokiHandler(BaseHTTPRequestHandler):
     def _handle_screen_frame(self):
         if strict_offline():
             return self._respond(403, {"status": "error", "message": OFFLINE_BLOCKED})
+        if is_constrained():
+            return self._respond(403, {"status": "error", "message": "Vision is disabled on the 8 GB memory profile."})
         try:
             length = int(self.headers.get("Content-Length", 0))
             if length <= 0 or length > 8 * 1024 * 1024:

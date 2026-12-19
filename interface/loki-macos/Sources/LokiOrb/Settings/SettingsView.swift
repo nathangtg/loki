@@ -368,6 +368,11 @@ private struct AboutSettingsTab: View {
                     Spacer()
                     statusView
                 }
+                if check.readiness?.memoryProfile == "8gb" {
+                    Text("8 GB memory profile: screen frames (Vision fallback) are off to keep memory use low.")
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                }
                 if let components = check.readiness?.components {
                     ForEach(["voice_input", "voice_output", "accessibility"], id: \.self) { key in
                         if let detail = components[key]?.detail {

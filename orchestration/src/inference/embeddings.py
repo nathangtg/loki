@@ -6,14 +6,22 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
-from src.inference.config import EMBED_DIM, EMBED_MODEL, EMBED_ONNX_PATH
+from src.inference.config import EMBED_DIM, EMBED_GGUF_PATH, EMBED_MODEL, EMBED_ONNX_PATH
+from src.inference.embedding_artifacts import resolve_model_file
+from src.runtime_memory import is_constrained
 from src.runtime_policy import OfflinePolicyError, strict_offline
 
 LOGGER = logging.getLogger(__name__)
 
 _EMBED_MODEL = EMBED_MODEL
+_EMBED_GGUF_PATH = EMBED_GGUF_PATH
 _EMBED_ONNX_PATH = EMBED_ONNX_PATH
 _EMBED_DIM = EMBED_DIM
+
+# EmbeddingGemma's sentence-transformers prompts (config_sentence_transformers.json).
+_QUERY_PROMPT = "task: search result | query: "
+_DOCUMENT_PROMPT = "title: none | text: "
+_GGUF_CONTEXT_TOKENS = 512
 
 _embedding_model = None
 _embedding_lock = threading.Lock()
@@ -78,6 +86,49 @@ class _OnnxEmbeddingBackend:
         return np.concatenate(chunks, axis=0) if chunks else np.empty((0, _EMBED_DIM), dtype=np.float32)
 
 
+class _LlamaCppEmbeddingBackend:
+    """EmbeddingGemma through the bundled llama.cpp (gemma-embedding arch), so no torch is loaded."""
+
+    def __init__(self, model_path: str) -> None:
+        from llama_cpp import Llama
+
+        self._llm = Llama(
+            model_path=model_path,
+            embedding=True,
+            n_ctx=_GGUF_CONTEXT_TOKENS,
+            n_batch=_GGUF_CONTEXT_TOKENS,
+            n_ubatch=_GGUF_CONTEXT_TOKENS,
+            n_gpu_layers=-1,
+            use_mmap=True,
+            use_mlock=False,
+            verbose=False,
+        )
+
+    def _encode(self, texts: list[str]) -> Any:
+        import numpy as np
+
+        return np.asarray(self._llm.embed(texts, normalize=False, truncate=True), dtype=np.float32)
+
+    def encode_query(self, text: str) -> Any:
+        return self._encode([_QUERY_PROMPT + text])[0]
+
+    def encode_document(self, texts: Any, batch_size: int = 32, convert_to_numpy: bool = True) -> Any:
+        import numpy as np
+
+        if isinstance(texts, str):
+            return self._encode([_DOCUMENT_PROMPT + texts])[0]
+        prompted = [_DOCUMENT_PROMPT + t for t in texts]
+        chunks = [self._encode(prompted[i : i + batch_size]) for i in range(0, len(prompted), batch_size)]
+        return np.concatenate(chunks, axis=0) if chunks else np.empty((0, _EMBED_DIM), dtype=np.float32)
+
+
+def _gguf_model_path() -> str:
+    if _EMBED_GGUF_PATH:
+        return _EMBED_GGUF_PATH
+    default = resolve_model_file()
+    return str(default) if default.is_file() else ""
+
+
 def _apply_mrl(vec: Any) -> Any:
     # Matryoshka Representation Learning: truncate to _EMBED_DIM, then L2-normalize.
     import numpy as np
@@ -105,9 +156,18 @@ def get_embedding_model():
     with _embedding_lock:
         if _embedding_model is not None:
             return _embedding_model
-        if _EMBED_ONNX_PATH:
+        gguf_path = _gguf_model_path()
+        if gguf_path:
+            LOGGER.info("Loading GGUF embedding model from %s via llama.cpp (dim=%d) ...", gguf_path, _EMBED_DIM)
+            _embedding_model = _LlamaCppEmbeddingBackend(gguf_path)
+        elif _EMBED_ONNX_PATH:
             LOGGER.info("Loading ONNX embedding model from %s (dim=%d) ...", _EMBED_ONNX_PATH, _EMBED_DIM)
             _embedding_model = _OnnxEmbeddingBackend(_EMBED_ONNX_PATH)
+        elif is_constrained():
+            # torch + fp32 EmbeddingGemma is ~1.5 GB; callers fall back to lexical ranking.
+            raise RuntimeError(
+                "Dense embeddings on the 8 GB memory profile need the GGUF backend. Run `make embeddings-gguf`."
+            )
         else:
             from sentence_transformers import SentenceTransformer
 
