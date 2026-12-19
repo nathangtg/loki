@@ -117,6 +117,30 @@ def test_did_ax_insert_normalizes_nbsp_and_crlf():
     assert _did_ax_insert("foo", "foo", "foo bar", require_count_increase=True) is False
 
 
+def test_locator_cache_is_generation_based_not_time_based(monkeypatch):
+    import src.tools.utils.ax_locator as ax_locator
+
+    app = _make_node("AXApplication", title="App")
+    app.locator_segment = "AXApplication[App]"
+    app.locator_path = app.locator_segment
+    btn = _make_node("AXButton", title="Save", parent=app)
+    btn.locator_segment = "AXButton[Save]"
+    btn.locator_path = f"{app.locator_path}/{btn.locator_segment}"
+
+    ax_locator.cache_locator_tree(app, pid=42)
+    # Arbitrarily long elapsed time: the old 5 s timer would have expired the cache here.
+    monkeypatch.setattr(ax_locator.time, "monotonic", lambda: 1_000_000.0)
+    assert ax_locator.get_cached_ax_node(btn.locator_path) is btn
+
+    ax_locator.clear_locator_cache()
+    assert ax_locator.get_cached_ax_node(btn.locator_path) is None
+
+    # A fresh observe re-caches under the new generation and the node is reachable again.
+    ax_locator.cache_locator_tree(app, pid=42)
+    assert ax_locator.get_cached_ax_node(btn.locator_path) is btn
+    ax_locator.clear_locator_cache()
+
+
 class _Point:
     def __init__(self, x: float, y: float):
         self.x = x
