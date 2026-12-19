@@ -272,7 +272,7 @@ def benchmark_skill_suite_live() -> dict[str, Any]:
     fast_gate_ms = (time.perf_counter() - t_fg0) * 1000.0
     fast_gate_ok = any("[42]" in e for e in fg_top)
 
-    dup_fmt_str, _, _ = _format_locator_elements(
+    dup_fmt_str, _, _, _ = _format_locator_elements(
         [
             {"locator": "AXApplication[App]/AXGroup[Drafts]/AXButton[Save]", "role": "AXButton", "label": "Save", "container": "Drafts", "interactable": True},
             {"locator": "AXApplication[App]/AXGroup[Settings]/AXButton[Save]", "role": "AXButton", "label": "Save", "container": "Settings", "interactable": True},

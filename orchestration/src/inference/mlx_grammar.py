@@ -20,6 +20,10 @@ class _VocabTable:
     vocab_size: int
     token_strs: list[str]
     eos_ids: frozenset[int]
+    # Token string -> ids and first character -> ids, so prefix lookups are O(len(prefix))
+    # instead of a scan over all vocab_size token strings per generated token.
+    by_str: dict[str, list[int]]
+    by_first_char: dict[str, list[int]]
     # Precomputed numpy boolean masks (1 = allowed) for fast O(1) string/whitespace steps
     safe_str_mask: np.ndarray
     quote_close_mask: np.ndarray
@@ -53,6 +57,13 @@ def _build_vocab_table(tokenizer: Any) -> _VocabTable:
         if s in ("<|im_end|>", "<end_of_turn>", "<|endoftext|>", "</s>"):
             eos_ids.add(tok_id)
 
+    by_str: dict[str, list[int]] = {}
+    by_first_char: dict[str, list[int]] = {}
+    for tid, s in enumerate(token_strs):
+        by_str.setdefault(s, []).append(tid)
+        if s:
+            by_first_char.setdefault(s[0], []).append(tid)
+
     safe_str = np.zeros(vocab_size, dtype=bool)
     quote_close = np.zeros(vocab_size, dtype=bool)
     ws = np.zeros(vocab_size, dtype=bool)
@@ -74,6 +85,8 @@ def _build_vocab_table(tokenizer: Any) -> _VocabTable:
         vocab_size=vocab_size,
         token_strs=token_strs,
         eos_ids=frozenset(eos_ids),
+        by_str=by_str,
+        by_first_char=by_first_char,
         safe_str_mask=safe_str,
         quote_close_mask=quote_close,
         ws_mask=ws,
@@ -154,17 +167,17 @@ class SchemaConstraintState:
         mask = np.zeros(vocab.vocab_size, dtype=bool)
         if not remaining_literal:
             return self._mask_eos_only(vocab)
-        for tid, s in enumerate(vocab.token_strs):
-            if not s or tid in vocab.eos_ids:
-                continue
-            if remaining_literal.startswith(s):
-                mask[tid] = True
+        # Mark the ids of every token string that is a prefix of the remaining literal.
+        by_str = vocab.by_str
+        for i in range(1, len(remaining_literal) + 1):
+            for tid in by_str.get(remaining_literal[:i], ()):
+                if tid not in vocab.eos_ids:
+                    mask[tid] = True
         if not mask.any():
             # Fallback: allow tokens whose first char matches remaining_literal[0]
             ch = remaining_literal[0]
-            for tid, s in enumerate(vocab.token_strs):
-                if s.startswith(ch):
-                    mask[tid] = True
+            for tid in vocab.by_first_char.get(ch, ()):
+                mask[tid] = True
         return mask
 
     def _mask_enum_in_quotes(
@@ -179,23 +192,25 @@ class SchemaConstraintState:
         if not matching:
             return vocab.quote_close_mask.copy()
 
-        for tid, s in enumerate(vocab.token_strs):
-            if not s or tid in vocab.eos_ids:
-                continue
-            if '"' in s:
-                before_q, after_q = s.split('"', 1)
-                candidate = typed_so_far + before_q
-                if candidate in choices:
-                    if not after_q:
-                        mask[tid] = True
-                    elif after_quote_by_choice is not None:
-                        expected_after = after_quote_by_choice.get(candidate, "")
-                        if expected_after.startswith(after_q):
-                            mask[tid] = True
-            else:
-                candidate = typed_so_far + s
-                if any(c.startswith(candidate) for c in matching):
-                    mask[tid] = True
+        by_str = vocab.by_str
+        eos = vocab.eos_ids
+
+        def _mark(s: str) -> None:
+            for tid in by_str.get(s, ()):
+                if not s or tid in eos:
+                    continue
+                mask[tid] = True
+
+        for c in matching:
+            rem = c[len(typed_so_far) :]
+            # No-quote tokens: every prefix of this choice's remainder extends a matching prefix.
+            for i in range(1, len(rem) + 1):
+                _mark(rem[:i])
+            # Tokens that close the quote exactly, or continue into the expected tail.
+            _mark(rem + '"')
+            expected_after = after_quote_by_choice.get(c, "") if after_quote_by_choice is not None else ""
+            for i in range(1, len(expected_after) + 1):
+                _mark(rem + '"' + expected_after[:i])
         return mask
 
     def _mask_string_body(self, vocab: _VocabTable) -> np.ndarray:

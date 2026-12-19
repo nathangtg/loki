@@ -9,7 +9,7 @@ from src.graph.config import LokiState
 from src.runtime_policy import strict_offline
 from src.tools.utils.ax_locator import activate_app, build_locator_tree, find_app_pid, get_all_locators
 from src.tools.utils.cgevent_poster import execution_mode
-from src.tools.utils.safari import read_safari_front_document, read_safari_front_url
+from src.tools.utils.safari import read_safari_front_page
 from src.tools.utils.chromium_cdp import get_cdp_ax_elements, get_osascript_elements, get_chromium_app_info
 from src.tools.utils.constants import SCREENSHOTS_DIR
 from src.tools.utils.ocr import latest_screenshot, run_ocr
@@ -67,8 +67,7 @@ def observe_node(state: LokiState) -> dict[str, Any]:
     )
 
     if target_app.lower() == "safari":
-        safari_title, safari_text = read_safari_front_document()
-        safari_url = read_safari_front_url()
+        safari_url, safari_title, safari_text = read_safari_front_page()
         if safari_url:
             cur_url = safari_url
         if safari_title and not page_title:
