@@ -242,8 +242,7 @@ class SpeculativeStreamSession:
         metrics = self.get_metrics()
 
         LOGGER.info(
-            "stt: speculative session %s complete (dur=%.2fs, savings=%.1f%%, verified=%s, mean_entropy=%.2f)",
-            self.session_id,
+            "stt: speculative session complete (dur=%.2fs, savings=%.1f%%, verified=%s, mean_entropy=%.2f)",
             dur,
             metrics.compute_savings_pct,
             self._verification_triggered,
@@ -286,7 +285,7 @@ class SpeculativeStreamSession:
             if self.state in (SessionState.COMPLETED, SessionState.CANCELLED):
                 return
             self.state = SessionState.CANCELLED
-            LOGGER.info("stt: speculative session %s cancelled (reason=%s)", self.session_id, reason)
+            LOGGER.info("stt: speculative session cancelled (reason=%s)", reason)
         self._draft_session.cancel(reason)
 
     def close(self) -> None:

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import http.client
+import json
 import threading
 import time
+from contextlib import closing
 from dataclasses import dataclass
 
 import pytest
@@ -80,6 +83,11 @@ class FakeSTTEngine:
         self.sessions[session_id] = session
         return session
 
+    def release_session(self, session_id):
+        session = self.sessions.pop(session_id, None)
+        if session is not None:
+            session.close()
+
 
 @dataclass
 class FakePCMChunk:
@@ -122,7 +130,7 @@ class FakeTTSAdapter:
 
 
 def fake_run_pipeline_factory(message: str = "done", ask: str | None = None):
-    def run_pipeline(command, on_step=None, on_message=None, ask_user=None):
+    def run_pipeline(command, on_step=None, on_message=None, ask_user=None, cancel_event=None):
         if on_message:
             on_message("info", f"handling: {command}")
         if ask and ask_user:
@@ -133,10 +141,10 @@ def fake_run_pipeline_factory(message: str = "done", ask: str | None = None):
     return run_pipeline
 
 
-def make_handles(stt_engine=None, tts_adapter=None, run_pipeline=None) -> VoiceSessionHandles:
+def make_handles(stt_engine=None, tts_adapter=None, run_pipeline=None, *, client_handles_tts=False) -> VoiceSessionHandles:
     return VoiceSessionHandles(
         stt_engine=stt_engine or FakeSTTEngine(),
-        tts_adapter=tts_adapter or FakeTTSAdapter(),
+        tts_adapter=None if client_handles_tts else tts_adapter or FakeTTSAdapter(),
         pipeline_lock=threading.Lock(),
         run_pipeline=run_pipeline or fake_run_pipeline_factory(),
     )
@@ -432,3 +440,122 @@ def test_manager_sweeps_expired_sessions():
     assert manager.active_session_count == 0
     with pytest.raises(VoiceSessionNotFoundError):
         manager.get_session(session.session_id)
+
+
+def test_client_voice_http_turn_keeps_partials_out_of_pipeline_and_reuses_slot(monkeypatch):
+    from src.server import handler
+
+    commands = []
+    tts = FakeTTSAdapter()
+    stt = FakeSTTEngine(text="final fixture command")
+
+    def run(command, *, on_step, on_message, ask_user, cancel_event):
+        commands.append(command)
+        on_message("thinking", "Planning fixture")
+        reply = ask_user("Continue with fixture?")
+        on_message("step", "Ran fixture")
+        return {"status": "ok", "message": f"Fixture reply: {reply}"}
+
+    manager = VoiceSessionManager(handles_factory=lambda **_: make_handles(stt, tts, run))
+    monkeypatch.setattr(handler, "get_voice_manager", lambda: manager)
+    token = "a5" * 32  # Synthetic credential for this fixture only.
+    headers = {"Authorization": f"Bearer {token}", "X-Loki-Client-TTS": "1"}
+
+    with handler.LokiHTTPServer(0, token) as server:
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+
+        def request(method, path, body=None, expect=200):
+            with closing(http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)) as conn:
+                conn.request(method, path, body=body, headers=headers)
+                response = conn.getresponse()
+                assert response.status == expect
+                return json.load(response)
+
+        try:
+            created = request("POST", "/voice/session", b'{"activation_source":"wake_word"}', expect=201)
+            path = f"/voice/session/{created['session_id']}"
+            request("POST", f"{path}/audio?seq=0", b"123", expect=400)
+            request("POST", f"{path}/audio?seq=0&final=1", b"", expect=400)
+            request("POST", f"{path}/audio?seq=0", pcm_bytes(1_600), expect=202)
+            partial = request("GET", f"{path}/events?after=0&wait_ms=2000")
+            assert partial["state"] == "listening"
+            assert [event["type"] for event in partial["events"]] == ["transcript.partial"]
+            assert commands == []
+            cursor = partial["cursor"]
+
+            request("POST", f"{path}/audio?seq=1&final=1", b"", expect=202)
+            question_events = []
+            for _ in range(4):
+                update = request("GET", f"{path}/events?after={cursor}&wait_ms=2000")
+                question_events.extend(event["type"] for event in update["events"])
+                cursor = update["cursor"]
+                if "question" in question_events:
+                    break
+            assert question_events == ["transcript.final", "message", "question"]
+            assert commands == ["final fixture command"]
+            request("POST", f"{path}/reply", b'{"reply":"yes"}')
+
+            answers = []
+            for _ in range(4):
+                update = request("GET", f"{path}/events?after={cursor}&wait_ms=2000")
+                answers.extend(update["events"])
+                cursor = update["cursor"]
+                if update["state"] == "done":
+                    break
+            assert [(e["type"], e.get("text")) for e in answers] == [
+                ("answer", "yes"), ("message", None), ("assistant.text", "Fixture reply: yes"),
+            ]
+            assert tts.calls == []
+            previous_stt = stt.sessions[f"voice-{created['session_id']}"]
+            request("POST", "/voice/session", b"{}", expect=201)
+            assert manager.active_session_count == 1 and previous_stt.closed
+        finally:
+            manager.cancel_active_sessions()
+            server.shutdown()
+            worker.join(timeout=2)
+
+
+def test_cancel_during_speech_finalization_never_starts_pipeline(monkeypatch):
+    stt = FakeSTTEngine()
+    finalizing = threading.Event()
+    unblock = threading.Event()
+    commands = []
+    session = VoiceSession("s1", make_handles(stt_engine=stt, run_pipeline=lambda *a, **kw: commands.append(a)))
+
+    def finalize():
+        finalizing.set()
+        unblock.wait(2)
+        return FakeTranscript("fixture")
+
+    monkeypatch.setattr(stt.sessions["voice-s1"], "finalize", finalize)
+    worker = threading.Thread(target=session.push_audio, args=(0, pcm_bytes(10), True))
+    worker.start()
+    try:
+        assert finalizing.wait(1)
+        session.cancel()
+    finally:
+        unblock.set()
+        worker.join(timeout=2)
+    assert session.state == VoiceSessionState.CANCELLED
+    assert commands == []
+    assert [event.type for event in session.poll_events()[0]] == ["transcript.partial", "cancelled"]
+
+
+def test_voice_cancel_signals_the_running_pipeline():
+    entered = threading.Event()
+    observed = threading.Event()
+
+    def run(_command, *, cancel_event, **_):
+        entered.set()
+        if cancel_event.wait(2):
+            observed.set()
+        return {"status": "ok", "message": "Discarded after cancel"}
+
+    session = VoiceSession("s1", make_handles(run_pipeline=run), client_handles_tts=True)
+    session.push_audio(0, pcm_bytes(10), True)
+    assert entered.wait(1)
+    session.cancel()
+    assert observed.wait(1)
+    assert session.state == VoiceSessionState.CANCELLED
+    assert all(event.type != "assistant.text" for event in session.poll_events()[0])

@@ -70,6 +70,7 @@ final class LokiController: ObservableObject {
     @Published private(set) var messages: [ChatMessage] = []
     /// The action LOKI is performing right now, straight from the backend's step log.
     @Published private(set) var activityLabel: String? = nil
+    @Published private(set) var partialTranscript: String? = nil
     @Published var inputText: String = ""
     @Published var pendingQuestion: String? = nil
     /// True when macOS reports no active network path (e.g. Wi-Fi off / Airplane mode).
@@ -101,6 +102,8 @@ final class LokiController: ObservableObject {
     /// Cue sounds are kept so they are not released while playing.
     private var cueSounds: [NSSound] = []
     private var activeJobId: String? = nil
+    private var voiceStream: VoiceStream?
+    private let streamingVoiceEnabled = ProcessInfo.processInfo.environment["LOKI_STREAMING_VOICE"] != "0"
     private var pollTask: Task<Void, Never>? = nil
     private var captureLoopTask: Task<Void, Never>? = nil
     private var settleTask: Task<Void, Never>? = nil
@@ -135,9 +138,16 @@ final class LokiController: ObservableObject {
         phase == .thinking || phase == .executing || phase == .responding || phase == .awaitingReply
     }
 
+    var canSubmitText: Bool {
+        pendingQuestion != nil || (voiceStream == nil && phase != .listening && phase != .confirming)
+    }
+
     /// One-line description of what is happening, shared by the header and the compact caption.
     var statusLine: String {
         switch phase {
+        case .listening:
+            if let partialTranscript { return Self.firstLine("Listening: \(partialTranscript)") }
+            return phase.title
         case .executing, .thinking:
             if let label = activityLabel, !label.isEmpty { return label }
             return phase.title
@@ -319,6 +329,7 @@ final class LokiController: ObservableObject {
                 stopAndSubmitVoice()
             }
         } else {
+            guard !isWorking, voiceStream == nil else { return }
             if wakeListener.state != .stopped { wakeListener.stop() }
             captureOrigin = .manual
             commandTimer = nil
@@ -326,7 +337,7 @@ final class LokiController: ObservableObject {
         }
     }
 
-    /// Cancels a wake-triggered capture or its Grace Window. Nothing is sent.
+    /// Cancels a wake-triggered capture or its Grace Window without submitting a command.
     func cancelGraceWindow() {
         guard commandTimer != nil else { return }
         sendCaptureEvent(.cancelRequested(at: Self.now))
@@ -375,11 +386,12 @@ final class LokiController: ObservableObject {
         }
     }
 
-    /// Discards the recorded audio without sending it and returns to idle.
+    /// Discards the recording and cancels the local transcription without submitting it.
     private func abandonCapture() {
         commandTimer = nil
         graceStartedAt = nil
-        _ = audioCapture.stopRecording()
+        cancelVoiceStream()
+        _ = audioCapture.stopRecording(submit: false)
         _ = playListeningCue(named: "Pop")
         announcer.announce("Stopped listening")
         bubble.meter.reset()
@@ -417,7 +429,12 @@ final class LokiController: ObservableObject {
             cancelGraceWindow()
             return
         }
+        if phase == .listening {
+            abandonCapture()
+            return
+        }
         if pendingQuestion != nil {
+            if voiceStream != nil { emergencyStop() }
             pendingQuestion = nil
             if phase == .awaitingReply { phase = .idle }
         }
@@ -439,6 +456,7 @@ final class LokiController: ObservableObject {
         if phase == .listening || phase == .confirming {
             abandonCapture()
         }
+        cancelVoiceStream()
         speechOutput.stop()
         client.stopServerSpeech()
         client.cancelActiveJob()
@@ -521,7 +539,9 @@ final class LokiController: ObservableObject {
                 discard = max(discard, Self.listeningAnnouncementAllowance)
             }
             // Drop the start of the capture so the cue and any announcement are never sent as speech.
-            try audioCapture.startRecording(discardingFirst: discard)
+            let audio = streamingVoiceEnabled
+                ? AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(40)) : nil
+            try audioCapture.startRecording(discardingFirst: discard, stream: audio?.continuation)
             bubble.meter.reset()
             activityLabel = nil
             commandTimer =
@@ -530,6 +550,11 @@ final class LokiController: ObservableObject {
             graceStartedAt = nil
             phase = .listening
             announcer.announce("Listening", priority: .high)
+            if let audio {
+                beginVoiceStream(
+                    audio.stream, source: captureOrigin == .wake ? .wakeWord : .pushToTalk
+                )
+            }
         } catch {
             NSSound.beep()
             fail("Couldn't start the microphone.", detail: error.localizedDescription)
@@ -537,17 +562,22 @@ final class LokiController: ObservableObject {
     }
 
     private func stopAndSubmitVoice() {
+        let isStreaming = voiceStream != nil
         let recorded = audioCapture.stopRecording()
         _ = playListeningCue(named: "Pop")
         announcer.announce("Stopped listening")
+        partialTranscript = nil
+        bubble.meter.reset()
+        phase = .thinking
+        if isStreaming {
+            activityLabel = "Finalizing transcript"
+            return
+        }
         guard let wavData = recorded else {
-            bubble.meter.reset()
             fail("No audio was captured.", detail: nil)
             return
         }
-        bubble.meter.reset()
         activityLabel = nil
-        phase = .thinking
 
         pollTask?.cancel()
         pollTask = Task {
@@ -566,6 +596,94 @@ final class LokiController: ObservableObject {
                 await speakIfAppropriate("Sorry, I couldn't reach the Loki server.")
             }
         }
+    }
+
+    private func cancelVoiceStream() {
+        voiceStream?.cancel()
+        voiceStream = nil
+        partialTranscript = nil
+    }
+
+    private func beginVoiceStream(_ audio: AsyncThrowingStream<Data, Error>, source: VoiceActivationSource) {
+        let stream = VoiceStream(transport: client)
+        voiceStream = stream
+        activeJobId = nil
+        Task { [weak self] in
+            var reply: VoiceEvent?
+            var noSpeech = false
+            do {
+                let state = try await stream.run(audio: audio, source: source) { [weak self] update in
+                    for event in update.events {
+                        guard let self, self.voiceStream === stream else { return }
+                        switch event.type {
+                        case "transcript.partial":
+                            guard self.phase == .listening || self.phase == .confirming else { continue }
+                            let heard = (event.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            let partial = heard.isEmpty ? nil : heard
+                            if self.partialTranscript != partial { self.partialTranscript = partial }
+                        case "transcript.final":
+                            self.partialTranscript = nil
+                            self.activityLabel = nil
+                            if let text = event.text, !text.isEmpty {
+                                self.append(ChatMessage(role: .user, text: text))
+                            }
+                        case "voice.no_speech":
+                            noSpeech = true
+                        case "message":
+                            if self.consume(JobMessage(type: event.messageType ?? "", content: event.content ?? "")),
+                                self.pendingQuestion == nil, self.phase == .thinking {
+                                self.phase = .executing
+                            }
+                        case "question":
+                            if let text = event.text, !text.isEmpty { await self.presentQuestion(text) }
+                        case "assistant.text":
+                            reply = event
+                        default:
+                            break
+                        }
+                    }
+                }
+                guard let self, self.voiceStream === stream else { return }
+                switch state {
+                case .done where noSpeech:
+                    self.voiceFailed("No speech was recognized. Try again.")
+                case .done where reply?.status == "error":
+                    self.voiceFailed(reply?.text ?? "Loki couldn't complete the voice command.")
+                case .done where reply?.status == "cancelled":
+                    self.abandonCapture()
+                case .done:
+                    self.pendingQuestion = nil
+                    let message = reply?.text ?? ""
+                    let delivered = await self.deliverReply(display: message, spoken: message, speak: true)
+                    guard self.voiceStream === stream else { return }
+                    self.cancelVoiceStream()
+                    self.completeJob()
+                    if !delivered { self.announcer.announce("Done") }
+                case .cancelled:
+                    self.abandonCapture()
+                default:
+                    self.voiceFailed("Local speech recognition stopped. Try again or use text.")
+                }
+            } catch {
+                guard let self, self.voiceStream === stream else { return }
+                let message = (error as? LocalAPIError)?.localizedDescription
+                    ?? (error as? VoiceStreamError)?.localizedDescription
+                    ?? "Couldn't stream to the local Loki server. Check that it's running, then try again."
+                self.voiceFailed(message)
+            }
+        }
+    }
+
+    private func voiceFailed(_ message: String) {
+        cancelVoiceStream()
+        _ = audioCapture.stopRecording(submit: false)
+        commandTimer = nil
+        graceStartedAt = nil
+        pendingQuestion = nil
+        activeJobId = nil
+        speechOutput.stop()
+        phase = .error
+        fail(message, detail: nil)
     }
 
     /// Plays a built-in macOS sound when listening cues are enabled. Returns how many seconds of
@@ -606,20 +724,31 @@ final class LokiController: ObservableObject {
     func submitText() {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        guard canSubmitText else { return }
         inputText = ""
         append(ChatMessage(role: .user, text: trimmed))
         bubble.kick()
 
-        if pendingQuestion != nil, let jobId = activeJobId {
+        if let question = pendingQuestion, let id = voiceStream?.sessionID ?? activeJobId {
+            let stream = voiceStream
             pendingQuestion = nil
             speechOutput.stop()
             activityLabel = nil
             phase = .thinking
             Task {
                 do {
-                    try await client.sendReply(jobId: jobId, reply: trimmed)
+                    if stream != nil {
+                        try await client.sendVoiceReply(sessionID: id, reply: trimmed)
+                    } else {
+                        try await client.sendReply(jobId: id, reply: trimmed)
+                    }
                 } catch {
-                    fail("Your reply couldn't be delivered.", detail: Self.describe(error))
+                    guard voiceStream === stream, stream != nil || activeJobId == id else { return }
+                    pendingQuestion = question
+                    phase = .awaitingReply
+                    let message = "Your reply couldn't be delivered. Try again."
+                    append(ChatMessage(role: .error, text: message))
+                    announcer.announce(message, priority: .high)
                 }
             }
             return
@@ -651,25 +780,20 @@ final class LokiController: ObservableObject {
         var seenMessages = 0
         var hasExecuted = false
         let deadline = Date().addingTimeInterval(300)
-        var isFirstPoll = true
 
         while !Task.isCancelled && Date() < deadline {
-            if !isFirstPoll {
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-            isFirstPoll = false
-            if Task.isCancelled { return }
-
             let poll: JobPollResponse
             do {
-                poll = try await client.pollResult(jobId: jobId, waitMs: 400)
+                poll = try await client.pollResult(jobId: jobId, waitMs: 1000, after: seenMessages)
             } catch let error as LocalAPIError {
+                if Task.isCancelled { return }
                 await finishWithError(error.localizedDescription, detail: nil, speak: speakFinalReply)
                 return
             } catch {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 continue
             }
+            if Task.isCancelled { return }
 
             // Real progress from the backend: plan, thinking and executed-step entries.
             if poll.messages.count > seenMessages {
@@ -682,20 +806,8 @@ final class LokiController: ObservableObject {
             if poll.question != lastQuestion {
                 lastQuestion = poll.question
                 if let q = lastQuestion, !q.isEmpty {
-                    pendingQuestion = q
-                    append(ChatMessage(role: .assistant, text: q))
-                    if settings.openConversationForQuestions {
-                        setExpanded(true)
-                    }
-                    announcer.announce(q, priority: .high)
-                    if speaksAloud {
-                        phase = .responding
-                        await speechOutput.speak(q)
-                    } else {
-                        // Nothing is spoken, so no speech-end event will leave `.responding`.
-                        bubble.meter.reset()
-                        phase = .awaitingReply
-                    }
+                    await presentQuestion(q)
+                    if Task.isCancelled { return }
                 }
             }
 
@@ -719,6 +831,7 @@ final class LokiController: ObservableObject {
                 let spoken = payload?.spokenMessage ?? payload?.message ?? ""
                 let delivered = await deliverReply(
                     display: display, spoken: spoken, speak: speakFinalReply)
+                if Task.isCancelled { return }
                 completeJob()
                 // A reply announces itself; "Done" is only needed when there was no reply text.
                 if !delivered { announcer.announce("Done") }
@@ -735,6 +848,20 @@ final class LokiController: ObservableObject {
         }
         if !Task.isCancelled {
             fail("Loki took too long to respond.", detail: "No result after 5 minutes.")
+        }
+    }
+
+    private func presentQuestion(_ text: String) async {
+        pendingQuestion = text
+        append(ChatMessage(role: .assistant, text: text))
+        if settings.openConversationForQuestions { setExpanded(true) }
+        announcer.announce(text, priority: .high)
+        if speaksAloud {
+            phase = .responding
+            await speechOutput.speak(text)
+        } else {
+            bubble.meter.reset()
+            phase = .awaitingReply
         }
     }
 
@@ -815,6 +942,7 @@ final class LokiController: ObservableObject {
     }
 
     private func completeJob(success: Bool = true) {
+        activeJobId = nil
         activityLabel = nil
         bubble.meter.reset()
         guard phase != .listening else { return }

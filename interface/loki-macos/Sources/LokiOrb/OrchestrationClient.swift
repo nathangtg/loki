@@ -41,6 +41,11 @@ struct JobMessage: Decodable {
     let type: String
     let content: String
 
+    init(type: String, content: String) {
+        self.type = type
+        self.content = content
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         type = (try? c.decode(String.self, forKey: .type)) ?? ""
@@ -187,8 +192,11 @@ final class OrchestrationClient {
         return try JSONDecoder().decode(AcceptedJobResponse.self, from: data)
     }
 
-    func pollResult(jobId: String, waitMs: Int = 400) async throws -> JobPollResponse {
-        let query = waitMs > 0 ? [URLQueryItem(name: "wait_ms", value: String(waitMs))] : []
+    func pollResult(jobId: String, waitMs: Int = 400, after: Int = 0) async throws -> JobPollResponse {
+        let query = [
+            URLQueryItem(name: "wait_ms", value: String(waitMs)),
+            URLQueryItem(name: "after", value: String(after)),
+        ]
         var req = try await request("result/\(jobId)", method: "GET", query: query)
         req.timeoutInterval = 5
         let data = try await send(req, accepting: 404)
@@ -254,5 +262,80 @@ final class OrchestrationClient {
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
         req.httpBody = body
         _ = try? await send(req)
+    }
+}
+
+extension OrchestrationClient: VoiceTransport {
+    private struct CreatedVoiceSession: Decodable {
+        let sessionID: String
+        enum CodingKeys: String, CodingKey { case sessionID = "session_id" }
+    }
+
+    private struct VoiceAudioAck: Decodable {
+        let accepted: Bool
+        let nextSequence: Int
+        enum CodingKeys: String, CodingKey {
+            case accepted
+            case nextSequence = "next_sequence"
+        }
+    }
+
+    func createVoiceSession(source: VoiceActivationSource) async throws -> String {
+        var req = try await request("voice/session", method: "POST")
+        req.timeoutInterval = 8
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("1", forHTTPHeaderField: "X-Loki-Client-TTS")
+        req.httpBody = try JSONEncoder().encode(["activation_source": source.rawValue])
+        let response = try await send(req)
+        let id = try JSONDecoder().decode(CreatedVoiceSession.self, from: response).sessionID
+        _ = try voicePath(id, "events")
+        return id
+    }
+
+    func pushVoiceAudio(sessionID: String, sequence: Int, pcm: Data, final: Bool) async throws {
+        let query = [
+            URLQueryItem(name: "seq", value: String(sequence)),
+            URLQueryItem(name: "final", value: final ? "1" : "0"),
+        ]
+        var req = try await request(voicePath(sessionID, "audio"), method: "POST", query: query)
+        req.timeoutInterval = final ? 30 : 4
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.httpBody = pcm
+        let response = try await send(req)
+        let ack = try JSONDecoder().decode(VoiceAudioAck.self, from: response)
+        guard ack.accepted, ack.nextSequence == sequence + 1 else { throw VoiceStreamError.invalidResponse }
+    }
+
+    func pollVoiceEvents(sessionID: String, after: Int) async throws -> VoiceUpdate {
+        let query = [
+            URLQueryItem(name: "after", value: String(after)),
+            URLQueryItem(name: "wait_ms", value: "1000"),
+        ]
+        var req = try await request(voicePath(sessionID, "events"), method: "GET", query: query)
+        req.timeoutInterval = 4
+        let response = try await send(req)
+        return try JSONDecoder().decode(VoiceUpdate.self, from: response)
+    }
+
+    func sendVoiceReply(sessionID: String, reply: String) async throws {
+        var req = try await request(voicePath(sessionID, "reply"), method: "POST")
+        req.timeoutInterval = 5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(["reply": reply])
+        _ = try await send(req)
+    }
+
+    func cancelVoiceSession(sessionID: String) async {
+        guard let path = try? voicePath(sessionID, "cancel"),
+            var req = try? await request(path, method: "POST") else { return }
+        req.timeoutInterval = 2
+        _ = try? await send(req)
+    }
+
+    private func voicePath(_ sessionID: String, _ action: String) throws -> String {
+        guard sessionID.utf8.count == 32,
+            sessionID.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { throw VoiceStreamError.invalidResponse }
+        return "voice/session/\(sessionID)/\(action)"
     }
 }

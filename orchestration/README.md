@@ -40,6 +40,10 @@ STT runs on the ONNX CPU runtime, keeping the GPU and ANE 100% free for the LLM.
 
 `make stt` downloads the models and verifies their CRC32C checksums; `make verify` re-checks them later.
 
+The Mac app streams 100 ms packets of 16 kHz mono float32 PCM to the authenticated loopback `/voice/session` API. The event feed carries partial and final transcripts, progress, questions, and the result. Only a final audio marker can submit a command; a cancelled recording or a failed upload is never retried as a command. The Mac client speaks replies using its existing speech service. The batched `/assist/audio` endpoint remains available.
+
+Streaming uses the installed Moonshine models, including in strict offline mode. It does not fall back to LLM audio on a streaming error. If the recognizer is unavailable, use text or check your installation with `make verify`. To opt out of streaming, launch the Mac client with `LOKI_STREAMING_VOICE=0` to use the previous batch recording path.
+
 ## Text-to-Speech (Kokoro 82M 4-bit)
 
 LOKI pins `mlx-audio==0.5.4`, `misaki[en]==0.9.4`, and the `en-core-web-sm==3.8.0` language model for native Apple Silicon inference. Provision the selected model and `af_heart` voice in an explicit installation step:

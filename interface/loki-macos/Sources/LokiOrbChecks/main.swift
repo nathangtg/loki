@@ -4,6 +4,7 @@ import Foundation
 runSmokeChecks()
 runCoreSafetyChecks()
 runLocalAPIChecks()
+await runVoiceStreamChecks()
 
 if recordedFailures.isEmpty {
     print("All checks passed.")
