@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from src.graph.grammars import (
+    ACTION_GRAMMAR,
     CLICK_OR_SCROLL_GRAMMAR,
+    _constrain_index_grammar,
     build_skill_route_grammar_text,
     grammar_for_step,
     load_grammar,
 )
-from src.inference.mlx_grammar import MlxSchemaLogitsProcessor, build_mlx_logits_processor
+from src.inference.mlx_grammar import (
+    MlxSchemaLogitsProcessor,
+    SchemaConstraintState,
+    _build_vocab_table,
+    build_mlx_logits_processor,
+)
 
 
 class _MockTokenizer:
@@ -101,3 +109,182 @@ def test_skill_route_enum_masks_non_candidate_skills():
 
     cloned = proc.clone()
     assert cloned is not proc
+
+
+# ---------------------------------------------------------------------------
+# Equivalence oracle: the pre-index brute-force implementations of the two
+# hot masking methods, kept here so the indexed rewrite can be proven identical.
+# ---------------------------------------------------------------------------
+
+
+def _ref_mask_eos_only(vocab):
+    mask = np.zeros(vocab.vocab_size, dtype=bool)
+    for eid in vocab.eos_ids:
+        if eid < vocab.vocab_size:
+            mask[eid] = True
+    return mask
+
+
+def _ref_mask_literal_prefix(remaining_literal, vocab):
+    mask = np.zeros(vocab.vocab_size, dtype=bool)
+    if not remaining_literal:
+        return _ref_mask_eos_only(vocab)
+    for tid, s in enumerate(vocab.token_strs):
+        if not s or tid in vocab.eos_ids:
+            continue
+        if remaining_literal.startswith(s):
+            mask[tid] = True
+    if not mask.any():
+        ch = remaining_literal[0]
+        for tid, s in enumerate(vocab.token_strs):
+            if s.startswith(ch):
+                mask[tid] = True
+    return mask
+
+
+def _ref_mask_enum_in_quotes(typed_so_far, choices, vocab, after_quote_by_choice=None):
+    mask = np.zeros(vocab.vocab_size, dtype=bool)
+    matching = [c for c in choices if c.startswith(typed_so_far)]
+    if not matching:
+        return vocab.quote_close_mask.copy()
+
+    for tid, s in enumerate(vocab.token_strs):
+        if not s or tid in vocab.eos_ids:
+            continue
+        if '"' in s:
+            before_q, after_q = s.split('"', 1)
+            candidate = typed_so_far + before_q
+            if candidate in choices:
+                if not after_q:
+                    mask[tid] = True
+                elif after_quote_by_choice is not None:
+                    expected_after = after_quote_by_choice.get(candidate, "")
+                    if expected_after.startswith(after_q):
+                        mask[tid] = True
+        else:
+            candidate = typed_so_far + s
+            if any(c.startswith(candidate) for c in matching):
+                mask[tid] = True
+    return mask
+
+
+class _ReferenceSchemaConstraintState(SchemaConstraintState):
+    """`SchemaConstraintState` with the brute-force masking methods swapped back in."""
+
+    def _mask_literal_prefix(self, remaining_literal, vocab):
+        return _ref_mask_literal_prefix(remaining_literal, vocab)
+
+    def _mask_enum_in_quotes(self, typed_so_far, choices, vocab, after_quote_by_choice=None):
+        return _ref_mask_enum_in_quotes(typed_so_far, choices, vocab, after_quote_by_choice)
+
+
+# A richer synthetic vocabulary: multi-char prefixes, quote tokens, quote+tail
+# tokens, index tokens and skill names, so every branch of the index rewrite is hit.
+_EQUIV_VOCAB = [
+    "<|im_end|>",       # 0: EOS
+    " ",                # 1
+    "c",                # 2
+    "cl",               # 3
+    "cli",              # 4
+    "clic",             # 5
+    "click",            # 6
+    'click"',           # 7  (closes the quote exactly)
+    'click","',         # 8  (closes quote + begins the expected tail)
+    "n",                # 9
+    "navigate",         # 10
+    "read_page",        # 11
+    "scroll",           # 12
+    "fail",             # 13
+    "done",             # 14
+    '"',                # 15
+    '","',              # 16
+    '":"',              # 17
+    ',"target":"',      # 18
+    ',"url":"',         # 19
+    ',"reason":"',      # 20
+    "}",                # 21
+    "target",           # 22
+    "url",              # 23
+    "[00]",             # 24
+    "[03]",             # 25
+    "[99]",             # 26
+    "calendar",         # 27
+    "spotify",          # 28
+    "none",             # 29
+    "list_events_today",# 30
+]
+
+
+def _assert_same_masks(new_state, ref_state, vocab, prefixes):
+    for text in prefixes:
+        new_mask = new_state.allowed_mask(text, vocab)
+        ref_mask = ref_state.allowed_mask(text, vocab)
+        assert np.array_equal(new_mask, ref_mask), f"mask mismatch for prefix {text!r}"
+
+
+def test_indexed_literal_and_enum_masks_match_brute_force_on_action_grammar():
+    tok = _MockTokenizer(_EQUIV_VOCAB, eos_token_id=0)
+    vocab = _build_vocab_table(tok)
+    initial = '{"action":"'
+    new_state = SchemaConstraintState(ACTION_GRAMMAR, initial_prefix=initial)
+    ref_state = _ReferenceSchemaConstraintState(ACTION_GRAMMAR, initial_prefix=initial)
+
+    prefixes = [
+        "",
+        "c", "cl", "cli", "clic", "click", 'click"',
+        'click","t', 'click","target":"', 'click","target":"[00]"',
+        "n", "navigate", 'navigate","url":"', 'navigate","url":"h',
+        'read_page"', 'fail","reason":"', 'done"',
+    ]
+    _assert_same_masks(new_state, ref_state, vocab, prefixes)
+
+
+def test_indexed_literal_and_enum_masks_match_brute_force_on_index_tokens():
+    tok = _MockTokenizer(_EQUIV_VOCAB, eos_token_id=0)
+    vocab = _build_vocab_table(tok)
+    grammar_text = _constrain_index_grammar(ACTION_GRAMMAR, ("[00]", "[03]"))
+    initial = '{"action":"'
+    new_state = SchemaConstraintState(grammar_text, initial_prefix=initial)
+    ref_state = _ReferenceSchemaConstraintState(grammar_text, initial_prefix=initial)
+
+    prefixes = [
+        'click","target":"',
+        'click","target":"[',
+        'click","target":"[0',
+        'click","target":"[00',
+        'click","target":"[00]"',
+        'click","target":"[99]"',
+    ]
+    _assert_same_masks(new_state, ref_state, vocab, prefixes)
+
+
+def test_indexed_literal_and_enum_masks_match_brute_force_on_skill_route():
+    tok = _MockTokenizer(_EQUIV_VOCAB, eos_token_id=0)
+    vocab = _build_vocab_table(tok)
+    cal = type("Skill", (), {"name": "calendar", "intents": {"list_events_today": object()}})()
+    grammar_text = build_skill_route_grammar_text([cal])
+    initial = '{"skill":"'
+    new_state = SchemaConstraintState(grammar_text, initial_prefix=initial)
+    ref_state = _ReferenceSchemaConstraintState(grammar_text, initial_prefix=initial)
+
+    prefixes = [
+        "",
+        "c", "cal", "calendar", 'calendar"',
+        'calendar","intent":"', 'calendar","intent":"l', 'calendar","intent":"list_events_today"',
+        "n", "none", 'none"',
+    ]
+    _assert_same_masks(new_state, ref_state, vocab, prefixes)
+
+
+def test_indexed_enum_mask_matches_brute_force_with_after_quote_tail():
+    tok = _MockTokenizer(_EQUIV_VOCAB, eos_token_id=0)
+    vocab = _build_vocab_table(tok)
+    new_state = SchemaConstraintState(ACTION_GRAMMAR, initial_prefix="")
+    ref_state = _ReferenceSchemaConstraintState(ACTION_GRAMMAR, initial_prefix="")
+
+    choices = ["click", "navigate"]
+    after = {"click": ',"target":"', "navigate": ',"url":"'}
+    for typed in ("", "c", "cli", "click", "n", "navigate"):
+        new_mask = new_state._mask_enum_in_quotes(typed, choices, vocab, after)
+        ref_mask = ref_state._mask_enum_in_quotes(typed, choices, vocab, after)
+        assert np.array_equal(new_mask, ref_mask), f"enum mask mismatch for typed={typed!r}"
