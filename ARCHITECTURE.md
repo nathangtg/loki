@@ -9,6 +9,7 @@ flowchart TD
     A[Swift app: text or speech] -->|POST /assist or /assist/audio| B[server.handler]
     B --> C[server.pipeline: one run at a time]
     C --> D{graph.runner}
+    D -->|exact instant command| I[shared act node and SafetyGate, 0 LLM calls]
     D -->|known macro| M[replay macro, 0 LLM turns]
     D -->|known login playbook and credentials| L[replay login]
     D --> G
@@ -28,7 +29,7 @@ flowchart TD
     A -.->|poll /result/id| C
 ```
 
-Before the graph runs, `graph/runner.py` tries two shortcuts. A goal that succeeded before is replayed as a recorded accessibility-path macro with no LLM calls. A known website login is replayed from its playbook when credentials are available.
+Before the graph runs, `graph/runner.py` first checks a small set of exact instant commands. These run one action through the same `act` node and SafetyGate, without a model call or learned replay. For other goals, the runner can replay a recorded accessibility-path macro or a known website login when credentials are available. Strict offline mode skips all three routes.
 
 Inside the graph, each node does one job:
 

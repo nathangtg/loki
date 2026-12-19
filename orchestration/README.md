@@ -101,13 +101,22 @@ Prepare dependencies and weights on a connection with `make quickstart` from the
 - Moonshine verifies the installed artifacts, and speech does not silently switch to another engine if local STT is unavailable. Configured Kokoro uses its existing manifest checks. EmbeddingGemma and prompt compression are skipped; ranking uses the existing lexical scorer.
 - Local chat, application inventory, read-only Accessibility and the system audio volume/mute intents remain available. Browser operations, web search, other app controls, Shortcuts, saved macros and login playbooks are blocked. Restart without strict mode for those operations. Strict mode does not change macOS firewall settings or third-party application traffic.
 
+## Instant commands
+
+In the standard profile, `open Calculator`, `scroll up`, `scroll down`, `next tab`, and `previous tab` skip the planner and use no model calls. A spoken command can still need speech recognition first. Matching is case-insensitive and accepts a final period. Questions, compound requests, and other wording stay on the existing route.
+
+- `open Calculator` targets the built-in macOS app. It respects the orchestration server's Background or Drive configuration.
+- Scroll and tab commands require an open, focused Safari or Chrome window and Accessibility permission for the server. For example, with Safari focused, use the voice shortcut so the browser keeps focus. The server posts input only to the browser process and reports an error if it can't dispatch; it neither posts global input nor retries via the planner. Posting does not confirm that the browser scrolled or switched tabs.
+- Accepted commands still pass the shared SafetyGate and cancellation checks. Strict offline mode leaves this route off. Set `LOKI_INSTANT_COMMANDS=0` on the server to return these exact requests to the existing planner in the standard profile.
+
 ## Pipeline timing and benchmark
 
-The authenticated HTTP benchmark has two separate lanes. The first uses a simulated desktop, a synthetic WAV, and no models; it times submission, transcript availability, first feedback at the client, a simulated action with a verified postcondition, text reply, completion, and cancellation. The second uses actual verified local inference for a synthetic math question plus a read-only inventory check, without posting desktop input. Both retain failed runs and keep request/response content out of the report:
+The authenticated HTTP benchmark has two separate lanes. The first uses a simulated desktop, a synthetic WAV, and no models; it times submission, transcript availability, first feedback at the client, a simulated action with a verified postcondition, text reply, completion, and cancellation. Its `instant_calculator` case exercises the real instant route and SafetyGate with only the macOS launch simulated, and verifies one dispatch and zero LLM calls. Use the standard profile with instant commands enabled for that case. The second lane uses actual verified local inference for a synthetic math question plus a read-only inventory check, without posting desktop input. Both retain failed runs and keep request/response content out of the report:
 
 ```bash
 cd orchestration
 uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --http-fixture --runs 31
+uv run --frozen python scripts/benchmarks/benchmark_pipeline.py --http-fixture --only instant_calculator --runs 31
 LOKI_OFFLINE_STRICT=1 uv run --offline --frozen python scripts/benchmarks/benchmark_pipeline.py --http-local --runs 31
 ```
 

@@ -15,3 +15,6 @@ def test_http_benchmark_observes_real_dispatch_with_fake_app_state():
     cancel = rows["cancel"]["raw"][1]["clocks_ms"]
     assert cancel["cancel_ack_ms"] >= 0
     assert cancel["cancel_observed_ms"] >= 0
+    instant = rows["instant_calculator"]["raw"][1]
+    assert instant["llm_calls"] == 0
+    assert instant["clocks_ms"]["completion_ms"] >= instant["clocks_ms"]["first_action_posted_ms"]
