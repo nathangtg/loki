@@ -322,6 +322,7 @@ final class LokiController: ObservableObject {
     // MARK: - Window / UI intents
 
     func toggleVoice() {
+        guard backendAvailable else { return }
         bubble.kick()
         if speechOutput.isSpeaking {
             speechOutput.stop()
@@ -739,7 +740,7 @@ final class LokiController: ObservableObject {
     func submitText() {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard canSubmitText else { return }
+        guard canSubmitText, backendAvailable else { return }
         inputText = ""
         append(ChatMessage(role: .user, text: trimmed))
         bubble.kick()
@@ -791,6 +792,15 @@ final class LokiController: ObservableObject {
                 fail("Couldn't reach the Loki server.", detail: Self.describe(error))
             }
         }
+    }
+
+    private var backendAvailable: Bool {
+        let backend = ManagedBackend.shared
+        if backend.isManaged && backend.state != .connected {
+            showOnboarding()
+            return false
+        }
+        return true
     }
 
     // MARK: - Job lifecycle

@@ -197,20 +197,33 @@ private final class LocalAPICredential: @unchecked Sendable {
     }
 }
 
+@MainActor
 final class OrchestrationClient {
-    private let endpoint: LocalAPIEndpoint?
+    private enum BackendUnavailable: LocalizedError {
+        case starting
+
+        var errorDescription: String? { "Loki's local backend is not running. Check Permissions & Health." }
+    }
+
+    private let externalEndpoint: LocalAPIEndpoint?
+    private let launchConnection: ManagedBackend.Connection?
     private let session = URLSession(
         configuration: LocalAPITransport.configuration(), delegate: LocalAPITransport(),
         delegateQueue: nil
     )
 
-    var baseURLString: String { endpoint?.url.absoluteString ?? "Invalid local server address" }
+    private var managedConnection: ManagedBackend.Connection? { launchConnection ?? ManagedBackend.shared.connection }
+    private var endpoint: LocalAPIEndpoint? { managedConnection?.endpoint ?? externalEndpoint }
+    var baseURLString: String {
+        endpoint?.url.absoluteString ?? (ManagedBackend.shared.isManaged ? "Managed by Loki" : "Invalid local server address")
+    }
 
-    init() {
+    init(launchConnection: ManagedBackend.Connection? = nil) {
+        self.launchConnection = launchConnection
         let baseStr =
             ProcessInfo.processInfo.environment["LOKI_ORCHESTRATION_BASE"]
             ?? "http://127.0.0.1:9820"
-        endpoint = try? LocalAPIEndpoint(baseStr)
+        externalEndpoint = ManagedBackend.shared.isManaged ? nil : (try? LocalAPIEndpoint(baseStr))
     }
 
     deinit { session.invalidateAndCancel() }
@@ -218,6 +231,10 @@ final class OrchestrationClient {
     private func request(_ path: String, method: String, query: [URLQueryItem] = []) async throws
         -> URLRequest
     {
+        if let connection = managedConnection {
+            return try connection.endpoint.authorizedRequest(path, method: method, token: connection.token, query: query)
+        }
+        if ManagedBackend.shared.isManaged { throw BackendUnavailable.starting }
         guard let endpoint else { throw LocalAPIError.invalidEndpoint }
         let token = try await LocalAPICredential.shared.token()
         return try endpoint.authorizedRequest(path, method: method, token: token, query: query)
@@ -226,7 +243,13 @@ final class OrchestrationClient {
     private func send(_ request: URLRequest, accepting expectedStatus: Int? = nil) async throws
         -> Data
     {
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
+        if ManagedBackend.shared.isManaged, launchConnection == nil,
+            let auth = request.value(forHTTPHeaderField: "Authorization"),
+            managedConnection.map({ "Bearer \($0.token)" }) != auth {
+            throw BackendUnavailable.starting
+        }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 { throw LocalAPIError.unauthorized }
         if http.statusCode == 403 {
@@ -300,6 +323,11 @@ final class OrchestrationClient {
         req.timeoutInterval = 5
         let data = try await send(req, accepting: 503)
         return try JSONDecoder().decode(ServerReadiness.self, from: data)
+    }
+
+    func setupVoice() async throws {
+        let req = try await request("voice/setup", method: "POST")
+        _ = try await send(req, accepting: 409)
     }
 
     func fetchModels(ollamaHost: String? = nil) async throws -> ModelInventory {
