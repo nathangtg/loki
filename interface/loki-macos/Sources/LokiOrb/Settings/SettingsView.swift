@@ -14,6 +14,8 @@ final class ServerCheckModel: ObservableObject {
 
     @Published private(set) var state: State = .unchecked
     @Published private(set) var readiness: ServerReadiness?
+    @Published private(set) var settingUpVoice = false
+    @Published private(set) var voiceSetupError: String?
     private let client = OrchestrationClient()
 
     func check() {
@@ -40,6 +42,29 @@ final class ServerCheckModel: ObservableObject {
         }
     }
 
+    func setupVoice() {
+        guard !settingUpVoice else { return }
+        voiceSetupError = nil
+        settingUpVoice = true
+        Task {
+            defer { settingUpVoice = false }
+            do {
+                let backend = ManagedBackend.shared
+                let connection = backend.connection?.token
+                try await client.setupVoice()
+                for _ in 0..<300 {
+                    guard backend.connection?.token == connection, backend.state == .connected else { return }
+                    let result = try await client.checkReadiness()
+                    readiness = result
+                    if result.components["voice_input"]?.state != "starting" { return }
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+                voiceSetupError = "Voice setup is taking longer than expected. Check the server status again."
+            } catch {
+                voiceSetupError = "Could not set up voice. Check the local backend and retry."
+            }
+        }
+    }
 }
 
 enum SettingsTab: String, Hashable {
@@ -378,6 +403,7 @@ private struct InAppShortcutRow: View {
 private struct AboutSettingsTab: View {
     let serverAddress: String
     @StateObject private var check = ServerCheckModel()
+    @ObservedObject private var backend = ManagedBackend.shared
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -388,7 +414,7 @@ private struct AboutSettingsTab: View {
         Form {
             Section {
                 LabeledContent("Loki", value: "Version \(version)")
-                LabeledContent("Server", value: serverAddress)
+                LabeledContent("Server", value: backend.connection?.endpoint.url.absoluteString ?? serverAddress)
                 HStack {
                     Button("Check Server") { check.check() }
                         .disabled(check.state == .checking)
@@ -412,9 +438,21 @@ private struct AboutSettingsTab: View {
                         }
                     }
                 }
+                if backend.isManaged && backend.state == .connected
+                    && check.readiness?.profile == "standard"
+                    && check.readiness?.components["voice_input"]?.state != "ready" {
+                    Button(check.settingUpVoice ? "Setting Up Voice…" : "Download Voice Models") {
+                        check.setupVoice()
+                    }.disabled(check.settingUpVoice)
+                    if let error = check.voiceSetupError {
+                        Text(error).font(.callout).foregroundColor(.secondary)
+                    }
+                }
             } footer: {
                 Text(
-                    "Loki connects only to the local Mac. Set LOKI_ORCHESTRATION_BASE to change the loopback port."
+                    backend.isManaged
+                        ? "Loki starts its own local backend. Voice models download only when you ask."
+                        : "Loki connects only to the local Mac. Set LOKI_ORCHESTRATION_BASE to change the loopback port."
                 )
                 .font(.callout)
                 .foregroundColor(.secondary)
@@ -422,6 +460,8 @@ private struct AboutSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { if backend.isManaged { check.check() } }
+        .onChange(of: backend.state) { _ in check.check() }
     }
 
     @ViewBuilder
