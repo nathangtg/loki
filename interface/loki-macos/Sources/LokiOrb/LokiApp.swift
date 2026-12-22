@@ -138,6 +138,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeRenderingVisibility()
         statusItemController = StatusItemController(controller: controller, commands: commands)
         updateRendering()
+        let backend = ManagedBackend.shared
+        if backend.isManaged {
+            backend.$state.sink { [weak self] state in
+                guard let self, state.canRetry else { return }
+                self.controller.emergencyStop()
+                self.onboardingWindow.show()
+            }.store(in: &cancellables)
+            backend.start()
+        }
         if !settings.hasCompletedOnboarding {
             onboardingWindow.show()
         }
@@ -168,6 +177,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        ManagedBackend.shared.stop()
     }
 
     // MARK: - Focus

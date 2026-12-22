@@ -35,6 +35,22 @@ LOKI pairs a native SwiftUI menu-bar app (`LokiOrb`) with a local Python orchest
 
 ## Quick start
 
+### Homebrew
+
+Once a release is published to the tap, install it on **Apple Silicon with macOS 15 or later**:
+
+```bash
+brew install --cask nathangtg/loki/loki
+```
+
+Open **Loki** from Applications. On the first launch, it installs its bundled Python dependencies locally, then starts its own backend. Subsequent launches reuse that environment. Quit Loki from its menu bar item to stop the backend. If setup or startup fails, use **Retry Startup** in **Permissions & Health**. If you already have an older `uv` installed, upgrade to `uv` 0.14.0 or later with `brew upgrade uv`.
+
+In **Settings → Models**, use Apple Foundation Models if Apple Intelligence is available (macOS 26+), select or download a local GGUF, or connect to an existing Ollama server. For voice input, grant microphone access and choose **Download Voice Models** in **Settings → About**. Allow Accessibility when you want Loki to operate apps. Neither text nor voice model weights are downloaded automatically on first launch.
+
+Use `brew upgrade --cask nathangtg/loki/loki` to upgrade the app. Settings and downloaded models in `~/Library/Application Support/LOKI` stay in place when you upgrade or uninstall. See [RELEASING.md](RELEASING.md) for the maintainer workflow.
+
+### From source
+
 **Requirements:** macOS 13+ (14+ for optional vision fallback), Apple Silicon recommended, [`uv`](https://docs.astral.sh/uv/), Python 3.12, Xcode Command Line Tools (`xcode-select --install`), and ~5 GB disk space.
 
 ```bash

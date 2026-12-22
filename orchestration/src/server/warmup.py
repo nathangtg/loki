@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from src.graph.llm import call_llm
@@ -8,9 +9,12 @@ from src.inference.config import INFER_MODE
 from src.knowledge.app_knowledge import AppKnowledge
 from src.knowledge.site_knowledge import SiteKnowledge
 from src.knowledge.vector_store import VectorStore, get_embedding_model
+from src.paths import STATE_DIR
 from src.runtime_policy import OfflinePolicyError, strict_offline
 from src.server.config import LOGGER, TTS_BACKEND, get_stt_engine, get_system_tts_adapter, get_tts_adapter
-from src.server.readiness import set_component
+from src.server.readiness import set_component, set_starting
+
+_voice_lock = threading.Lock()
 
 
 def warmup() -> None:
@@ -28,6 +32,15 @@ def warmup() -> None:
 
 
 def _warmup_stt() -> None:
+    if not _voice_lock.acquire(blocking=False):
+        return
+    try:
+        _load_stt()
+    finally:
+        _voice_lock.release()
+
+
+def _load_stt() -> None:
     LOGGER.info("Warmup: pre-loading STT speculative engine")
     try:
         engine = get_stt_engine()
@@ -41,8 +54,35 @@ def _warmup_stt() -> None:
         set_component("voice_input", ready=True)
         LOGGER.info("Warmup: STT speculative engine loaded and resident in Unified Memory.")
     except Exception as exc:
-        set_component("voice_input", ready=False, detail="Prepare and verify Moonshine with make stt and make verify.")
+        detail = (
+            "Set up voice in Loki to download and verify Moonshine."
+            if STATE_DIR is not None
+            else "Prepare and verify Moonshine with make stt and make verify."
+        )
+        set_component("voice_input", ready=False, detail=detail)
         LOGGER.warning("Warmup: STT engine init failed — %s", exc)
+
+
+def start_voice_setup() -> bool:
+    if not _voice_lock.acquire(blocking=False):
+        return False
+
+    def prepare() -> None:
+        try:
+            from src.audio.stt.provision import prepare_voice_models
+
+            if prepare_voice_models():
+                raise RuntimeError("Voice model verification failed.")
+            _load_stt()
+        except Exception:
+            LOGGER.warning("Voice model setup failed.")
+            set_component("voice_input", ready=False, detail="Could not set up voice. Check your connection and retry.")
+        finally:
+            _voice_lock.release()
+
+    set_starting("voice_input", "Downloading and verifying voice models…")
+    threading.Thread(target=prepare, daemon=True, name="loki-voice-setup").start()
+    return True
 
 
 def _warmup_system_tts() -> None:

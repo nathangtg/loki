@@ -3,16 +3,15 @@ from __future__ import annotations
 import json
 import logging
 import re
-from pathlib import Path
 
+from src.paths import DATA_DIR
 from src.skills.applescript_utils import run_applescript, escape_as_string
 from src.skills.base import Skill, SkillIntent
 from src.skills.sdef_parser import fetch_sdef_xml, parse_sdef_commands, parse_sdef_properties
 
 LOGGER = logging.getLogger(__name__)
 
-_DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
-_CACHE_FILE = _DATA_DIR / "discovered_skills.json"
+_CACHE_FILE = DATA_DIR / "discovered_skills.json"
 
 
 def _slugify(text: str) -> str:
@@ -32,7 +31,7 @@ def _load_cache() -> dict:
 
 def _save_cache(cache: dict) -> None:
     try:
-        _DATA_DIR.mkdir(parents=True, exist_ok=True)
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(_CACHE_FILE, "w") as f:
             json.dump(cache, f, indent=2)
     except Exception as exc:

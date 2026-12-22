@@ -17,6 +17,7 @@ from src.inference.apple_fm import AppleFMError
 from src.inference.hf_gguf import HFDownloadError, HFGatedRepoError
 from src.inference.llm import LLMBusyError
 from src.inference.ollama import OllamaError
+from src.paths import STATE_DIR
 from src.runtime_memory import is_constrained
 from src.runtime_policy import OFFLINE_BLOCKED, OfflinePolicyError, strict_offline
 from src.server import models_api
@@ -39,6 +40,7 @@ from src.server.pipeline import run_pipeline_async, stop_system_speech
 from src.server.readiness import readiness
 from src.server.screen_buffer import get_screen_buffer
 from src.server.voice import cancel_voice_sessions, get_voice_manager
+from src.server.warmup import start_voice_setup
 from src.tools.utils.cgevent_poster import get_poster
 from src.voice.exceptions import VoiceError
 from src.voice.session import MAX_AUDIO_CHUNK_BYTES
@@ -202,6 +204,12 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._handle_reply()
         if path == "/voice/session":
             return self._handle_voice_create_session()
+        if path == "/voice/setup" and STATE_DIR is not None:
+            if strict_offline():
+                return self._respond(403, {"status": "error", "message": OFFLINE_BLOCKED})
+            if not start_voice_setup():
+                return self._respond(409, {"status": "error", "message": "Voice setup is already in progress."})
+            return self._respond(202, {"status": "starting"})
         if path == "/runtime/evict":
             return self._handle_runtime_evict()
         if path == "/runtime/throttle":

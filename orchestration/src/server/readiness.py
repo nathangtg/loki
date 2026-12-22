@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import threading
 
+from src.paths import STATE_DIR
 from src.runtime_memory import memory_profile, phys_footprint
 from src.runtime_policy import strict_offline
 
@@ -11,6 +12,8 @@ _components = {name: {"state": "starting"} for name in ("text", "voice_input", "
 
 
 def _host_app_hint() -> str:
+    if STATE_DIR is not None:
+        return "Loki.app"
     term = (os.getenv("TERM_PROGRAM") or "").strip()
     mapping = {
         "Apple_Terminal": "Terminal",
@@ -28,6 +31,11 @@ def set_component(name: str, *, ready: bool, detail: str | None = None) -> None:
         value["detail"] = detail
     with _lock:
         _components[name] = value
+
+
+def set_starting(name: str, detail: str) -> None:
+    with _lock:
+        _components[name] = {"state": "starting", "detail": detail}
 
 
 def readiness() -> tuple[int, dict]:

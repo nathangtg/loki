@@ -3,14 +3,14 @@ from __future__ import annotations
 import json
 import logging
 import time
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from src.paths import DATA_DIR
+
 LOGGER = logging.getLogger(__name__)
 
-_PLAYBOOK_DIR = Path(__file__).resolve().parent.parent.parent
-_PLAYBOOK_FILE = _PLAYBOOK_DIR / "data" / "playbooks.json"
+_PLAYBOOK_FILE = DATA_DIR / "playbooks.json"
 
 _LOGIN_ACTIONS = {"navigate", "click", "type_text", "key_combo"}
 _MAX_ACTIONS = 20
@@ -43,7 +43,7 @@ def extract_domain(url: str) -> str:
 
 
 def _infer_target_domain(goal: str) -> str:
-    known_sites_path = _PLAYBOOK_DIR / "data" / "known_sites.json"
+    known_sites_path = DATA_DIR / "known_sites.json"
     if not known_sites_path.exists():
         return ""
 

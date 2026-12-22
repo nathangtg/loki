@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ModelsSettingsTab: View {
     @StateObject private var model = ModelsViewModel()
+    @ObservedObject private var backend = ManagedBackend.shared
 
     var body: some View {
         ScrollView {
@@ -64,6 +65,10 @@ struct ModelsSettingsTab: View {
             .padding(18)
         }
         .onAppear { model.refresh() }
+        .onChange(of: backend.state) { state in
+            if state == .connected { model.refresh() }
+            else if state.canRetry { model.backendStopped() }
+        }
     }
 
     // MARK: - Active Model Card
