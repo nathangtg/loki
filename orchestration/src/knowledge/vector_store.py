@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from pathlib import Path
 from typing import Any, Optional
 
 from src.inference.embeddings import (  # noqa: F401
@@ -20,10 +19,11 @@ from src.inference.embeddings import (  # noqa: F401
     embed_query,
     get_embedding_model,
 )
+from src.paths import DATA_DIR
 
 LOGGER = logging.getLogger(__name__)
 
-_QDRANT_PATH = str(Path(__file__).resolve().parent.parent.parent / "data" / "qdrant_data")
+_QDRANT_PATH = str(DATA_DIR / "qdrant_data")
 _COLLECTION = "loki_knowledge"
 
 

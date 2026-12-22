@@ -169,7 +169,7 @@ jobs:
           bash scripts/smoke-homebrew-app.sh "$app" "$RELEASE_VERSION"
           sha="$(shasum -a 256 "$zip" | cut -d ' ' -f 1)"
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
-          printf 'Final ZIP SHA-256: `%s`\n' "$sha" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Final ZIP SHA-256: %s\n' "$sha" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     needs: [build, check-signed]

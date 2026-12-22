@@ -30,11 +30,12 @@ final class ManagedBackend: ObservableObject {
     }
 
     private enum Failure: LocalizedError {
-        case dependencies, payload, setup, startup, exited
+        case dependencies, outdatedUV, payload, setup, startup, exited
 
         var errorDescription: String? {
             switch self {
             case .dependencies: return "Homebrew's uv or Python 3.12 is missing. Reinstall Loki with Homebrew."
+            case .outdatedUV: return "Loki needs uv 0.14.0 or later. Upgrade uv with Homebrew, then retry."
             case .payload: return "The Loki backend bundle is incomplete. Reinstall Loki with Homebrew."
             case .setup: return "Loki could not set up its Python environment. Check available disk space and retry."
             case .startup: return "Loki could not start its local backend. Retry or reinstall Loki."
@@ -136,6 +137,14 @@ final class ManagedBackend: ObservableObject {
         }
 
         state = .installing
+        let versionOutput = Pipe()
+        try await runSetup(uv, ["--version"], stdout: versionOutput)
+        let data = versionOutput.fileHandleForReading.readDataToEndOfFile()
+        let components = String(data: data, encoding: .utf8)?.split(separator: " ").dropFirst().first?
+            .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".").compactMap { Int($0) }
+        guard let components, components.count == 3, !components.lexicographicallyPrecedes([0, 14, 0]) else {
+            throw Failure.outdatedUV
+        }
         // A venv cannot be moved after installation; publish its name only after sync succeeds.
         let id = UUID().uuidString
         let venv = root.appendingPathComponent(id, isDirectory: true)
@@ -155,14 +164,18 @@ final class ManagedBackend: ObservableObject {
         return python
     }
 
-    private func runSetup(_ executable: URL, _ arguments: [String]) async throws {
+    private func runSetup(_ executable: URL, _ arguments: [String], stdout: Pipe? = nil) async throws {
         let child = Process()
         child.executableURL = executable
         child.arguments = arguments
         child.currentDirectoryURL = stateDirectory
         child.environment = environment
         child.standardInput = FileHandle.nullDevice
-        child.standardOutput = FileHandle.nullDevice
+        if let stdout {
+            child.standardOutput = stdout
+        } else {
+            child.standardOutput = FileHandle.nullDevice
+        }
         child.standardError = FileHandle.nullDevice
         try child.run()
         process = child
