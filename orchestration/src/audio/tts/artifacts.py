@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.paths import WEIGHTS_DIR
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MANIFEST_PATH = PROJECT_ROOT / "model-manifests" / "kokoro-82m-4bit.json"
-DEFAULT_MODEL_DIR = PROJECT_ROOT / "weights" / "tts" / "kokoro-82m-4bit"
+DEFAULT_MODEL_DIR = WEIGHTS_DIR / "tts" / "kokoro-82m-4bit"
 MODEL_PATH_ENV = "LOKI_TTS_MODEL_PATH"
 _REVISION_PATTERN = re.compile(r"[0-9a-f]{40}")
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")

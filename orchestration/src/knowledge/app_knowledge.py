@@ -4,13 +4,12 @@ import json
 import logging
 import os
 import re
-from pathlib import Path
+
+from src.paths import DATA_DIR
 
 LOGGER = logging.getLogger(__name__)
 
-_KNOWN_APPS_FILE = (
-    Path(__file__).resolve().parent.parent.parent / "data" / "known_apps.json"
-)
+_KNOWN_APPS_FILE = DATA_DIR / "known_apps.json"
 
 FORBIDDEN_CHARS = {
     ";", "&", "|", "$", "`", "<", ">", "(", ")", '"', "'",
