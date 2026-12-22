@@ -128,6 +128,7 @@ final class ManagedBackend: ObservableObject {
         guard version.range(of: #"\A[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil else {
             throw Failure.payload
         }
+        try fm.createDirectory(at: stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let root = stateDirectory.appendingPathComponent("runtimes/\(version)", isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let marker = root.appendingPathComponent("ready")

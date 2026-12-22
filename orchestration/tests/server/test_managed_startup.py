@@ -7,6 +7,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
@@ -23,19 +24,21 @@ def test_managed_backend_owns_an_ephemeral_authenticated_port_and_exits_on_paren
         "LOKI_LLM_BACKEND": "llamacpp",
     }
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with socket.socket() as occupied, subprocess.Popen(
-        [sys.executable, "-B", str(server), "--managed", "--port", "0"],
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    ) as child:
+    with socket.socket() as occupied, ExitStack() as stack:
         occupied.bind(("127.0.0.1", 0))
         occupied.listen()
+        other_port = occupied.getsockname()[1]
+        child = stack.enter_context(subprocess.Popen(
+            [sys.executable, "-B", str(server), "--managed", "--port", str(other_port)],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ))
         try:
             assert select.select([child.stdout], [], [], 20)[0], "No startup handshake"
             port = int(child.stdout.readline())
-            assert 0 < port < 65536 and port != occupied.getsockname()[1]
+            assert 0 < port < 65536 and port != other_port
             url = f"http://127.0.0.1:{port}"
             for headers in ({}, {"Authorization": f"Bearer {secrets.token_hex(32)}"}):
                 with pytest.raises(urllib.error.HTTPError) as exc:

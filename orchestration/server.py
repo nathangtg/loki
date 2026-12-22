@@ -9,8 +9,9 @@ import threading
 from pathlib import Path
 
 
-def _watch_parent() -> None:
-    os.read(sys.stdin.fileno(), 1)
+def _watch_parent(parent_fd: int) -> None:
+    with os.fdopen(parent_fd, "rb") as parent:
+        parent.read(1)
     os.kill(os.getpid(), signal.SIGTERM)
     # Bound cleanup time even if a native dependency is stuck.
     threading.Event().wait(5)
@@ -32,12 +33,16 @@ def main() -> int:
     if args.managed:
         if not inherited_token:
             parser.error("Managed startup requires an inherited API credential.")
+        os.umask(0o077)
         os.environ["LOKI_MANAGED"] = "1"
         signal.signal(signal.SIGTERM, _terminate)
         # Keep startup logs (including native library output) off the control pipe.
         handshake = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="ascii")
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-        threading.Thread(target=_watch_parent, daemon=True, name="loki-parent").start()
+        parent_fd = os.dup(sys.stdin.fileno())
+        with open(os.devnull, "rb") as devnull:
+            os.dup2(devnull.fileno(), sys.stdin.fileno())
+        threading.Thread(target=_watch_parent, args=(parent_fd,), daemon=True, name="loki-parent").start()
     else:
         os.environ.pop("LOKI_MANAGED", None)
 
