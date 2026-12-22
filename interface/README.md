@@ -89,13 +89,15 @@ make interface    # build and run the macOS app (second terminal)
 
 ## Building Loki.app
 
+Homebrew releases include a Developer ID-signed, notarized app with a managed Python backend. Open that app from Applications; it starts and stops its backend without the development commands below. See [RELEASING.md](../RELEASING.md) for the packaging and publishing workflow. `make app` and `make app-stable` are for local development and still use a separately started backend.
+
 ```bash
 make app            # from the repository root; builds .build/Loki.app (release, ad-hoc signed)
 make open-app       # build, then open it
 # or: interface/loki-macos/scripts/bundle.sh
 ```
 
-`scripts/bundle.sh` runs `swift build -c release`, copies the binary and `Resources/Info.plist` into `Loki.app`, generates `AppIcon.icns` (the app renders its own icon with `LokiOrb --export-icon <dir>`, and `iconutil` packs it), sets the build number from the commit count, and signs with `codesign --force --deep --sign -`. Set `SWIFT_BUILD_FLAGS` to pass extra flags to `swift build` (for example `--disable-sandbox` in a restricted environment).
+`scripts/bundle.sh` runs `swift build -c release`, copies the binary and `Resources/Info.plist` into `Loki.app`, generates `AppIcon.icns` (the app renders its own icon with `LokiOrb --export-icon <dir>`, and `iconutil` packs it), sets the build number from the commit count, and signs the helper and app separately. Set `SWIFT_BUILD_FLAGS` to pass extra flags to `swift build` (for example `--disable-sandbox` in a restricted environment).
 
 Check it with `codesign --verify --deep --strict interface/loki-macos/.build/Loki.app` and `plutil -lint interface/loki-macos/.build/Loki.app/Contents/Info.plist`.
 
