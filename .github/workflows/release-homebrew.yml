@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing stable tag on main (vX.Y.Z)
+        description: Stable tag already pushed to this repository (vX.Y.Z)
         required: true
         type: string
       mode:
@@ -43,9 +43,22 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
-          commit="$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")"
-          git merge-base --is-ancestor "$commit" HEAD
+          if ! [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Enter a stable release tag in the form vX.Y.Z (for example, v0.2.0).'
+            exit 1
+          fi
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "::error::Tag $RELEASE_TAG was not found. Create it on the release commit on main, push it to origin, then rerun."
+            exit 1
+          fi
+          if ! commit="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")"; then
+            echo "::error::Tag $RELEASE_TAG must point to a commit."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$commit" HEAD; then
+            echo "::error::Tag $RELEASE_TAG does not point to a commit on main."
+            exit 1
+          fi
           git switch --detach "$commit"
           printf 'commit=%s\nversion=%s\n' "$commit" "${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Set up the build tools

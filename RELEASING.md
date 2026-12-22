@@ -21,6 +21,17 @@ The app and ZIP are released from `nathangtg/loki`. Homebrew reads `Casks/loki.r
 3. Run the same tag in `publish` mode. It builds again, Developer ID-signs, notarizes, staples, and tests the extracted signed archive on macOS 26. Before approving `homebrew-publish`, download the `loki-homebrew-signed` artifact and follow the hardware checks below. On approval, GitHub publishes `Loki-X.Y.Z-macos-arm64.zip`; the tap job downloads the public ZIP, verifies its SHA-256, and updates `Casks/loki.rb`.
 4. Check the published install on a clean Apple Silicon Mac: `brew install --cask nathangtg/loki/loki`. Use the fully qualified cask so Homebrew does not resolve a different package named `loki`.
 
+For example, to release `v0.2.0` from the current tip of `main`:
+
+```bash
+git fetch origin main
+git tag -a v0.2.0 origin/main -m "Loki 0.2.0"
+git push origin refs/tags/v0.2.0
+git ls-remote --exit-code --tags origin refs/tags/v0.2.0
+```
+
+A version typed into the workflow or listed in `CHANGELOG.md` is not a Git tag. The workflow does not create a tag in either mode.
+
 ## Hardware checks
 
 - Test on macOS 15 and a current supported macOS using a clean user. Open the signed candidate from Finder without a source checkout or Terminal environment. Check Gatekeeper, first-launch Python setup, and the second launch reusing that environment.
