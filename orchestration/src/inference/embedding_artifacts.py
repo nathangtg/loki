@@ -7,9 +7,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.paths import WEIGHTS_DIR
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = PROJECT_ROOT / "model-manifests" / "embeddinggemma-300m-gguf.json"
-DEFAULT_MODEL_DIR = PROJECT_ROOT / "weights" / "embeddings"
+DEFAULT_MODEL_DIR = WEIGHTS_DIR / "embeddings"
 MODEL_PATH_ENV = "LOKI_EMBED_GGUF_PATH"
 _REVISION_PATTERN = re.compile(r"[0-9a-f]{40}")
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
