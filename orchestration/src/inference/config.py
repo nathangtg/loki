@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from src.paths import STATE_DIR
 from src.runtime_memory import is_constrained, memory_profile
 
 LOGGER = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ def model_selection_path() -> Path:
     override = os.getenv("LOKI_MODEL_CONFIG_PATH", "").strip()
     if override:
         return Path(override).expanduser()
-    return Path.home() / ".config" / "loki" / "model_selection.json"
+    return (STATE_DIR or Path.home() / ".config" / "loki") / "model_selection.json"
 
 
 def load_saved_model_selection() -> dict[str, Any]:

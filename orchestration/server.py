@@ -1,46 +1,84 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
+import signal
+import sys
 import threading
 from pathlib import Path
 
-from dotenv import load_dotenv
 
-_inherited_api_token = os.environ.get("LOKI_API_TOKEN")
-_env_file = Path(__file__).resolve().parent.parent / ".env"
-if not _env_file.exists():
-    _env_file = Path(__file__).resolve().parent / ".env"
-load_dotenv(_env_file, override=False)
-os.environ.pop("LOKI_API_TOKEN", None)
+def _watch_parent() -> None:
+    os.read(sys.stdin.fileno(), 1)
+    os.kill(os.getpid(), signal.SIGTERM)
+    # Bound cleanup time even if a native dependency is stuck.
+    threading.Event().wait(5)
+    os._exit(1)
 
-os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-from src.runtime_policy import configure_offline_environment
-
-configure_offline_environment()
-
-from src.inference.config import log_memory_profile
-from src.inference.llm import get_active_llm_state
-from src.server.config import LOGGER
-from src.server.handler import LokiHTTPServer
-from src.server.job_store import start_job_sweeper
-from src.server.local_auth import LocalAuthError, load_local_api_token
-from src.server.warmup import warmup
+def _terminate(_signum: int, _frame: object) -> None:
+    raise SystemExit(0)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Loki orchestration server")
     parser.add_argument("--port", type=int, default=9820)
+    parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
+    inherited_token = os.environ.pop("LOKI_API_TOKEN", None)
+    handshake = None
+    if args.managed:
+        if not inherited_token:
+            parser.error("Managed startup requires an inherited API credential.")
+        os.environ["LOKI_MANAGED"] = "1"
+        signal.signal(signal.SIGTERM, _terminate)
+        # Keep startup logs (including native library output) off the control pipe.
+        handshake = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="ascii")
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        threading.Thread(target=_watch_parent, daemon=True, name="loki-parent").start()
+    else:
+        os.environ.pop("LOKI_MANAGED", None)
+
+    from dotenv import load_dotenv
+
+    from src.paths import DATA_DIR, STATE_DIR
+
+    if STATE_DIR is not None:
+        DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        load_dotenv(STATE_DIR / ".env", override=False)
+        os.environ.setdefault("HF_HOME", str(STATE_DIR / "cache" / "huggingface"))
+        os.environ.setdefault("MOONSHINE_VOICE_CACHE", str(STATE_DIR / "cache" / "moonshine"))
+    else:
+        project = Path(__file__).resolve().parent
+        env_file = project.parent / ".env"
+        load_dotenv(env_file if env_file.exists() else project / ".env", override=False)
+    os.environ.pop("LOKI_API_TOKEN", None)
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+    from src.runtime_policy import configure_offline_environment
+
+    configure_offline_environment()
+
+    from src.inference.config import log_memory_profile
+    from src.inference.llm import get_active_llm_state
+    from src.server.config import LOGGER
+    from src.server.handler import LokiHTTPServer
+    from src.server.job_store import start_job_sweeper
+    from src.server.local_auth import LocalAuthError, load_local_api_token
+    from src.server.warmup import warmup
+
     try:
-        api_token = load_local_api_token(_inherited_api_token)
+        api_token = load_local_api_token(inherited_token)
     except LocalAuthError as exc:
         LOGGER.error("%s", exc)
         return 1
 
-    server = LokiHTTPServer(args.port, api_token)
+    server = LokiHTTPServer(0 if args.managed else args.port, api_token)
+    if handshake is not None:
+        with handshake:
+            print(server.server_port, file=handshake)
     LOGGER.info("Loki orchestration server running on http://127.0.0.1:%d", server.server_port)
     active_llm = get_active_llm_state()
     LOGGER.info("LLM backend: %s | model: %s", active_llm["backend"], active_llm["display_name"])
@@ -66,4 +104,4 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:
-        LOGGER.info("Shutting down.")
+        logging.getLogger("loki.server").info("Shutting down.")
