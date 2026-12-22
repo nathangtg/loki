@@ -12,13 +12,13 @@ from src.inference import apple_fm, hf_gguf, ollama
 from src.inference.config import SUPPORTED_LLM_BACKENDS, save_model_selection
 from src.inference.llm import LLMBusyError, configure_active_llm, get_active_llm_state
 from src.inference.local_artifacts import require_verified_gguf
+from src.paths import MODELS_DIR, STATE_DIR
 from src.runtime_memory import is_constrained, memory_profile
 from src.runtime_policy import OfflinePolicyError, reject_network_in_offline, strict_offline
 from src.server.readiness import set_component
 
 LOGGER = logging.getLogger("loki.server.models")
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
 _PULL_TTL_SECONDS = 1800
 
 _pulls_lock = threading.Lock()
@@ -34,7 +34,7 @@ def default_models_dir() -> Path:
     override = os.getenv("LOKI_MODELS_DIR", "").strip()
     if override:
         return Path(override).expanduser()
-    return _REPO_ROOT / "models"
+    return MODELS_DIR
 
 
 class ModelValidationError(ValueError):
@@ -44,9 +44,10 @@ class ModelValidationError(ValueError):
 def _model_search_dirs(extra_path: str = "") -> list[Path]:
     candidates = [
         default_models_dir(),
-        _REPO_ROOT / "models",
-        Path.home() / ".loki" / "models",
+        MODELS_DIR,
     ]
+    if STATE_DIR is None:
+        candidates.append(Path.home() / ".loki" / "models")
     if extra_path:
         p = Path(extra_path).expanduser()
         parent = p.parent if p.suffix else p

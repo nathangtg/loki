@@ -6,16 +6,16 @@ import platform
 import re
 import subprocess
 import time
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 from src.graph.grammars import GENERIC_JSON_OBJECT_GRAMMAR, load_grammar
 from src.graph.llm import call_llm, extract_json
 from src.knowledge.vector_store import VectorStore
+from src.paths import DATA_DIR
 
 LOGGER = logging.getLogger(__name__)
 
-_KNOWN_SITES_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "known_sites.json"
+_KNOWN_SITES_FILE = DATA_DIR / "known_sites.json"
 _KEYCHAIN_SERVICE_PREFIX = "loki.credentials."
 
 
@@ -478,4 +478,3 @@ class SiteKnowledge:
             except Exception as exc:
                 LOGGER.debug("build_context failed: %s", exc)
         return ""
-
