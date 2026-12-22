@@ -162,6 +162,16 @@ final class ModelsViewModel: ObservableObject {
 
     // MARK: - Loading & Refresh
 
+    func backendStopped() {
+        pullPollTask?.cancel()
+        hfPollTask?.cancel()
+        activePull = nil
+        activeHFDownload = nil
+        inventory = nil
+        feedback = nil
+        loadError = "The local backend stopped. Retry startup in Permissions & Health."
+    }
+
     func refresh(useEnteredOllamaHost: Bool = false) {
         guard !isLoading else { return }
         isLoading = true

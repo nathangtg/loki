@@ -14,6 +14,7 @@ final class OnboardingModel: ObservableObject {
     @Published var serverReachable = false
     @Published var checkingServer = false
     @Published var activeModelLabel: String?
+    @Published var textReady = false
 
     private let client = OrchestrationClient()
 
@@ -29,9 +30,17 @@ final class OnboardingModel: ObservableObject {
         guard !checkingServer else { return }
         checkingServer = true
         Task {
-            let ok = await client.checkHealth()
+            let backend = ManagedBackend.shared
+            let ok: Bool
+            if backend.isManaged {
+                ok = backend.state == .connected
+            } else {
+                ok = await client.checkHealth()
+            }
             serverReachable = ok
+            textReady = false
             if ok, let ready = try? await client.checkReadiness() {
+                textReady = ready.components["text"]?.state == "ready"
                 if let active = ready.activeLlm {
                     let prefix = active.backendKind?.shortBadge ?? active.backend
                     activeModelLabel = "\(prefix) · \(active.displayName)"
@@ -43,7 +52,7 @@ final class OnboardingModel: ObservableObject {
                 } else {
                     serverAccessibilityDetail = nil
                 }
-            } else if !ok {
+            } else {
                 activeModelLabel = nil
                 serverAccessibilityDetail = nil
             }
@@ -77,6 +86,7 @@ final class OnboardingModel: ObservableObject {
 
 struct OnboardingView: View {
     @StateObject private var model = OnboardingModel()
+    @ObservedObject private var backend = ManagedBackend.shared
     let serverAddress: String
     let onChooseModel: () -> Void
     let onFinish: () -> Void
@@ -134,14 +144,15 @@ struct OnboardingView: View {
                 )
                 PermissionRow(
                     icon: "cpu",
-                    title: "Local Brain (\(serverAddress))",
-                    subtitle: model.serverReachable
-                        ? (model.activeModelLabel.map { "Connected · \($0)" }
-                            ?? "Connected to local orchestration server.")
-                        : "Start with 'make dev' or 'make server' in the LOKI folder.",
-                    granted: model.serverReachable,
-                    actionTitle: model.checkingServer ? "Checking…" : "Retry",
-                    action: model.checkServer
+                    title: backend.isManaged ? "Local Backend" : "Local Brain (\(serverAddress))",
+                    subtitle: backendDetail,
+                    granted: backend.isManaged ? backend.state == .connected : model.serverReachable,
+                    actionTitle: backend.isManaged && backend.state.canRetry
+                        ? "Retry Startup" : (model.checkingServer ? "Checking…" : "Check"),
+                    action: {
+                        if backend.isManaged && backend.state.canRetry { backend.start() }
+                        else { model.checkServer() }
+                    }
                 )
             }
 
@@ -168,6 +179,7 @@ struct OnboardingView: View {
                 Button("Choose Model…") {
                     onChooseModel()
                 }
+                .disabled(backend.isManaged && backend.state != .connected)
                 .buttonStyle(.bordered)
 
                 Spacer()
@@ -182,11 +194,23 @@ struct OnboardingView: View {
         .padding(22)
         .frame(width: 480, height: 470)
         .onAppear { model.refresh() }
+        .onChange(of: backend.state) { _ in model.refresh() }
         .onReceive(
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
         ) { _ in
             model.refresh()
         }
+    }
+
+    private var backendDetail: String {
+        if backend.isManaged {
+            guard backend.state == .connected else { return backend.state.detail }
+            if model.checkingServer { return "Connected. Checking model readiness…" }
+            if model.textReady, let label = model.activeModelLabel { return "Text ready · \(label)" }
+            return "Connected. Choose a model if text isn't ready yet."
+        }
+        guard model.serverReachable else { return "Start with 'make dev' or 'make server' in the LOKI folder." }
+        return model.activeModelLabel.map { "Connected · \($0)" } ?? "Connected to local orchestration server."
     }
 }
 
