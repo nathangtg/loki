@@ -6,6 +6,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 from src.memory import SessionMemory
+from src.paths import DATA_DIR
 from src.runtime_policy import reject_network_in_offline
 from src.tools.utils.constants import SCREENSHOTS_DIR
 
@@ -130,7 +131,6 @@ class BrowserNavigateTool(BaseTool):
 
     def _run(self, input: Any) -> str:
         import json as _json
-        from pathlib import Path as _Path
 
         raw = str(input).strip()
 
@@ -150,9 +150,7 @@ class BrowserNavigateTool(BaseTool):
             ]
             if any(m in url.lower() for m in placeholder_markers) or "%20" in url:
                 try:
-                    config_path = (
-                        _Path(__file__).resolve().parent.parent.parent / "data" / "known_sites.json"
-                    )
+                    config_path = DATA_DIR / "known_sites.json"
                     with open(config_path) as f:
                         config = _json.load(f)
                     sites = config.get("sites", {})
