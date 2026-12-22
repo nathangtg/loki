@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Stable tag already pushed to this repository (vX.Y.Z)
+        description: Stable release tag (vX.Y.Z), existing or new
         required: true
         type: string
       mode:
@@ -29,6 +29,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     outputs:
       commit: ${{ steps.source.outputs.commit }}
+      tag_present: ${{ steps.source.outputs.tag_present }}
       version: ${{ steps.source.outputs.version }}
     steps:
       - name: Check out main and tags
@@ -40,6 +41,7 @@ jobs:
       - name: Verify and select release commit
         id: source
         env:
+          DISPATCH_COMMIT: ${{ github.sha }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
@@ -47,20 +49,27 @@ jobs:
             echo '::error::Enter a stable release tag in the form vX.Y.Z (for example, v0.2.0).'
             exit 1
           fi
-          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-            echo "::error::Tag $RELEASE_TAG was not found. Create it on the release commit on main, push it to origin, then rerun."
-            exit 1
-          fi
-          if ! commit="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")"; then
-            echo "::error::Tag $RELEASE_TAG must point to a commit."
-            exit 1
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            tag_present=true
+            if ! commit="$(git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG^{commit}")"; then
+              echo "::error::Tag $RELEASE_TAG must point to a commit."
+              exit 1
+            fi
+            source="Existing tag $RELEASE_TAG"
+          else
+            tag_present=false
+            [[ "$DISPATCH_COMMIT" =~ ^[a-f0-9]{40}$ ]] || exit 1
+            commit="$DISPATCH_COMMIT"
+            source="Main at dispatch; $RELEASE_TAG will only be created during publish"
           fi
           if ! git merge-base --is-ancestor "$commit" HEAD; then
-            echo "::error::Tag $RELEASE_TAG does not point to a commit on main."
+            echo "::error::The selected release commit is not on main."
             exit 1
           fi
           git switch --detach "$commit"
-          printf 'commit=%s\nversion=%s\n' "$commit" "${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+          printf 'commit=%s\ntag_present=%s\nversion=%s\n' \
+            "$commit" "$tag_present" "${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+          printf 'Release source: %s\n\nCommit: %s\n' "$source" "$commit" >> "$GITHUB_STEP_SUMMARY"
       - name: Set up the build tools
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
@@ -196,11 +205,12 @@ jobs:
         with:
           name: loki-homebrew-signed
           path: ${{ runner.temp }}/signed
-      - name: Publish the verified asset without overwriting
+      - name: Ensure the release tag and publish the verified asset
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
           RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
+          TAG_WAS_PRESENT: ${{ needs.build.outputs.tag_present }}
           EXPECTED_SHA: ${{ needs.check-signed.outputs.sha }}
         run: |
           set -euo pipefail
@@ -209,10 +219,28 @@ jobs:
           cd "$RUNNER_TEMP/signed"
           [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{64}$ ]] || exit 1
           printf '%s  %s\n' "$EXPECTED_SHA" "$asset" | shasum -a 256 -c
-          # The annotated tag's peeled commit appears last; a lightweight tag only has one line.
-          commit="$(git ls-remote --exit-code https://github.com/nathangtg/loki.git \
-            "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)"
-          [[ "$commit" == "$RELEASE_COMMIT" ]] || exit 1
+
+          ref="refs/tags/$tag"
+          remote_tag_commit() {
+            # Peel annotated tags and accept only exact reference matches.
+            git ls-remote https://github.com/nathangtg/loki.git "$ref" "$ref^{}" |
+              awk -v ref="$ref" '$2 == ref { raw = $1 }
+                $2 == ref "^{}" { peeled = $1 }
+                END { print (peeled ? peeled : raw) }'
+          }
+          commit="$(remote_tag_commit)"
+          if [[ -z "$commit" ]]; then
+            if [[ "$TAG_WAS_PRESENT" != false ]]; then
+              echo "::error::Tag $tag was removed during this run; refusing to recreate it."
+              exit 1
+            fi
+            gh api repos/nathangtg/loki/git/refs --method POST -f "ref=$ref" -f "sha=$RELEASE_COMMIT" >/dev/null
+            commit="$(remote_tag_commit)"
+          fi
+          if [[ "$commit" != "$RELEASE_COMMIT" ]]; then
+            echo "::error::Tag $tag does not point to the commit that built the signed package."
+            exit 1
+          fi
           gh release create "$tag" "$asset" --repo nathangtg/loki --verify-tag --generate-notes
 
   update-tap:
