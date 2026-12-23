@@ -341,6 +341,3 @@ struct StoppedSummaryView: View {
         .accessibilityElement(children: .combine)
     }
 }
-
-/// Interactive confirmation pill alias retained for call-site compatibility.
-typealias SafetyConfirmPill = ApprovalCardView
