@@ -150,14 +150,14 @@ enum BubbleRenderer {
                 )
             )
 
-            // Bottom-right subtle depth shadow for 3D curvature
+            // Bottom-right subtle depth shadow for 3D curvature (softened for clear glass)
             layer.fill(
                 body,
                 with: .radialGradient(
                     Gradient(stops: [
                         .init(color: .clear, location: 0.0),
                         .init(color: .clear, location: 0.62),
-                        .init(color: Color.black.opacity(0.24), location: 1.0),
+                        .init(color: Color.black.opacity(0.10), location: 1.0),
                     ]),
                     center: CGPoint(x: center.x - radius * 0.22, y: center.y - radius * 0.22),
                     startRadius: 0,

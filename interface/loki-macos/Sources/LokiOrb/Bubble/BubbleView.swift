@@ -18,24 +18,9 @@ struct BubbleView: View {
         if reduce { style = style.reducedMotion() }
 
         return ZStack {
-            // Real translucent Liquid Glass lens base (no GeometryReader, so window resizes never glitch)
-            Circle()
-                .fill(
-                    reduceTransparency
-                        ? AnyShapeStyle(
-                            colorScheme == .dark
-                                ? Color(white: 0.14)
-                                : Color(white: 0.94)
-                        )
-                        : AnyShapeStyle(.ultraThinMaterial)
-                )
+            // True Liquid Glass lens base (no drop shadow behind the lens)
+            lensBase(reduceTransparency: reduceTransparency, style: style)
                 .scaleEffect(style.ratio)
-                .shadow(
-                    color: Color.black.opacity(colorScheme == .dark ? 0.36 : 0.18),
-                    radius: mini ? 5 : 14,
-                    x: 0,
-                    y: mini ? 2 : 6
-                )
 
             // Optical caustics, specular crescent, refractive rim & state ripples
             BubbleCanvas(
@@ -63,6 +48,35 @@ struct BubbleView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func lensBase(reduceTransparency: Bool, style: BubbleStyle) -> some View {
+        if reduceTransparency {
+            Circle()
+                .fill(colorScheme == .dark ? Color(white: 0.14) : Color(white: 0.94))
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                Color.clear
+                    .glassEffect(.clear, in: Circle())
+            } else {
+                VisualEffectView(
+                    material: colorScheme == .dark ? .hudWindow : .popover,
+                    blendingMode: .behindWindow,
+                    state: .active
+                )
+                .clipShape(Circle())
+            }
+            #else
+            VisualEffectView(
+                material: colorScheme == .dark ? .hudWindow : .popover,
+                blendingMode: .behindWindow,
+                state: .active
+            )
+            .clipShape(Circle())
+            #endif
+        }
     }
 }
 
