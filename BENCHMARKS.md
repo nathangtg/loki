@@ -410,3 +410,19 @@ Measured `ocr.get_scale_factor()` + cold `ocr._run_apple_vision_ocr()` + 5 warm 
 | Extracted text parity | 3/3 lines exact | **3/3 lines exact** | identical |
 
 - First-ever cold compile of Vision's accurate model took ~15–28 s; `ocr.py` uses `timeout=45.0` so the initial compile does not trigger a fallback into PyObjC.
+
+### Phase 3 Before/After: `LokiMacBridge` (`CGEvent` / window listing vs. PyObjC `Quartz`)
+
+Same machine, same session. Measured `cgevent_poster.list_on_screen_windows()` (cold + 30 warm runs)
+and `get_poster().release_all()`, comparing `LOKI_MAC_BRIDGE=0` (PyObjC `Quartz`) against
+`LOKI_MAC_BRIDGE=1` (persistent Swift helper, debug build).
+
+| Metric | Before (`LOKI_MAC_BRIDGE=0`, PyObjC `Quartz`) | After (`LokiMacBridge`, Swift) | Change |
+| :-- | --: | --: | --: |
+| Python `phys_footprint` delta | +62.5 MB (71.8 → 134.4 MB) | **+0.0 MB** (72.0 → 72.0 MB) | **-62.5 MB** |
+| `LokiMacBridge` `phys_footprint` | — | **3.7 MB** | +3.7 MB |
+| **Combined `phys_footprint` delta** | **+62.5 MB** | **+3.7 MB** | **-58.8 MB (-94.1%)** |
+| PyObjC modules loaded | `true` | **`false`** | eliminated |
+| Warm `list_on_screen_windows()` p50 | 0.508 ms | **0.469 ms** | **1.08× faster** |
+| Warm `list_on_screen_windows()` p95 | 4.506 ms | **1.623 ms** | **2.78× faster** |
+| Window count / `release_all` parity | 5 / 0 | **5 / 0** | identical |
