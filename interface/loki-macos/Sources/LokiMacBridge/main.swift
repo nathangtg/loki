@@ -137,6 +137,13 @@ private func runLoop() {
             let tolerance = (params["tolerance_pt"] as? NSNumber)?.doubleValue ?? 2.0
             writeResult(id: id, ax.verifyFresh(locator: locator, tolerancePt: tolerance))
 
+        case "ax.hit_test_snap":
+            let x = (params["x"] as? NSNumber)?.doubleValue ?? 0
+            let y = (params["y"] as? NSNumber)?.doubleValue ?? 0
+            let pid = (params["pid"] as? NSNumber).map { Int32($0.intValue) }
+            let maxSnapPt = (params["max_snap_pt"] as? NSNumber)?.doubleValue ?? 24.0
+            writeResult(id: id, ax.hitTestSnap(x: x, y: y, pid: pid, maxSnapPt: maxSnapPt))
+
         case "ax.perform_action":
             let locator = params["locator"] as? String ?? ""
             let actions = params["actions"] as? [String] ?? ["AXPress", "AXConfirm"]
@@ -205,8 +212,21 @@ private func runLoop() {
             let windowID = (params["window_id"] as? NSNumber)?.int64Value
             let mode = params["mode"] as? String ?? "background"
             let clickCount = (params["click_count"] as? NSNumber)?.intValue ?? 1
+            var captureBounds: CGRect?
+            if let b = params["capture_bounds"] as? [NSNumber], b.count == 4 {
+                captureBounds = CGRect(
+                    x: b[0].doubleValue, y: b[1].doubleValue,
+                    width: b[2].doubleValue, height: b[3].doubleValue
+                )
+            }
             ax.clearCache()
-            writeResult(id: id, input.click(x: x, y: y, targetPID: targetPID, windowID: windowID, mode: mode, clickCount: clickCount))
+            writeResult(
+                id: id,
+                input.click(
+                    x: x, y: y, targetPID: targetPID, windowID: windowID,
+                    mode: mode, clickCount: clickCount, captureBounds: captureBounds
+                )
+            )
 
         case "input.type_text":
             let text = params["text"] as? String ?? ""

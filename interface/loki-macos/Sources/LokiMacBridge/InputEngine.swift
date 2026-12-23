@@ -73,15 +73,46 @@ final class InputEngine {
         }
     }
 
+    /// Looks up live `kCGWindowBounds` for `windowID` so clicks can compensate for window movement
+    /// or abort cleanly if the window resized since capture.
+    private func liveWindowBounds(for windowID: Int64) -> CGRect? {
+        let opts: CGWindowListOption = [.optionIncludingWindow]
+        guard let list = CGWindowListCopyWindowInfo(opts, CGWindowID(windowID)) as? [[String: Any]],
+            let info = list.first,
+            let bounds = info[kCGWindowBounds as String] as? [String: Any]
+        else { return nil }
+        return CGRect(
+            x: (bounds["X"] as? NSNumber)?.doubleValue ?? 0,
+            y: (bounds["Y"] as? NSNumber)?.doubleValue ?? 0,
+            width: (bounds["Width"] as? NSNumber)?.doubleValue ?? 0,
+            height: (bounds["Height"] as? NSNumber)?.doubleValue ?? 0
+        )
+    }
+
     func click(
         x: Double,
         y: Double,
         targetPID: pid_t?,
         windowID: Int64?,
         mode: String,
-        clickCount: Int
+        clickCount: Int,
+        captureBounds: CGRect? = nil
     ) -> InputPostResult {
-        let point = CGPoint(x: x, y: y)
+        var clickX = x
+        var clickY = y
+        if let wid = windowID, let captured = captureBounds, let live = liveWindowBounds(for: wid) {
+            if abs(live.width - captured.width) > 4.0 || abs(live.height - captured.height) > 4.0 {
+                return InputPostResult(
+                    ok: false,
+                    via: "none",
+                    message: "",
+                    error: "window_resized: re-observe before clicking"
+                )
+            }
+            clickX += Double(live.minX - captured.minX)
+            clickY += Double(live.minY - captured.minY)
+        }
+        let point = CGPoint(x: clickX, y: clickY)
         let isBackground = (mode == "background")
         var via = "hid-events"
 
@@ -123,7 +154,7 @@ final class InputEngine {
             Thread.sleep(forTimeInterval: 0.01)
             _ = deliver(up, targetPID: targetPID, isBackground: isBackground)
         }
-        return InputPostResult(ok: true, via: via, message: "Clicked (\(Int(x)),\(Int(y))) via \(via)", error: "")
+        return InputPostResult(ok: true, via: via, message: "Clicked (\(Int(clickX)),\(Int(clickY))) via \(via)", error: "")
     }
 
     func typeText(_ text: String, targetPID: pid_t?, mode: String) -> InputPostResult {

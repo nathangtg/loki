@@ -65,6 +65,26 @@ struct AXActionResult: Encodable {
     let error: String?
 }
 
+struct AXHitTestSnapResult: Encodable {
+    let snapped: Bool
+    let x: Double
+    let y: Double
+    let role: String?
+    let label: String?
+    let distancePt: Double
+    let pid: Int32?
+
+    enum CodingKeys: String, CodingKey {
+        case snapped
+        case x
+        case y
+        case role
+        case label
+        case distancePt = "distance_pt"
+        case pid
+    }
+}
+
 private struct CachedElement {
     let ref: AXUIElement
     let role: String
@@ -342,6 +362,96 @@ final class AXEngine {
             cache = newCache
             return AXSnapshotResult(pid: pid, gen: generation, nodeCount: visited, nodes: dtos)
         }
+    }
+
+    /// Native z-order hit-test using `AXUIElementCopyElementAtPosition`.
+    /// Snaps a predicted Quartz global point `(x, y)` to the exact center of an interactable
+    /// element under (or just adjacent to) that coordinate, falling back to `(x, y)` if none matches.
+    func hitTestSnap(
+        x: Double,
+        y: Double,
+        pid: Int32? = nil,
+        maxSnapPt: Double = 24.0
+    ) -> AXHitTestSnapResult {
+        guard AXIsProcessTrusted() else {
+            return AXHitTestSnapResult(snapped: false, x: x, y: y, role: nil, label: nil, distancePt: 0, pid: pid)
+        }
+        return autoreleasepool {
+            let root: AXUIElement = pid.map { AXUIElementCreateApplication($0) } ?? AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(root, 0.12)
+
+            let offset = min(6.0, max(2.0, maxSnapPt * 0.25))
+            let probes: [(Double, Double)] = [
+                (x, y),
+                (x - offset, y),
+                (x + offset, y),
+                (x, y - offset),
+                (x, y + offset),
+            ]
+
+            for (px, py) in probes {
+                var hitRef: AXUIElement?
+                let err = AXUIElementCopyElementAtPosition(root, Float(px), Float(py), &hitRef)
+                guard err == .success, let hit = hitRef else { continue }
+                if let snapped = findInteractableSnap(startingAt: hit, originX: x, originY: y, maxSnapPt: maxSnapPt) {
+                    return snapped
+                }
+            }
+            return AXHitTestSnapResult(snapped: false, x: x, y: y, role: nil, label: nil, distancePt: 0, pid: pid)
+        }
+    }
+
+    private func findInteractableSnap(
+        startingAt start: AXUIElement,
+        originX: Double,
+        originY: Double,
+        maxSnapPt: Double
+    ) -> AXHitTestSnapResult? {
+        var current: AXUIElement? = start
+        for _ in 0..<4 {
+            guard let el = current else { break }
+            var valuesRef: CFArray?
+            let err = AXUIElementCopyMultipleAttributeValues(el, Self.verifyAttributes, [], &valuesRef)
+            if err == .success, let values = valuesRef as? [AnyObject], values.count == 4,
+                let role = nonErrorString(values[0]),
+                AXLocatorLogic.isInteractable(role: role),
+                (nonErrorBool(values[1]) ?? true),
+                let pos = extractPoint(values[2]),
+                let size = extractSize(values[3])
+            {
+                let cx = Double(pos.x + size.width / 2.0)
+                let cy = Double(pos.y + size.height / 2.0)
+                let dist = hypot(cx - originX, cy - originY)
+                if dist <= maxSnapPt {
+                    var titleRef: CFTypeRef?
+                    var descRef: CFTypeRef?
+                    _ = AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &titleRef)
+                    _ = AXUIElementCopyAttributeValue(el, kAXDescriptionAttribute as CFString, &descRef)
+                    let label = (titleRef as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (descRef as? String).flatMap { $0.isEmpty ? nil : $0 }
+                    var ownerPID: pid_t = 0
+                    AXUIElementGetPid(el, &ownerPID)
+                    return AXHitTestSnapResult(
+                        snapped: true,
+                        x: (cx * 10.0).rounded() / 10.0,
+                        y: (cy * 10.0).rounded() / 10.0,
+                        role: role,
+                        label: label,
+                        distancePt: (dist * 10.0).rounded() / 10.0,
+                        pid: ownerPID > 0 ? ownerPID : nil
+                    )
+                }
+            }
+            var parentRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parentRef) == .success,
+                let parent = parentRef
+            {
+                current = (parent as! AXUIElement)
+            } else {
+                break
+            }
+        }
+        return nil
     }
 
     func verifyFresh(locator: String, tolerancePt: Double = 2.0) -> AXVerifyResult {
