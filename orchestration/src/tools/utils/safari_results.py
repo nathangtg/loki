@@ -293,6 +293,15 @@ def _element_center(ref: Any) -> tuple[float, float] | None:
     return position[0] + size[0] / 2, position[1] + size[1] / 2
 
 
+def _scroll_into_view(ref: Any) -> bool:
+    try:
+        from ApplicationServices import AXUIElementPerformAction
+
+        return AXUIElementPerformAction(ref, "AXScrollToVisible") == 0
+    except Exception:
+        return False
+
+
 def _is_visible(page: _Page, result: _Result) -> bool:
     from ApplicationServices import AXUIElementCopyElementAtPosition
 
@@ -382,7 +391,18 @@ def select_safari_result(
         if refreshed is not None and _is_google_search_url(refreshed.url):
             page = refreshed
     result = _regular_result_at(page, position)
-    if result is None or not _is_visible(page, result):
+    if result is None:
+        raise SafariResultError(f"I couldn't identify result {position} on this Safari page. Nothing was clicked.")
+    if not _is_visible(page, result):
+        if _scroll_into_view(result.link):
+            time.sleep(0.2)
+            refreshed = _focused_page()
+            if refreshed is not None and _is_google_search_url(refreshed.url):
+                page = refreshed
+                refreshed_result = _regular_result_at(page, position)
+                if refreshed_result is not None:
+                    result = refreshed_result
+    if not _is_visible(page, result):
         raise SafariResultError(f"I couldn't identify visible result {position} on this Safari page. Nothing was clicked.")
     if cancelled():
         raise SafariResultError(_CANCELLED)
