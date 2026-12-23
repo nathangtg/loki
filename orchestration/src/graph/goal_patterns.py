@@ -141,6 +141,48 @@ def is_active_page_summary_goal(goal: str) -> bool:
     return bool(_ACTIVE_PAGE_SUMMARY_RE.match(clean))
 
 
+_UI_VERB_PREFIXES = (
+    "open ",
+    "launch ",
+    "switch to ",
+    "go to ",
+    "read ",
+    "click ",
+    "tap ",
+    "select ",
+    "choose ",
+    "pick ",
+    "scroll ",
+    "navigate ",
+    "press ",
+    "type ",
+)
+_EXPLICIT_SEARCH_TERMS = ("search", "google", "look up", "find online", "browse for")
+_RESULT_REFERENCE_RE = re.compile(
+    r"^(?:the\s+)?(?:first|second|third|1st|2nd|3rd|top|next|last)\s+(?:search\s+)?(?:result|link|item|one)$",
+    re.IGNORECASE,
+)
+
+
+def is_bogus_web_search_dispatch(
+    text: str,
+    query: str,
+    candidates: list,
+) -> bool:
+    """Returns True when an LLM tries to route a non-search UI/app/result step to web_search.search_web."""
+    text_l = (text or "").strip().lower()
+    query_l = (query or "").strip().lower()
+    app_names = {a.lower() for s in candidates for a in getattr(s, "app_names", ())}
+    has_explicit_search = any(k in text_l for k in _EXPLICIT_SEARCH_TERMS)
+    if text_l.startswith(_UI_VERB_PREFIXES) and not has_explicit_search:
+        return True
+    if not query_l or query_l in app_names or query_l.startswith(_UI_VERB_PREFIXES):
+        return True
+    if _RESULT_REFERENCE_RE.match(query_l):
+        return True
+    return False
+
+
 def is_info_question(goal: str) -> bool:
     return bool(_INFO_QUESTION_RE.search(" ".join((goal or "").split()).strip()))
 

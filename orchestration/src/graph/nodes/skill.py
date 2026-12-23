@@ -6,6 +6,7 @@ from typing import Any
 from src.graph.config import LokiState
 from src.graph.goal_patterns import (
     extract_direct_web_search_query,
+    is_bogus_web_search_dispatch,
     is_compound_web_goal,
     is_info_question,
     is_safari_status_query,
@@ -173,6 +174,13 @@ def _choose_skill_with_llm(goal: str, candidates: list[Any]) -> tuple[Any, str, 
     skill = next((s for s in candidates if s.name == skill_name), None)
     if skill is None:
         LOGGER.warning("skill_node: unknown skill '%s'", skill_name)
+        return None
+    if (
+        skill_name == "web_search"
+        and intent_name == "search_web"
+        and is_bogus_web_search_dispatch(goal, str(params.get("query") or ""), candidates)
+    ):
+        LOGGER.info("skill_node: blocked non-search web_search for goal '%s' (query=%r)", goal[:60], str(params.get("query") or ""))
         return None
     return skill, intent_name, params
 

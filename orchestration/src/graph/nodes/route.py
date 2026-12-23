@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from src.graph.config import LokiState
+from src.graph.goal_patterns import is_bogus_web_search_dispatch
 from src.graph.grammars import grammar_for_skill_candidates
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import STEP_ROUTE_SYSTEM
@@ -110,23 +111,17 @@ def route_node(state: LokiState) -> dict[str, Any]:
             return {"step_routed": False, "_route_attempted_step": plan_step}
 
         # General guard: never dispatch non-search UI/app/navigation steps to web_search.search_web.
-        if skill_name == "web_search" and intent_name == "search_web":
-            step_l = step_text.strip().lower()
-            query_l = str(params.get("query") or "").strip().lower()
-            app_names = {a.lower() for s in candidates for a in s.app_names}
-            has_explicit_search = any(
-                k in step_l for k in ("search", "google", "look up", "find online", "browse for")
+        if (
+            skill_name == "web_search"
+            and intent_name == "search_web"
+            and is_bogus_web_search_dispatch(step_text, str(params.get("query") or ""), candidates)
+        ):
+            LOGGER.info(
+                "route_node: blocked non-search web_search for step '%s' (query=%r)",
+                step_text[:_LOG_STEP_CHARS],
+                str(params.get("query") or ""),
             )
-            ui_verb_prefix = ("open ", "launch ", "switch to ", "go to ", "read ", "click ", "select ", "scroll ", "navigate ", "press ", "type ")
-            is_non_search_step = step_l.startswith(ui_verb_prefix) and not has_explicit_search
-            is_bogus_query = (
-                not query_l
-                or query_l in app_names
-                or query_l.startswith(ui_verb_prefix)
-            )
-            if is_non_search_step or is_bogus_query:
-                LOGGER.info("route_node: blocked non-search web_search for step '%s' (query=%r)", step_text[:_LOG_STEP_CHARS], query_l)
-                return {"step_routed": False, "_route_attempted_step": plan_step}
+            return {"step_routed": False, "_route_attempted_step": plan_step}
 
     try:
         result_msg = skill.execute(intent_name, params)
