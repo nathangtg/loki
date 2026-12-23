@@ -205,8 +205,53 @@ final class OrchestrationClient {
         var errorDescription: String? { "Loki's local backend is not running. Check Permissions & Health." }
     }
 
+    private struct OllamaPullRequest: Encodable {
+        let tag: String
+        let autoSelect: Bool
+        let ollamaHost: String?
+
+        enum CodingKeys: String, CodingKey {
+            case tag
+            case autoSelect = "auto_select"
+            case ollamaHost = "ollama_host"
+        }
+    }
+
+    private struct ScreenFramePayload: Encodable {
+        struct Display: Encodable {
+            let id: UInt32
+            let x: Double
+            let y: Double
+            let widthPt: Double
+            let heightPt: Double
+            let scale: Double
+
+            enum CodingKeys: String, CodingKey {
+                case id, x, y, scale
+                case widthPt = "width_pt"
+                case heightPt = "height_pt"
+            }
+        }
+
+        let seq: UInt32
+        let ts: Double
+        let width: Int
+        let height: Int
+        let changedRect: [Int]
+        let display: Display
+        let jpegB64: String
+
+        enum CodingKeys: String, CodingKey {
+            case seq, ts, width, height, display
+            case changedRect = "changed_rect"
+            case jpegB64 = "jpeg_b64"
+        }
+    }
+
     private let externalEndpoint: LocalAPIEndpoint?
     private let launchConnection: ManagedBackend.Connection?
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
     private let session = URLSession(
         configuration: LocalAPITransport.configuration(), delegate: LocalAPITransport(),
         delegateQueue: nil
@@ -228,43 +273,56 @@ final class OrchestrationClient {
 
     deinit { session.invalidateAndCancel() }
 
-    private func request(_ path: String, method: String, query: [URLQueryItem] = []) async throws
-        -> URLRequest
-    {
+    // MARK: - Core HTTP Helpers
+
+    private func request(
+        _ path: String,
+        method: String,
+        query: [URLQueryItem] = [],
+        timeout: TimeInterval? = nil,
+        headers: [String: String] = [:]
+    ) async throws -> URLRequest {
+        var req: URLRequest
         if let connection = managedConnection {
-            return try connection.endpoint.authorizedRequest(path, method: method, token: connection.token, query: query)
+            req = try connection.endpoint.authorizedRequest(path, method: method, token: connection.token, query: query)
+        } else if ManagedBackend.shared.isManaged {
+            throw BackendUnavailable.starting
+        } else {
+            guard let endpoint else { throw LocalAPIError.invalidEndpoint }
+            let token = try await LocalAPICredential.shared.token()
+            req = try endpoint.authorizedRequest(path, method: method, token: token, query: query)
         }
-        if ManagedBackend.shared.isManaged { throw BackendUnavailable.starting }
-        guard let endpoint else { throw LocalAPIError.invalidEndpoint }
-        let token = try await LocalAPICredential.shared.token()
-        return try endpoint.authorizedRequest(path, method: method, token: token, query: query)
+        if let timeout { req.timeoutInterval = timeout }
+        for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
+        return req
     }
 
-    private func send(_ request: URLRequest, accepting expectedStatus: Int? = nil) async throws
-        -> Data
-    {
+    private func serverErrorMessage(from data: Data) -> String? {
+        guard let msg = (try? decoder.decode(ServerErrorEnvelope.self, from: data))?.message,
+            !msg.isEmpty
+        else { return nil }
+        return msg
+    }
+
+    private func send(_ request: URLRequest, accepting expectedStatus: Int? = nil) async throws -> Data {
         try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
         if ManagedBackend.shared.isManaged, launchConnection == nil,
             let auth = request.value(forHTTPHeaderField: "Authorization"),
-            managedConnection.map({ "Bearer \($0.token)" }) != auth {
+            managedConnection.map({ "Bearer \($0.token)" }) != auth
+        {
             throw BackendUnavailable.starting
         }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if http.statusCode == 401 { throw LocalAPIError.unauthorized }
         if http.statusCode == 403 {
-            if let envelope = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data),
-                let msg = envelope.message, !msg.isEmpty,
-                msg != "Local native clients only"
-            {
+            if let msg = serverErrorMessage(from: data), msg != "Local native clients only" {
                 throw OrchestrationServerError(statusCode: 403, message: msg)
             }
             throw LocalAPIError.unauthorized
         }
         guard (200..<300).contains(http.statusCode) || http.statusCode == expectedStatus else {
-            if let envelope = try? JSONDecoder().decode(ServerErrorEnvelope.self, from: data),
-                let msg = envelope.message, !msg.isEmpty
-            {
+            if let msg = serverErrorMessage(from: data) {
                 throw OrchestrationServerError(statusCode: http.statusCode, message: msg)
             }
             throw URLError(.badServerResponse)
@@ -272,44 +330,76 @@ final class OrchestrationClient {
         return data
     }
 
-    func sendTextCommand(_ command: String) async throws -> AcceptedJobResponse {
-        var req = try await request("assist", method: "POST")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("1", forHTTPHeaderField: "X-Loki-Client-TTS")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["command": command])
+    private func get<T: Decodable>(
+        _ path: String,
+        query: [URLQueryItem] = [],
+        timeout: TimeInterval? = nil,
+        accepting expectedStatus: Int? = nil
+    ) async throws -> T {
+        let req = try await request(path, method: "GET", query: query, timeout: timeout)
+        return try decoder.decode(T.self, from: try await send(req, accepting: expectedStatus))
+    }
 
-        let data = try await send(req)
-        return try JSONDecoder().decode(AcceptedJobResponse.self, from: data)
+    private func post<T: Decodable>(_ path: String, timeout: TimeInterval? = nil) async throws -> T {
+        let req = try await request(path, method: "POST", timeout: timeout)
+        return try decoder.decode(T.self, from: try await send(req))
+    }
+
+    private func postJSON<Body: Encodable, T: Decodable>(
+        _ path: String,
+        body: Body,
+        timeout: TimeInterval? = nil,
+        headers: [String: String] = [:]
+    ) async throws -> T {
+        var allHeaders = headers
+        allHeaders["Content-Type"] = "application/json"
+        var req = try await request(path, method: "POST", timeout: timeout, headers: allHeaders)
+        req.httpBody = try encoder.encode(body)
+        return try decoder.decode(T.self, from: try await send(req))
+    }
+
+    private func postJSON<Body: Encodable>(
+        _ path: String,
+        body: Body,
+        timeout: TimeInterval? = nil
+    ) async throws {
+        var req = try await request(
+            path, method: "POST", timeout: timeout,
+            headers: ["Content-Type": "application/json"]
+        )
+        req.httpBody = try encoder.encode(body)
+        _ = try await send(req)
+    }
+
+    // MARK: - Commands & Status
+
+    func sendTextCommand(_ command: String) async throws -> AcceptedJobResponse {
+        try await postJSON("assist", body: ["command": command], headers: ["X-Loki-Client-TTS": "1"])
     }
 
     func sendVoiceAudio(_ wavData: Data) async throws -> AcceptedJobResponse {
-        var req = try await request("assist/audio", method: "POST")
-        req.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
-        req.setValue("1", forHTTPHeaderField: "X-Loki-Client-TTS")
+        var req = try await request(
+            "assist/audio", method: "POST",
+            headers: ["Content-Type": "audio/wav", "X-Loki-Client-TTS": "1"]
+        )
         req.httpBody = wavData
-
-        let data = try await send(req)
-        return try JSONDecoder().decode(AcceptedJobResponse.self, from: data)
+        return try decoder.decode(AcceptedJobResponse.self, from: try await send(req))
     }
 
-    func pollResult(jobId: String, waitMs: Int = 400, after: Int = 0) async throws
-        -> JobPollResponse
-    {
-        let query = [
-            URLQueryItem(name: "wait_ms", value: String(waitMs)),
-            URLQueryItem(name: "after", value: String(after)),
-        ]
-        var req = try await request("result/\(jobId)", method: "GET", query: query)
-        req.timeoutInterval = 5
-        let data = try await send(req, accepting: 404)
-        return try JSONDecoder().decode(JobPollResponse.self, from: data)
+    func pollResult(jobId: String, waitMs: Int = 400, after: Int = 0) async throws -> JobPollResponse {
+        try await get(
+            "result/\(jobId)",
+            query: [
+                URLQueryItem(name: "wait_ms", value: String(waitMs)),
+                URLQueryItem(name: "after", value: String(after)),
+            ],
+            timeout: 5,
+            accepting: 404
+        )
     }
 
     func sendReply(jobId: String, reply: String) async throws {
-        var req = try await request("reply/\(jobId)", method: "POST")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["reply": reply])
-        _ = try await send(req)
+        try await postJSON("reply/\(jobId)", body: ["reply": reply])
     }
 
     /// Read-only reachability check against `GET /health`.
@@ -319,10 +409,7 @@ final class OrchestrationClient {
     }
 
     func checkReadiness() async throws -> ServerReadiness {
-        var req = try await request("ready", method: "GET")
-        req.timeoutInterval = 5
-        let data = try await send(req, accepting: 503)
-        return try JSONDecoder().decode(ServerReadiness.self, from: data)
+        try await get("ready", timeout: 5, accepting: 503)
     }
 
     func setupVoice() async throws {
@@ -330,101 +417,70 @@ final class OrchestrationClient {
         _ = try await send(req, accepting: 409)
     }
 
+    // MARK: - Models
+
     func fetchModels(ollamaHost: String? = nil) async throws -> ModelInventory {
         var query: [URLQueryItem] = []
         if let host = ollamaHost?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
             query.append(URLQueryItem(name: "ollama_host", value: host))
         }
-        var req = try await request("models", method: "GET", query: query)
-        req.timeoutInterval = 8
-        let data = try await send(req)
-        return try JSONDecoder().decode(ModelInventory.self, from: data)
+        return try await get("models", query: query, timeout: 8)
     }
 
     func selectModel(_ selection: ModelSelectRequest) async throws -> ActiveLLMConfig {
-        var req = try await request("models/select", method: "POST")
-        req.timeoutInterval = 10
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(selection)
-        let data = try await send(req)
-        return try JSONDecoder().decode(ModelSelectResponse.self, from: data).active
+        let response: ModelSelectResponse = try await postJSON("models/select", body: selection, timeout: 10)
+        return response.active
     }
 
-    func startOllamaPull(tag: String, host: String? = nil, autoSelect: Bool = true) async throws
-        -> OllamaPullJob
-    {
-        var req = try await request("models/ollama/pull", method: "POST")
-        req.timeoutInterval = 10
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = ["tag": tag, "auto_select": autoSelect]
-        if let host = host?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
-            body["ollama_host"] = host
-        }
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let data = try await send(req)
-        return try JSONDecoder().decode(OllamaPullJob.self, from: data)
+    func startOllamaPull(tag: String, host: String? = nil, autoSelect: Bool = true) async throws -> OllamaPullJob {
+        let trimmedHost = host?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = OllamaPullRequest(
+            tag: tag,
+            autoSelect: autoSelect,
+            ollamaHost: trimmedHost?.isEmpty == false ? trimmedHost : nil
+        )
+        return try await postJSON("models/ollama/pull", body: body, timeout: 10)
     }
 
     func pollOllamaPull(id: String) async throws -> OllamaPullJob {
-        var req = try await request("models/ollama/pull/\(id)", method: "GET")
-        req.timeoutInterval = 5
-        let data = try await send(req)
-        return try JSONDecoder().decode(OllamaPullJob.self, from: data)
+        try await get("models/ollama/pull/\(id)", timeout: 5)
     }
 
     func cancelOllamaPull(id: String) async throws -> OllamaPullJob {
-        var req = try await request("models/ollama/pull/\(id)/cancel", method: "POST")
-        req.timeoutInterval = 5
-        let data = try await send(req)
-        return try JSONDecoder().decode(OllamaPullJob.self, from: data)
+        try await post("models/ollama/pull/\(id)/cancel", timeout: 5)
     }
 
     func inspectHFRepo(repoId: String, revision: String = "main") async throws -> HFRepoInspection {
-        let query = [
-            URLQueryItem(name: "repo_id", value: repoId),
-            URLQueryItem(name: "revision", value: revision),
-        ]
-        var req = try await request("models/hf/inspect", method: "GET", query: query)
-        req.timeoutInterval = 15
-        let data = try await send(req)
-        return try JSONDecoder().decode(HFRepoInspection.self, from: data)
+        try await get(
+            "models/hf/inspect",
+            query: [
+                URLQueryItem(name: "repo_id", value: repoId),
+                URLQueryItem(name: "revision", value: revision),
+            ],
+            timeout: 15
+        )
     }
 
     func startHFDownload(_ body: HFDownloadRequest) async throws -> HFDownloadJob {
-        var req = try await request("models/hf/download", method: "POST")
-        req.timeoutInterval = 15
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(body)
-        let data = try await send(req)
-        return try JSONDecoder().decode(HFDownloadJob.self, from: data)
+        try await postJSON("models/hf/download", body: body, timeout: 15)
     }
 
     func pollHFDownload(id: String) async throws -> HFDownloadJob {
-        var req = try await request("models/hf/download/\(id)", method: "GET")
-        req.timeoutInterval = 5
-        let data = try await send(req)
-        return try JSONDecoder().decode(HFDownloadJob.self, from: data)
+        try await get("models/hf/download/\(id)", timeout: 5)
     }
 
     func cancelHFDownload(id: String) async throws -> HFDownloadJob {
-        var req = try await request("models/hf/download/\(id)/cancel", method: "POST")
-        req.timeoutInterval = 5
-        let data = try await send(req)
-        return try JSONDecoder().decode(HFDownloadJob.self, from: data)
+        try await post("models/hf/download/\(id)/cancel", timeout: 5)
     }
 
-    func stopServerSpeech() {
-        postInBackground("tts/stop")
-    }
+    // MARK: - Fire-and-Forget & Vision
 
-    func cancelActiveJob() {
-        postInBackground("cancel")
-    }
+    func stopServerSpeech() { postInBackground("tts/stop") }
+    func cancelActiveJob() { postInBackground("cancel") }
 
     private func postInBackground(_ path: String) {
         Task {
-            guard var req = try? await request(path, method: "POST") else { return }
-            req.timeoutInterval = 2
+            guard let req = try? await request(path, method: "POST", timeout: 2) else { return }
             _ = try? await send(req)
         }
     }
@@ -433,29 +489,24 @@ final class OrchestrationClient {
     /// so the caller can stop capturing instead of encoding frames nobody reads.
     @discardableResult
     func uploadScreenFrame(_ frame: CapturedScreenFrame) async -> Bool {
-        guard var req = try? await request("screen/frame", method: "POST") else { return true }
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.timeoutInterval = 3
-        let payload: [String: Any] = [
-            "seq": frame.seq,
-            "ts": frame.ts,
-            "width": frame.width,
-            "height": frame.height,
-            "changed_rect": frame.changedRect,
-            "display": [
-                "id": frame.display.id,
-                "x": frame.display.x,
-                "y": frame.display.y,
-                "width_pt": frame.display.widthPt,
-                "height_pt": frame.display.heightPt,
-                "scale": frame.display.scale,
-            ],
-            "jpeg_b64": frame.jpeg.base64EncodedString(),
-        ]
-        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return true }
-        req.httpBody = body
+        let payload = ScreenFramePayload(
+            seq: frame.seq,
+            ts: frame.ts,
+            width: frame.width,
+            height: frame.height,
+            changedRect: frame.changedRect,
+            display: .init(
+                id: frame.display.id,
+                x: frame.display.x,
+                y: frame.display.y,
+                widthPt: frame.display.widthPt,
+                heightPt: frame.display.heightPt,
+                scale: frame.display.scale
+            ),
+            jpegB64: frame.jpeg.base64EncodedString()
+        )
         do {
-            _ = try await send(req)
+            try await postJSON("screen/frame", body: payload, timeout: 3)
         } catch LocalAPIError.unauthorized {
             return false
         } catch let err as OrchestrationServerError where err.statusCode == 403 {
@@ -481,57 +532,53 @@ extension OrchestrationClient: VoiceTransport {
     }
 
     func createVoiceSession(source: VoiceActivationSource) async throws -> String {
-        var req = try await request("voice/session", method: "POST")
-        req.timeoutInterval = 8
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("1", forHTTPHeaderField: "X-Loki-Client-TTS")
-        req.httpBody = try JSONEncoder().encode(["activation_source": source.rawValue])
-        let response = try await send(req)
-        let id = try JSONDecoder().decode(CreatedVoiceSession.self, from: response).sessionID
-        _ = try voicePath(id, "events")
-        return id
+        let created: CreatedVoiceSession = try await postJSON(
+            "voice/session",
+            body: ["activation_source": source.rawValue],
+            timeout: 8,
+            headers: ["X-Loki-Client-TTS": "1"]
+        )
+        _ = try voicePath(created.sessionID, "events")
+        return created.sessionID
     }
 
     func pushVoiceAudio(sessionID: String, sequence: Int, pcm: Data, final: Bool) async throws {
-        let query = [
-            URLQueryItem(name: "seq", value: String(sequence)),
-            URLQueryItem(name: "final", value: final ? "1" : "0"),
-        ]
-        var req = try await request(voicePath(sessionID, "audio"), method: "POST", query: query)
-        req.timeoutInterval = final ? 30 : 4
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        var req = try await request(
+            voicePath(sessionID, "audio"),
+            method: "POST",
+            query: [
+                URLQueryItem(name: "seq", value: String(sequence)),
+                URLQueryItem(name: "final", value: final ? "1" : "0"),
+            ],
+            timeout: final ? 30 : 4,
+            headers: ["Content-Type": "application/octet-stream"]
+        )
         req.httpBody = pcm
-        let response = try await send(req)
-        let ack = try JSONDecoder().decode(VoiceAudioAck.self, from: response)
+        let ack = try decoder.decode(VoiceAudioAck.self, from: try await send(req))
         guard ack.accepted, ack.nextSequence == sequence + 1 else {
             throw VoiceStreamError.invalidResponse
         }
     }
 
     func pollVoiceEvents(sessionID: String, after: Int) async throws -> VoiceUpdate {
-        let query = [
-            URLQueryItem(name: "after", value: String(after)),
-            URLQueryItem(name: "wait_ms", value: "1000"),
-        ]
-        var req = try await request(voicePath(sessionID, "events"), method: "GET", query: query)
-        req.timeoutInterval = 4
-        let response = try await send(req)
-        return try JSONDecoder().decode(VoiceUpdate.self, from: response)
+        try await get(
+            voicePath(sessionID, "events"),
+            query: [
+                URLQueryItem(name: "after", value: String(after)),
+                URLQueryItem(name: "wait_ms", value: "1000"),
+            ],
+            timeout: 4
+        )
     }
 
     func sendVoiceReply(sessionID: String, reply: String) async throws {
-        var req = try await request(voicePath(sessionID, "reply"), method: "POST")
-        req.timeoutInterval = 5
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONEncoder().encode(["reply": reply])
-        _ = try await send(req)
+        try await postJSON(voicePath(sessionID, "reply"), body: ["reply": reply], timeout: 5)
     }
 
     func cancelVoiceSession(sessionID: String) async {
         guard let path = try? voicePath(sessionID, "cancel"),
-            var req = try? await request(path, method: "POST")
+            let req = try? await request(path, method: "POST", timeout: 2)
         else { return }
-        req.timeoutInterval = 2
         _ = try? await send(req)
     }
 
