@@ -426,3 +426,16 @@ and `get_poster().release_all()`, comparing `LOKI_MAC_BRIDGE=0` (PyObjC `Quartz`
 | Warm `list_on_screen_windows()` p50 | 0.508 ms | **0.469 ms** | **1.08× faster** |
 | Warm `list_on_screen_windows()` p95 | 4.506 ms | **1.623 ms** | **2.78× faster** |
 | Window count / `release_all` parity | 5 / 0 | **5 / 0** | identical |
+
+### Phase 4 Before/After: `readiness.py` + `instant.py` (PyObjC-free server startup)
+
+Same machine, same session. Measured `readiness.readiness()` (cold + 30 warm runs) comparing
+`LOKI_MAC_BRIDGE=0` (PyObjC `ApplicationServices`) against `LOKI_MAC_BRIDGE=1` (persistent Swift helper).
+
+| Metric | Before (`LOKI_MAC_BRIDGE=0`, PyObjC) | After (`LokiMacBridge`, Swift) | Change |
+| :-- | --: | --: | --: |
+| Python `phys_footprint` delta | +64.0 MB (83.5 → 147.5 MB) | **+0.0 MB** (83.0 → 83.0 MB) | **-64.0 MB** |
+| `LokiMacBridge` `phys_footprint` | — | **3.0 MB** | +3.0 MB |
+| **Combined `phys_footprint` delta** | **+64.0 MB** | **+3.0 MB** | **-61.0 MB (-95.3%)** |
+| PyObjC modules loaded | `true` | **`false`** | eliminated |
+| Warm `/ready` p50 | 0.007 ms | 0.360 ms | +0.353 ms IPC RTT |
