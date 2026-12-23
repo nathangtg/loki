@@ -213,32 +213,24 @@ def _focused_page() -> _Page | None:
     return None
 
 
-def _find_results_container(area: Any) -> Any | None:
+def _find_result_containers(area: Any) -> list[Any]:
+    """Single-pass scan returning Google's organic container or 'Web results' sections."""
     fallback_by_id: dict[str, Any] = {}
-    for node, _ in _walk(area, limit=500):
+    web_result_sections: list[Any] = []
+    for node, role in _walk(area, limit=2500):
         ident = ax_attr(node, "AXDOMIdentifier") or ax_attr(node, "AXIdentifier")
         if ident == "rso":
-            return node
+            return [node]
         if ident in _RESULT_CONTAINER_IDS and ident not in fallback_by_id:
             fallback_by_id[str(ident)] = node
+        if role == "AXHeading" and _extract_label(node).strip().lower() == "web results":
+            parent = ax_attr(node, "AXParent")
+            if parent is not None and parent not in web_result_sections:
+                web_result_sections.append(parent)
     for ident in _RESULT_CONTAINER_IDS[1:]:
         if ident in fallback_by_id:
-            return fallback_by_id[ident]
-    return None
-
-
-def _find_web_result_sections(area: Any) -> list[Any]:
-    sections: list[Any] = []
-    for node, role in _walk(area, limit=2500):
-        if role != "AXHeading":
-            continue
-        label = _extract_label(node).strip().lower()
-        if label != "web results":
-            continue
-        parent = ax_attr(node, "AXParent")
-        if parent is not None and parent not in sections:
-            sections.append(parent)
-    return sections
+            return [fallback_by_id[ident]]
+    return web_result_sections
 
 
 def _regular_result_at(page: _Page, position: int) -> _Result | None:
@@ -246,8 +238,7 @@ def _regular_result_at(page: _Page, position: int) -> _Result | None:
         return None
 
     # Select only from Google's regular results container, not the Overview, ads above it, or sidebar.
-    container = _find_results_container(page.area)
-    containers = [container] if container is not None else _find_web_result_sections(page.area)
+    containers = _find_result_containers(page.area)
     if not containers:
         return None
     number = 0

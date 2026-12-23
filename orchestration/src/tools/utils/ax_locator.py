@@ -777,7 +777,7 @@ def _build_node(
     if children_raw and (remaining is None or remaining[0] > 0):
         default_btn_ref = (
             ax_attr(element, "AXDefaultButton")
-            if role_str in ("AXWindow", "AXSheet", "AXDialog")
+            if role_str in ("AXSheet", "AXDialog")
             else None
         )
         for child_ref in children_raw:
