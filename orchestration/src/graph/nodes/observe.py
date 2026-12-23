@@ -84,6 +84,15 @@ def observe_node(state: LokiState) -> dict[str, Any]:
         elements_str.count("\n") + 1 if elements_str else 0,
     )
 
+    # Preserve richer page_text fetched by an explicit read_page on the immediately preceding step.
+    history = state.get("history") or []
+    prev_action = history[-1].get("action") if history else None
+    existing_text = str(state.get("page_text") or "")
+    if prev_action == "read_page" and len(existing_text) > len(page_text):
+        page_text = existing_text
+        if not page_title and state.get("page_title"):
+            page_title = str(state["page_title"])
+
     updates: dict[str, Any] = {
         "current_url": cur_url,
         "page_title": page_title,

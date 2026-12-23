@@ -109,6 +109,17 @@ def route_node(state: LokiState) -> dict[str, Any]:
             LOGGER.warning("route_node: unknown skill '%s'", skill_name)
             return {"step_routed": False, "_route_attempted_step": plan_step}
 
+        # Guard against small-model hallucinated web searches for app-open/read/click steps.
+        if skill_name == "web_search" and intent_name == "search_web":
+            step_l = step_text.strip().lower()
+            query_l = str(params.get("query") or "").strip().lower()
+            if (
+                step_l.startswith(("open ", "launch ", "switch to ", "go to ", "read ", "click ", "scroll ", "navigate "))
+                and not any(k in step_l for k in ("search for", "google ", "look up", "find online"))
+            ) or query_l in ("open safari", "safari", "current page", "first search result", "search result"):
+                LOGGER.info("route_node: blocked bogus web_search for step '%s' (query=%r)", step_text[:_LOG_STEP_CHARS], query_l)
+                return {"step_routed": False, "_route_attempted_step": plan_step}
+
     try:
         result_msg = skill.execute(intent_name, params)
         LOGGER.info(
