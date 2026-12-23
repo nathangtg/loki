@@ -169,8 +169,15 @@ enum LokiDesign {
         static let cardStrokeMiddle = adaptive(dark: .white(0.07), light: .black(0.05))
         static let cardStrokeSolid = adaptive(dark: .white(0.70), light: .black(0.65))
         static let shadow = adaptive(dark: .black(0.42), light: .black(0.18))
-        /// Neutral glass wash over the material.
-        static let cardWash = adaptive(dark: .black(0.40), light: .white(0.42))
+        /// Neutral glass wash over the active behind-window blur.
+        /// Kept light in standard mode for true glass clarity, and strengthened under
+        /// Increase Contrast to guarantee ≥ 4.5:1 text contrast over any desktop background.
+        static let cardWash = adaptive(
+            dark: .black(0.14),
+            light: .white(0.18),
+            darkContrast: .black(0.72),
+            lightContrast: .white(0.80)
+        )
 
         /// Primary monochrome button fill (white in dark mode, obsidian in light mode).
         static let primaryFill = adaptive(

@@ -80,7 +80,11 @@ private struct CardBackground: View {
             if reduceTransparency {
                 Rectangle().fill(Color(nsColor: .windowBackgroundColor))
             } else {
-                Rectangle().fill(.ultraThinMaterial)
+                VisualEffectView(
+                    material: scheme == .dark ? .hudWindow : .popover,
+                    blendingMode: .behindWindow,
+                    state: .active
+                )
                 Rectangle().fill(LokiDesign.Colors.cardWash)
             }
             // Subtle top glass sheen only
