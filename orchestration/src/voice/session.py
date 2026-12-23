@@ -72,6 +72,8 @@ class VoiceSession:
         self._worker: Optional[threading.Thread] = None
         self._reply_event: Optional[threading.Event] = None
         self._pending_reply = ""
+        self._pending_approval: Optional[dict[str, Any]] = None
+        self._pending_approval_response: Optional[dict[str, Any]] = None
 
         self._stt_session = (
             None
@@ -201,6 +203,9 @@ class VoiceSession:
         def ask_user(question: str) -> str:
             return self._ask_user(question)
 
+        def ask_approval(approval: Any) -> dict[str, Any]:
+            return self._ask_approval(approval)
+
         try:
             with self._handles.pipeline_lock:
                 if self._is_terminal():
@@ -210,6 +215,7 @@ class VoiceSession:
                     on_step=on_step,
                     on_message=on_message,
                     ask_user=ask_user,
+                    ask_approval=ask_approval,
                     cancel_event=self._cancel_event,
                 )
         except Exception:
@@ -242,6 +248,8 @@ class VoiceSession:
             self.state = VoiceSessionState.AWAITING_REPLY
             self._reply_event = threading.Event()
             self._pending_reply = ""
+            self._pending_approval = None
+            self._pending_approval_response = None
 
         self.events.emit("question", text=question)
         if not self.client_handles_tts:
@@ -262,11 +270,69 @@ class VoiceSession:
         self.events.emit("answer", text=reply)
         return reply
 
-    def submit_reply(self, reply_text: str) -> None:
+    def _ask_approval(self, approval: Any) -> dict[str, Any]:
+        payload = approval.to_dict() if hasattr(approval, "to_dict") else dict(approval)
+        approval_id = str(payload.get("id") or "")
+        detail = str(payload.get("detail") or payload.get("action") or "Approval required")
+        with self._lock:
+            if self._is_terminal():
+                return {"approval_id": "", "approved": False}
+            self.state = VoiceSessionState.AWAITING_REPLY
+            self._reply_event = threading.Event()
+            self._pending_reply = ""
+            self._pending_approval = payload
+            self._pending_approval_response = None
+
+        self.events.emit("approval", approval=payload, text=detail)
+        if not self.client_handles_tts:
+            try:
+                self._speak(detail, final_turn=False)
+            except TTSError:
+                LOGGER.warning("voice: failed to speak approval request")
+
+        assert self._reply_event is not None
+        self._reply_event.wait(timeout=REPLY_WAIT_TIMEOUT_SECONDS)
+
+        with self._lock:
+            resp = getattr(self, "_pending_approval_response", None)
+            self._pending_approval = None
+            self._pending_approval_response = None
+            self._reply_event = None
+            terminal = self._is_terminal()
+            if not terminal:
+                self.state = VoiceSessionState.PROCESSING
+
+        if not terminal and isinstance(resp, dict) and resp.get("approval_id") == approval_id:
+            approved = resp.get("approved") is True
+            self.events.emit("answer", text="Approved" if approved else "Cancelled")
+            return {"approval_id": approval_id, "approved": approved}
+        self.events.emit("answer", text="Cancelled")
+        return {"approval_id": "", "approved": False}
+
+    def submit_reply(
+        self,
+        reply_text: str = "",
+        *,
+        approval_id: str | None = None,
+        approved: bool | None = None,
+    ) -> None:
         with self._lock:
             if self.state != VoiceSessionState.AWAITING_REPLY or self._reply_event is None:
                 raise VoiceInvalidStateError(self.state.value, "submit_reply")
-            self._pending_reply = reply_text
+            pending = getattr(self, "_pending_approval", None)
+            if pending is not None:
+                if (
+                    not isinstance(approval_id, str)
+                    or approval_id != pending.get("id")
+                    or not isinstance(approved, bool)
+                ):
+                    raise VoiceInvalidStateError(self.state.value, "approval_id_mismatch")
+                self._pending_approval_response = {"approval_id": approval_id, "approved": approved}
+                self._pending_approval = None
+            elif approval_id is not None or approved is not None:
+                raise VoiceInvalidStateError(self.state.value, "approval_expired")
+            else:
+                self._pending_reply = reply_text
             event = self._reply_event
         event.set()
 
@@ -359,6 +425,8 @@ class VoiceSession:
             return
         self.state = VoiceSessionState.ERROR
         self._cancel_event.set()
+        self._pending_approval = None
+        self._pending_approval_response = None
         self.events.emit("error", code=code)
         self.output_audio.cancel()
         try:
@@ -375,6 +443,8 @@ class VoiceSession:
                 return
             self.state = VoiceSessionState.CANCELLED
             self._cancel_event.set()
+            self._pending_approval = None
+            self._pending_approval_response = None
             self.events.emit("cancelled", reason=reason)
             reply_event = self._reply_event
         self.output_audio.cancel()

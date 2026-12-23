@@ -145,6 +145,8 @@ def _start_job(command: str, messages: list[dict[str, Any]], pipeline_kwargs: di
             "steps": [],
             "messages": messages,
             "question": None,
+            "pending_approval": None,
+            "approval_response": None,
             "started_at": time.monotonic(),
             "finished_at": None,
         }
@@ -460,10 +462,13 @@ class LokiHandler(BaseHTTPRequestHandler):
                     ev.set()
                     cancelled += 1
                 ask_ev = job_events.get(job_id)
+                job = jobs.get(job_id)
+                if job is not None:
+                    job["pending_approval"] = None
+                    job["approval_response"] = None
+                    job["question"] = None
+                    job["answer"] = ""
                 if ask_ev is not None:
-                    job = jobs.get(job_id)
-                    if job is not None:
-                        job["answer"] = ""
                     ask_ev.set()
         cancel_voice_sessions()
         LOGGER.info("Cancel requested via HTTP (signalled %d active job(s))", cancelled)
@@ -574,15 +579,60 @@ class LokiHandler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError
         except Exception:
             self._respond(400, {"status": "error", "message": "Invalid JSON"})
             return
 
-        reply_text = body.get("reply", "").strip()
+        if "approval_id" in body or "approved" in body:
+            req_id = body.get("approval_id")
+            approved_val = body.get("approved")
+            if not isinstance(req_id, str) or not req_id or not isinstance(approved_val, bool):
+                self._respond(400, {"status": "error", "message": "approval_id and boolean approved are required"})
+                return
+            with jobs_lock:
+                job = jobs.get(job_id)
+                if job is None:
+                    self._respond(404, {"status": "error", "message": "Job not found"})
+                    return
+                pending = job.get("pending_approval")
+                if job.get("status") != "running" or not isinstance(pending, dict) or pending.get("id") != req_id:
+                    self._respond(
+                        409,
+                        {
+                            "status": "error",
+                            "code": "approval.expired",
+                            "message": "Approval request is no longer active.",
+                        },
+                    )
+                    return
+                job["approval_response"] = {"approval_id": req_id, "approved": approved_val}
+                job["pending_approval"] = None
+                job["question"] = None
+
+            event = job_events.get(job_id)
+            if event:
+                event.set()
+
+            self._respond(200, {"status": "ok", "approved": approved_val})
+            return
+
+        reply_text = str(body.get("reply") or "").strip()
         with jobs_lock:
             job = jobs.get(job_id)
             if job is None:
                 self._respond(404, {"status": "error", "message": "Job not found"})
+                return
+            if job.get("pending_approval") is not None:
+                self._respond(
+                    409,
+                    {
+                        "status": "error",
+                        "code": "approval.id_required",
+                        "message": "Structured approval requires approval_id and approved.",
+                    },
+                )
                 return
             job["answer"] = reply_text
             job["question"] = None
@@ -683,10 +733,27 @@ class LokiHandler(BaseHTTPRequestHandler):
             if not 0 < length <= 16_384:
                 raise ValueError
             body = json.loads(self.rfile.read(length))
-            reply_text = body.get("reply") if isinstance(body, dict) else None
-            if not isinstance(reply_text, str) or not reply_text.strip():
+            if not isinstance(body, dict):
                 raise ValueError
         except (ValueError, UnicodeError):
+            return self._respond(400, {"status": "error", "message": "Invalid JSON"})
+
+        if "approval_id" in body or "approved" in body:
+            approval_id = body.get("approval_id")
+            approved = body.get("approved")
+            if not isinstance(approval_id, str) or not approval_id or not isinstance(approved, bool):
+                return self._respond(
+                    400, {"status": "error", "message": "approval_id and boolean approved are required"}
+                )
+            try:
+                session = get_voice_manager().get_session(session_id)
+                session.submit_reply(approval_id=approval_id, approved=approved)
+            except VoiceError as exc:
+                return self._respond_voice_error(exc)
+            return self._respond(200, {"status": "ok", "approved": approved})
+
+        reply_text = body.get("reply")
+        if not isinstance(reply_text, str) or not reply_text.strip():
             return self._respond(400, {"status": "error", "message": "Invalid JSON"})
 
         try:
@@ -825,8 +892,13 @@ class LokiHandler(BaseHTTPRequestHandler):
 
             with jobs_lock:
                 job = jobs.get(job_id)
-                safe = {k: v for k, v in job.items() if k != "answer"} if job is not None else None
+                safe = (
+                    {k: v for k, v in job.items() if k not in ("answer", "approval_response")}
+                    if job is not None
+                    else None
+                )
                 if safe is not None:
+                    safe["approval"] = safe.pop("pending_approval", None)
                     for key in ("messages", "steps"):
                         if key in safe:
                             safe[key] = list(safe[key])

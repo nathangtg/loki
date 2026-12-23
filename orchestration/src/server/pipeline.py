@@ -60,6 +60,7 @@ def run_pipeline(
     on_step: Callable[..., Any] | None = None,
     on_message: Callable[..., Any] | None = None,
     ask_user: Callable[..., Any] | None = None,
+    ask_approval: Callable[..., Any] | None = None,
     cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
     return run_graph(
@@ -67,6 +68,7 @@ def run_pipeline(
         on_step=on_step,
         on_message=on_message,
         ask_user=ask_user,
+        ask_approval=ask_approval,
         cancel_event=cancel_event,
     )
 
@@ -137,6 +139,57 @@ def run_pipeline_async(
         job_events.pop(job_id, None)
         return answer
 
+    def _ask_approval(approval: Any) -> dict[str, Any]:
+        payload = approval.to_dict() if hasattr(approval, "to_dict") else dict(approval)
+        approval_id = str(payload.get("id") or "")
+        detail = str(payload.get("detail") or payload.get("action") or "Approval required")
+        if cancel_event is not None and cancel_event.is_set():
+            return {"approval_id": "", "approved": False}
+
+        event = threading.Event()
+        job_events[job_id] = event
+
+        with jobs_lock:
+            job = jobs.get(job_id)
+            if job is not None:
+                job["pending_approval"] = payload
+                job["approval_response"] = None
+                job["question"] = detail
+                append_bounded(
+                    job["messages"],
+                    {"type": "approval", "content": detail, "approval": payload},
+                    MAX_MESSAGES_PER_JOB,
+                )
+                job_progress.notify_all()
+            done_ev = job_done_events.get(job_id)
+            if done_ev is not None:
+                done_ev.set()
+
+        LOGGER.info("Pipeline awaiting structured approval %s", approval_id[:8])
+        if not client_handles_tts:
+            _speak_system_async(detail, job_id)
+        event.wait(timeout=120)
+        if not client_handles_tts:
+            stop_system_speech()
+
+        with jobs_lock:
+            job = jobs.get(job_id)
+            resp = job.get("approval_response") if job else None
+            if job is not None:
+                job["pending_approval"] = None
+                job["approval_response"] = None
+                job["question"] = None
+                if isinstance(resp, dict) and resp.get("approval_id") == approval_id:
+                    label = "Approved" if resp.get("approved") is True else "Cancelled"
+                    append_bounded(job["messages"], {"type": "answer", "content": label}, MAX_MESSAGES_PER_JOB)
+
+        job_events.pop(job_id, None)
+        if cancel_event is not None and cancel_event.is_set():
+            return {"approval_id": "", "approved": False}
+        if isinstance(resp, dict) and resp.get("approval_id") == approval_id:
+            return {"approval_id": approval_id, "approved": resp.get("approved") is True}
+        return {"approval_id": "", "approved": False}
+
     with pipeline_lock:
         if cancel_event is None:
             with jobs_lock:
@@ -147,6 +200,7 @@ def run_pipeline_async(
                 on_step=_on_step,
                 on_message=_on_message,
                 ask_user=_ask_user,
+                ask_approval=_ask_approval,
                 cancel_event=cancel_event,
             )
             if isinstance(result, dict):
@@ -159,6 +213,9 @@ def run_pipeline_async(
                 jobs[job_id]["status"] = "done"
                 jobs[job_id]["finished_at"] = time.time()
                 jobs[job_id]["result"] = result
+                jobs[job_id]["pending_approval"] = None
+                jobs[job_id]["approval_response"] = None
+                jobs[job_id]["question"] = None
                 job_progress.notify_all()
                 done_ev = job_done_events.get(job_id)
                 if done_ev is not None:
@@ -173,6 +230,9 @@ def run_pipeline_async(
                 jobs[job_id]["status"] = "error"
                 jobs[job_id]["finished_at"] = time.time()
                 jobs[job_id]["result"] = {"status": "error", "message": "Loki couldn't complete the command."}
+                jobs[job_id]["pending_approval"] = None
+                jobs[job_id]["approval_response"] = None
+                jobs[job_id]["question"] = None
                 job_progress.notify_all()
                 done_ev = job_done_events.get(job_id)
                 if done_ev is not None:

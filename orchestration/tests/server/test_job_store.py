@@ -74,7 +74,7 @@ def test_pipeline_bounds_steps_and_messages(monkeypatch):
     monkeypatch.setattr(pipeline, "MAX_STEPS_PER_JOB", 3)
     monkeypatch.setattr(pipeline, "MAX_MESSAGES_PER_JOB", 2)
 
-    def fake_run(command, on_step=None, on_message=None, ask_user=None, cancel_event=None):
+    def fake_run(command, on_step=None, on_message=None, ask_user=None, ask_approval=None, cancel_event=None):
         for i in range(10):
             on_step("a", str(i), "r")
             on_message("info", str(i))
