@@ -100,7 +100,6 @@ enum LokiDesign {
         static let magenta = LokiRGB(0.78, 0.80, 0.84)       // frost
         static let mint = LokiRGB(0.24, 0.78, 0.52)          // semantic emerald (success / offline-local)
         static let ember = LokiRGB(0.92, 0.32, 0.28)         // semantic vermilion (recording / stop / error)
-        static let abyss = LokiRGB(0.08, 0.08, 0.09)         // neutral obsidian graphite
         static let paleBlue = LokiRGB(0.82, 0.84, 0.87)      // cool mist
     }
 
@@ -196,6 +195,13 @@ enum LokiDesign {
         static let focusSolid = adaptive(
             dark: .white(0.55), light: .black(0.42),
             darkContrast: .white(1.0), lightContrast: .black(1.0))
+
+        /// Frosted glass fill that degrades cleanly to a solid window background under Reduce Transparency.
+        static func glassMaterial(reduceTransparency: Bool) -> AnyShapeStyle {
+            reduceTransparency
+                ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
+                : AnyShapeStyle(.ultraThinMaterial)
+        }
     }
 
     // MARK: Typography
@@ -226,7 +232,6 @@ enum LokiDesign {
         static let s: CGFloat = 8
         static let m: CGFloat = 12
         static let l: CGFloat = 16
-        static let xl: CGFloat = 20
     }
 
     enum Radius {
@@ -242,23 +247,15 @@ enum LokiDesign {
         /// Color / energy morphs between assistant states. Critically damped so colors never overshoot.
         static let stateChange = Animation.spring(response: 0.9, dampingFraction: 1.0)
         static let reduced = Animation.easeInOut(duration: 0.25)
-        static let expand = Animation.spring(response: 0.52, dampingFraction: 0.82)
-        static let collapse = Animation.spring(response: 0.42, dampingFraction: 0.9)
         static let message = Animation.spring(response: 0.38, dampingFraction: 0.86)
         static let focus = Animation.easeOut(duration: 0.18)
 
-        static let panelCollapseDelay: TimeInterval = 0.5
         static let completedHold: TimeInterval = 1.6
         static let errorHold: TimeInterval = 5.0
         static let burstDuration: TimeInterval = 1.1
 
         static var reduceMotion: Bool {
             NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        }
-
-        static func window(expanding: Bool) -> Animation {
-            if reduceMotion { return reduced }
-            return expanding ? expand : collapse
         }
     }
 

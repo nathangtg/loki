@@ -43,7 +43,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         serverAddress: controller.serverAddress,
         onChooseModel: { [weak self] in self?.showModelsSettings() }
     )
-    private let actionOverlay = ActionOverlayController()
     private var cancellables = Set<AnyCancellable>()
     private var servicesProvider: ServicesProvider?
 
@@ -264,15 +263,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Expanding grows the (transparent) window first so SwiftUI has room to animate the card in.
     /// Collapsing waits for the SwiftUI animation to finish before shrinking the window.
-    private func observeWindowSize() {
-        controller.$isExpanded
-            .removeDuplicates()
-            .sink { [weak self] expanded in
-                self?.applyWindowSize(expanded: expanded)
-            }
-            .store(in: &cancellables)
-    }
-
     private func applyWindowSize(expanded: Bool) {
         resizeGeneration += 1
         let generation = resizeGeneration
