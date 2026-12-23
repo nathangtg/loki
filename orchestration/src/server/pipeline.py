@@ -96,6 +96,21 @@ def run_pipeline_async(
                 )
 
     def _on_message(msg_type: str, content: str) -> None:
+        if msg_type == "plan_status":
+            try:
+                import json
+
+                payload = json.loads(content)
+                if isinstance(payload, dict):
+                    with jobs_lock:
+                        job = jobs.get(job_id)
+                        if job is not None:
+                            job["plan"] = payload.get("steps") or []
+                            job["step_statuses"] = payload.get("statuses") or []
+                            job_progress.notify_all()
+            except Exception:
+                pass
+            return
         with jobs_lock:
             job = jobs.get(job_id)
             if job is not None:

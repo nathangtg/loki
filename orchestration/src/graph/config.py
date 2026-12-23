@@ -78,6 +78,7 @@ class LokiState(TypedDict, total=False):
     plan: list[str]
     plan_step: int
     plan_reasoning: str
+    step_statuses: list[str]
 
     turn: int
     history: list[HistoryEntry]

@@ -182,6 +182,50 @@ def _after_failure(
     return {}
 
 
+def _sync_step_statuses(
+    state: LokiState,
+    plan: list[str],
+    new_step: int,
+    *,
+    mark_index: int | None = None,
+    mark_status: str = "done",
+    finish_all: bool = False,
+) -> list[str]:
+    prev = list(state.get("step_statuses") or [])
+    if len(prev) != len(plan):
+        statuses = ["done" if i < new_step else ("active" if i == new_step else "pending") for i in range(len(plan))]
+    else:
+        statuses = prev
+    if mark_index is not None and 0 <= mark_index < len(statuses):
+        statuses[mark_index] = mark_status
+    if finish_all:
+        for i in range(len(statuses)):
+            if statuses[i] in ("pending", "active"):
+                statuses[i] = "done" if i <= new_step else "skipped"
+    else:
+        for i in range(len(statuses)):
+            if i == new_step and statuses[i] in ("pending", "active"):
+                statuses[i] = "active"
+            elif i != new_step and statuses[i] == "active":
+                statuses[i] = "pending"
+    return statuses
+
+
+def _emit_plan_status(state: LokiState, plan: list[str], statuses: list[str], current_step: int) -> None:
+    on_message = state.get("on_message")
+    if not on_message or not plan:
+        return
+    try:
+        import json
+
+        on_message(
+            "plan_status",
+            json.dumps({"steps": plan, "statuses": statuses, "current_step": current_step}),
+        )
+    except Exception:
+        pass
+
+
 def _after_success(
     state: LokiState,
     plan: list[str],
@@ -198,11 +242,15 @@ def _after_success(
 
     if plan_step < len(plan) - 1:
         new_step = plan_step + 1
+        statuses = _sync_step_statuses(state, plan, new_step, mark_index=plan_step, mark_status="done")
+        _emit_plan_status(state, plan, statuses, new_step)
         LOGGER.info("reflect: deterministic advance step %d→%d after '%s'", plan_step + 1, new_step + 1, last_action)
-        return {"plan_step": new_step}
+        return {"plan_step": new_step, "step_statuses": statuses}
     if not goal_needs_spoken_answer(state.get("goal", "")):
+        statuses = _sync_step_statuses(state, plan, plan_step, mark_index=plan_step, mark_status="done", finish_all=True)
+        _emit_plan_status(state, plan, statuses, plan_step)
         LOGGER.info("reflect: final step '%s' succeeded — marking goal complete", last_action)
-        return {"done": True, "result": synthesize_answer_or_complete(state, history)}
+        return {"done": True, "result": synthesize_answer_or_complete(state, history), "step_statuses": statuses}
     return {}
 
 

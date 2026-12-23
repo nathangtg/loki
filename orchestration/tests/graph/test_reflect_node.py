@@ -59,7 +59,7 @@ def test_single_step_open_app_with_more_to_do_uses_the_normal_final_step_rule(mo
     out = reflect_mod.reflect_node(
         _state([_h("open_app", "Opened Notes")], plan=["Open Notes"], goal="Open Notes and search cats")
     )
-    assert out == {"done": True, "result": "SYNTH"}
+    assert out == {"done": True, "result": "SYNTH", "step_statuses": ["done"]}
 
 
 def test_open_app_error_in_single_step_plan_is_a_failure_not_a_completion(monkeypatch):
@@ -118,19 +118,25 @@ def test_only_the_last_four_actions_count_toward_consecutive_failures(monkeypatc
 @pytest.mark.parametrize("action", ["open_app", "navigate", "click", "type_content", "web_search", "read_url", "write_content"])
 def test_successful_action_advances_to_the_next_step(monkeypatch, action):
     _no_llm(monkeypatch)
-    assert reflect_mod.reflect_node(_state([_h(action)], plan_step=0)) == {"plan_step": 1}
+    assert reflect_mod.reflect_node(_state([_h(action)], plan_step=0)) == {
+        "plan_step": 1,
+        "step_statuses": ["done", "active", "pending"],
+    }
 
 
 def test_type_text_advances_only_after_pressing_return(monkeypatch):
     _no_llm(monkeypatch)
-    assert reflect_mod.reflect_node(_state([_h("type_text", "typed hi and pressed return")], plan_step=1)) == {"plan_step": 2}
+    assert reflect_mod.reflect_node(_state([_h("type_text", "typed hi and pressed return")], plan_step=1)) == {
+        "plan_step": 2,
+        "step_statuses": ["done", "done", "active"],
+    }
     assert reflect_mod.reflect_node(_state([_h("type_text", "typed hi")], plan_step=1)) == {}
 
 
 def test_success_on_the_last_step_finishes_the_run(monkeypatch):
     _no_llm(monkeypatch)
     out = reflect_mod.reflect_node(_state([_h("click")], plan_step=2))
-    assert out == {"done": True, "result": "SYNTH"}
+    assert out == {"done": True, "result": "SYNTH", "step_statuses": ["done", "done", "done"]}
 
 
 def test_last_step_that_needs_a_spoken_answer_keeps_going(monkeypatch):
@@ -208,3 +214,18 @@ def test_detect_noop_click_stagnation_triggers_recovery(monkeypatch):
     }
     reflect_mod.reflect_node(state)
     assert called and "no-op click" in called[0].lower()
+
+
+def test_step_statuses_advance_and_emit_plan_status():
+    emitted: list[tuple[str, str]] = []
+    state = {
+        "goal": "open safari and read page",
+        "plan": ["Open Safari", "Click link", "Read page"],
+        "plan_step": 0,
+        "history": [{"action": "open_app", "target": "Safari", "result": "Opened Safari"}],
+        "on_message": lambda kind, body: emitted.append((kind, body)),
+    }
+    out = reflect_mod.reflect_node(state)
+    assert out["plan_step"] == 1
+    assert out["step_statuses"] == ["done", "active", "pending"]
+    assert emitted and emitted[0][0] == "plan_status"

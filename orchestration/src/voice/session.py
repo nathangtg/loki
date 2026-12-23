@@ -198,6 +198,21 @@ class VoiceSession:
             self.events.emit("step", action=action, target=target[:80], result=result[:160])
 
         def on_message(msg_type: str, content: str) -> None:
+            if msg_type == "plan_status":
+                try:
+                    import json
+
+                    payload = json.loads(content)
+                    if isinstance(payload, dict):
+                        self.events.emit(
+                            "plan.status",
+                            steps=payload.get("steps") or [],
+                            statuses=payload.get("statuses") or [],
+                            current_step=payload.get("current_step", 0),
+                        )
+                except Exception:
+                    pass
+                return
             self.events.emit("message", message_type=msg_type, content=content)
 
         def ask_user(question: str) -> str:
