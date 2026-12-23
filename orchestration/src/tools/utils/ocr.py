@@ -75,7 +75,7 @@ def _run_apple_vision_ocr(img_path: Path) -> list[str]:
     ok, result = mac_bridge.try_call(
         "vision.ocr",
         {"image_path": str(img_path), "accurate": True},
-        timeout=15.0,
+        timeout=45.0,
     )
     if ok and isinstance(result, dict) and isinstance(result.get("lines"), list):
         lines = [str(line).strip() for line in result["lines"] if str(line).strip()]

@@ -391,3 +391,22 @@ Same machine, same session. Measured `ax_locator.resolve_frontmost_target_pid()`
 | Warm `find_app_pid("Finder")` p50 / p95 | 0.070 / 0.104 ms | 0.099 / 0.171 ms | +0.029 ms IPC RTT |
 
 - Live `ax.snapshot` parity & timing could not be run in this shell (`AXIsProcessTrusted: False`); run from a Terminal with Accessibility permission granted to compare live Finder/Safari/Edge trees.
+
+### Phase 2 Before/After: `LokiMacBridge` (Apple Vision OCR + `display.scale` vs. PyObjC + `pyautogui`)
+
+Same machine, same session (run outside the sandbox so Vision's text-recognition model could load).
+Measured `ocr.get_scale_factor()` + cold `ocr._run_apple_vision_ocr()` + 5 warm OCR calls on a rendered
+1280×720 high-contrast PNG with 3 lines of text.
+
+| Metric | Before (`LOKI_MAC_BRIDGE=0`, PyObjC + `pyautogui`) | After (`LokiMacBridge`, Swift) | Change |
+| :-- | --: | --: | --: |
+| Python `phys_footprint` delta | +356.9 MB (72.0 → 428.9 MB) | **+0.0 MB** (71.9 → 71.9 MB) | **-356.9 MB** |
+| `LokiMacBridge` `phys_footprint` | — | **76.1 MB** | +76.1 MB |
+| **Combined `phys_footprint` delta** | **+356.9 MB** | **+76.1 MB** | **-280.8 MB (-78.7%)** |
+| PyObjC modules loaded | `true` | **`false`** | eliminated |
+| `pyautogui` loaded | `true` | **`false`** | eliminated |
+| Warm Vision OCR p50 | 81.5 ms | **64.4 ms** | **1.27× faster** |
+| Cold Vision OCR (post-ANE compile) | — *(28.1 s first-ever compile)* | **168.3 ms** | — |
+| Extracted text parity | 3/3 lines exact | **3/3 lines exact** | identical |
+
+- First-ever cold compile of Vision's accurate model took ~15–28 s; `ocr.py` uses `timeout=45.0` so the initial compile does not trigger a fallback into PyObjC.
