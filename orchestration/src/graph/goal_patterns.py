@@ -113,6 +113,34 @@ def is_safari_status_query(goal: str) -> bool:
     )
 
 
+_ACTIVE_PAGE_SUMMARY_RE = re.compile(
+    r"^(?:(?:hey\s+)?loki[,\s]+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
+    r"(?:"
+    r"(?:summarize|summarise|explain|describe|read|tl;?dr)"
+    r"\s+(?:(?:the|this|that|my)\s+)?(?:(?:current|open|active|safari)\s+)*(?:page|article|site|tab|webpage|it)(?:\s+for\s+me)?"
+    r"|(?:give|tell)\s+me\s+(?:a\s+)?(?:summary|overview|tl;?dr|gist|highlights?)"
+    r"(?:\s+of\s+(?:(?:the|this|that|my)\s+)?(?:(?:current|open|active|safari)\s+)*(?:page|article|site|tab|webpage|it))?"
+    r"|tell\s+me\s+about\s+(?:(?:the|this|that|my)\s+)?(?:(?:current|open|active|safari)\s+)*(?:page|article|site|tab|webpage|it)"
+    r"|what(?:'s|\s+is|\s+are)\s+(?:this|that|the\s+current|my)\s+(?:page|article|tab|webpage)\s+about"
+    r"|what(?:'s|\s+is|\s+are)\s+(?:available\s+|shown\s+|displayed\s+)?on\s+(?:this|that|my|the\s+current)\s+(?:page|article|tab|webpage|screen)"
+    r"|what\s+does\s+(?:this|that|the\s+current)\s+(?:page|article|tab|webpage)\s+say"
+    r")(?:\s+please)?[.!?]*$",
+    re.IGNORECASE,
+)
+
+_ACTIVE_PAGE_EXCLUDED_RE = re.compile(
+    r"\b(?:search|google|click|tap|scroll|open|navigate|go\s+to|send|type|write|login|log\s+in|and\s+then|then)\b",
+    re.IGNORECASE,
+)
+
+
+def is_active_page_summary_goal(goal: str) -> bool:
+    clean = " ".join((goal or "").split()).strip()
+    if not clean or _NON_BROWSER_APP_RE.search(clean) or _ACTIVE_PAGE_EXCLUDED_RE.search(clean):
+        return False
+    return bool(_ACTIVE_PAGE_SUMMARY_RE.match(clean))
+
+
 def is_info_question(goal: str) -> bool:
     return bool(_INFO_QUESTION_RE.search(" ".join((goal or "").split()).strip()))
 

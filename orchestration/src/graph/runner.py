@@ -6,7 +6,8 @@ from typing import Any, Callable
 from src.graph import telemetry
 from src.graph.builder import build_loki_graph
 from src.graph.config import LokiState
-from src.graph.goal_patterns import match_search_selection
+from src.graph.goal_patterns import is_active_page_summary_goal, match_search_selection
+from src.graph.llm import call_llm
 from src.graph.instant import match_instant_command
 from src.graph.nodes.act import act_node, check_safety_gate
 from src.graph.replay import extract_credentials_from_goal, replay_login, replay_native_macro
@@ -22,6 +23,7 @@ from src.knowledge.site_knowledge import SiteKnowledge
 from src.memory import SessionMemory
 from src.runtime_policy import OFFLINE_BLOCKED, strict_offline
 from src.tools.utils.safari_results import SafariResultError, select_safari_result
+from src.tools.utils.safari import read_safari_front_document
 
 LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +75,11 @@ def _run(
         return _run_safari_selection(goal, selection.position, ask_user, cancel_event, ask_approval=ask_approval)
 
     if not offline:
+        if is_active_page_summary_goal(goal):
+            summary_outcome = _run_active_page_summary(goal, memory, on_step, cancel_event)
+            if summary_outcome is not None:
+                return summary_outcome
+
         instant = match_instant_command(goal)
         if instant is not None:
             state: LokiState = {
@@ -132,6 +139,55 @@ def _run(
         "message": final_message,
         "turns": final.get("turn", 0),
     }
+
+
+def _run_active_page_summary(
+    goal: str,
+    memory: Any,
+    on_step: Callable[..., Any] | None,
+    cancel_event: Any,
+) -> dict[str, Any] | None:
+    if cancel_event is not None and cancel_event.is_set():
+        return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
+    with telemetry.stage("active_page_summary"):
+        try:
+            title, text = read_safari_front_document()
+        except Exception as exc:
+            LOGGER.debug("active_page_summary: Safari read skipped: %s", exc)
+            return None
+        clean_text = (text or "").strip()
+        if not clean_text:
+            return None
+        if on_step:
+            try:
+                on_step("read_page", title or "Safari", f"Read Safari page ({len(clean_text)} chars)")
+            except Exception:
+                pass
+        if cancel_event is not None and cancel_event.is_set():
+            return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
+        prompt = (
+            f"PAGE TITLE: {title or 'Untitled'}\n"
+            f"PAGE TEXT:\n{clean_text[:6000]}\n\n"
+            f"USER REQUEST: {goal}"
+        )
+        try:
+            answer = call_llm(
+                "You summarize or answer questions about the currently open web page concisely "
+                "using only the provided page text. If the text does not contain the answer, say so honestly.",
+                prompt,
+                num_predict=256,
+                temperature=0.0,
+            ).strip()
+        except Exception as exc:
+            LOGGER.warning("active_page_summary: LLM call failed: %s", exc)
+            return None
+        if not answer:
+            return None
+    if hasattr(memory, "record_action"):
+        memory.record_action("safari", "read_page", title or "Safari page", answer[:200])
+    if hasattr(memory, "record_turn"):
+        memory.record_turn(goal, "ok", answer)
+    return {"status": "ok", "message": answer, "turns": 0}
 
 
 def _run_safari_selection(

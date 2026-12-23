@@ -312,3 +312,50 @@ def test_initial_state_seeds_fresh_context_and_ignores_stale_memory():
     assert mem.get_fresh_context().get("current_app") == "Safari"
     assert mem.get_fresh_context(now=time.time() + CONTEXT_TTL_SECONDS + 10) == {}
     mem.reset_context()
+
+
+@pytest.mark.parametrize(
+    ("goal", "expected"),
+    [
+        ("What is this page about?", True),
+        ("Summarize this page", True),
+        ("Summarize it", True),
+        ("What is available on my page?", True),
+        ("Give me a summary of this article", True),
+        ("Read the current Safari page", True),
+        ("Explain this page please", True),
+        ("Search Doctor Strange and summarize it", False),
+        ("Click the first result", False),
+        ("Open Notes and summarize my draft", False),
+        ("Scroll down", False),
+    ],
+)
+def test_is_active_page_summary_goal(goal, expected):
+    from src.graph.goal_patterns import is_active_page_summary_goal
+
+    assert is_active_page_summary_goal(goal) is expected
+
+
+def test_active_page_summary_fast_path_and_empty_fallback(monkeypatch):
+    h = _Harness(monkeypatch)
+    monkeypatch.setattr(
+        runner_mod,
+        "read_safari_front_document",
+        lambda: ("Doctor Strange (2016 film)", "Doctor Strange is a 2016 American superhero film."),
+    )
+    monkeypatch.setattr(
+        runner_mod,
+        "call_llm",
+        lambda system, prompt, **kw: "It is a Wikipedia article about the 2016 Doctor Strange film.",
+    )
+    out = h.run("What is this page about?")
+    assert out["status"] == "ok"
+    assert out["turns"] == 0
+    assert "Doctor Strange" in out["message"]
+    assert h.graph.invocations == []
+
+    # Empty Safari document falls through cleanly to the normal graph.
+    monkeypatch.setattr(runner_mod, "read_safari_front_document", lambda: ("", ""))
+    out_empty = h.run("Summarize this page")
+    assert len(h.graph.invocations) == 1
+    assert out_empty["status"] == "ok"
