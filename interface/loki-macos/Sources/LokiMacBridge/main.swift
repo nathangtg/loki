@@ -97,6 +97,10 @@ private func runLoop() {
         case "ax.resolve_frontmost_pid":
             writeResult(id: id, PIDResult(pid: ax.resolveFrontmostTargetPID()))
 
+        case "ax.focused_browser_pid":
+            let ids = Set(params["bundle_ids"] as? [String] ?? [])
+            writeResult(id: id, PIDResult(pid: ax.focusedBrowserPID(bundleIDs: ids)))
+
         case "ax.find_app_pid":
             let name = params["app_name"] as? String ?? ""
             writeResult(id: id, PIDResult(pid: ax.findAppPID(name: name)))
