@@ -200,6 +200,8 @@ class LokiHandler(BaseHTTPRequestHandler):
             return self._respond(200, {"status": "ok"})
         if path == "/cancel":
             return self._handle_cancel()
+        if path == "/context/reset":
+            return self._handle_context_reset()
         if path == "/screen/frame":
             return self._handle_screen_frame()
         if path.startswith("/reply/"):
@@ -473,6 +475,13 @@ class LokiHandler(BaseHTTPRequestHandler):
         cancel_voice_sessions()
         LOGGER.info("Cancel requested via HTTP (signalled %d active job(s))", cancelled)
         self._respond(200, {"status": "ok", "cancelled": cancelled})
+
+    def _handle_context_reset(self):
+        from src.memory import SessionMemory
+
+        SessionMemory().reset_context()
+        LOGGER.info("Short-term session context reset via HTTP")
+        self._respond(200, {"status": "ok"})
 
     def _handle_screen_frame(self):
         if strict_offline():

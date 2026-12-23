@@ -174,6 +174,7 @@ private struct CardHeader: View {
                     .disabled(!controller.canShowSettings)
                 Button("About Loki", action: AboutPanel.show)
                 Divider()
+                Button("New Task", action: controller.startNewTask)
                 Button("Clear Conversation", action: controller.clearConversation)
                     .disabled(controller.messages.isEmpty)
                 Button("Reset Bubble Position", action: controller.resetPosition)

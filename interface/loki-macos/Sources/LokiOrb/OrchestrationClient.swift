@@ -495,6 +495,7 @@ final class OrchestrationClient {
 
     func stopServerSpeech() { postInBackground("tts/stop") }
     func cancelActiveJob() { postInBackground("cancel") }
+    func resetContext() { postInBackground("context/reset") }
 
     private func postInBackground(_ path: String) {
         Task {

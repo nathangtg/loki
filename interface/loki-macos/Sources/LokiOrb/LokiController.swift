@@ -794,6 +794,22 @@ final class LokiController: ObservableObject {
         executionMode = (executionMode == .background) ? .drive : .background
     }
 
+    /// Starts a fresh task by clearing short-term conversation state locally and on the server.
+    func startNewTask() {
+        client.resetContext()
+        clearConversation()
+        activityLabel = nil
+        activeTargetApp = nil
+        lastStopReason = nil
+        completedSteps = []
+        skippedSteps = []
+        pendingApproval = nil
+        pendingQuestion = nil
+        if !isWorking {
+            phase = .idle
+        }
+    }
+
     func showOnboarding() {
         onShowOnboarding?()
     }
