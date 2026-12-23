@@ -33,10 +33,11 @@ def run_graph(
     on_step: Callable[..., Any] | None = None,
     on_message: Callable[..., Any] | None = None,
     ask_user: Callable[..., Any] | None = None,
+    ask_approval: Callable[..., Any] | None = None,
     cancel_event: Any = None,
 ) -> dict[str, Any]:
     with telemetry.run(goal):
-        return _run(goal, on_step, on_message, ask_user, cancel_event)
+        return _run(goal, on_step, on_message, ask_user, cancel_event, ask_approval=ask_approval)
 
 
 def _run(
@@ -45,6 +46,8 @@ def _run(
     on_message: Callable[..., Any] | None,
     ask_user: Callable[..., Any] | None,
     cancel_event: Any = None,
+    *,
+    ask_approval: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     memory = SessionMemory()
     memory.record_command(goal)
@@ -67,7 +70,7 @@ def _run(
             }
         if offline:
             return {"status": "error", "message": OFFLINE_BLOCKED, "turns": 0}
-        return _run_safari_selection(selection.position, ask_user, cancel_event)
+        return _run_safari_selection(selection.position, ask_user, cancel_event, ask_approval=ask_approval)
 
     if not offline:
         instant = match_instant_command(goal)
@@ -77,6 +80,7 @@ def _run(
                 "on_step": on_step,
                 "on_message": on_message,
                 "ask_user": ask_user,
+                "ask_approval": ask_approval,
                 "cancel_event": cancel_event,
             }
             with telemetry.stage("instant_command"):
@@ -104,6 +108,7 @@ def _run(
             replay_history,
             memory.get_state_only(),
             cancel_event=cancel_event,
+            ask_approval=ask_approval,
         ),
         config={"recursion_limit": RECURSION_LIMIT},
     )
@@ -121,13 +126,21 @@ def _run(
 
 
 def _run_safari_selection(
-    position: int, ask_user: Callable[..., Any] | None, cancel_event: Any
+    position: int,
+    ask_user: Callable[..., Any] | None,
+    cancel_event: Any,
+    *,
+    ask_approval: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     def cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
     def authorize(title: str) -> str | None:
-        return check_safety_gate("click", {"action": "click", "target": title}, {"ask_user": ask_user})
+        return check_safety_gate(
+            "click",
+            {"action": "click", "target": title},
+            {"ask_user": ask_user, "ask_approval": ask_approval, "cancel_event": cancel_event},
+        )
 
     with telemetry.stage("safari_result_selection"):
         try:
@@ -206,12 +219,15 @@ def _initial_state(
     history: list[dict[str, Any]],
     session_context: str,
     cancel_event: Any = None,
+    *,
+    ask_approval: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "goal": goal,
         "on_step": on_step,
         "on_message": on_message,
         "ask_user": ask_user,
+        "ask_approval": ask_approval,
         "cancel_event": cancel_event,
         "turn": 0,
         "history": history,

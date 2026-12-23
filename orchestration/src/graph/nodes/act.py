@@ -621,12 +621,45 @@ def check_safety_gate(action: str, decision: Action, state: LokiState) -> str | 
         LOGGER.warning("safety_gate denied %s: %s", action, verdict.reason)
         return f"Blocked by safety gate: {verdict.reason}"
 
+    cancel_ev = state.get("cancel_event")
+    ask_approval = state.get("ask_approval")
+    if ask_approval is not None:
+        approval = verdict.approval
+        if approval is None:
+            from src.graph.safety_gate import make_approval_request
+
+            approval = make_approval_request(
+                action=f"Confirm {action}",
+                action_kind=action,
+                target_app=target_app,
+                detail=verdict.prompt or verdict.reason or f"Confirm {action}",
+                reversible="unknown",
+                confirm_label="Allow",
+            )
+        response = ask_approval(approval)
+        if cancel_ev is not None and cancel_ev.is_set():
+            LOGGER.info("safety_gate expired by cancellation for %s", action)
+            return f"Cancelled by user: {verdict.reason}"
+        approved = False
+        if isinstance(response, dict):
+            approved = response.get("approval_id") == approval.id and response.get("approved") is True
+        elif isinstance(response, bool):
+            approved = response
+        if approved:
+            LOGGER.info("safety_gate approval %s confirmed by user for %s", approval.id[:8], action)
+            return None
+        LOGGER.info("safety_gate approval %s declined or mismatched for %s: %s", approval.id[:8], action, verdict.reason)
+        return f"Cancelled by user: {verdict.reason}"
+
     ask_fn = state.get("ask_user")
     if ask_fn is None:
         LOGGER.warning("safety_gate requires confirmation for %s (no interactive ask_user): %s", action, verdict.reason)
         return f"Blocked by safety gate (confirmation required): {verdict.reason}"
 
     answer = ask_fn(verdict.prompt or f"Confirm {action}? (yes/no)")
+    if cancel_ev is not None and cancel_ev.is_set():
+        LOGGER.info("safety_gate expired by cancellation for %s", action)
+        return f"Cancelled by user: {verdict.reason}"
     if is_affirmative(str(answer or "")):
         LOGGER.info("safety_gate confirmed by user for %s", action)
         return None

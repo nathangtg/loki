@@ -72,6 +72,7 @@ class LokiState(TypedDict, total=False):
     on_step: Any
     on_message: Any
     ask_user: Any
+    ask_approval: Any
     cancel_event: Any
 
     plan: list[str]

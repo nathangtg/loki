@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import os
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
 
 Decision = Literal["allow", "confirm", "deny"]
+Reversibility = Literal["yes", "no", "unknown"]
 
 # Chords that loginwindow handles globally on macOS even when posted to a single PID
 # (lock screen, log out, Force Quit). Always denied.
@@ -253,10 +255,58 @@ _AFFIRMATIVE_RE = re.compile(
 
 
 @dataclass(frozen=True)
+class ApprovalRequest:
+    id: str
+    action: str
+    action_kind: str
+    target_app: str
+    item: str
+    reversible: Reversibility
+    detail: str
+    confirm_label: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "id": self.id,
+            "action": self.action,
+            "action_kind": self.action_kind,
+            "target_app": self.target_app,
+            "item": self.item,
+            "reversible": self.reversible,
+            "detail": self.detail,
+            "confirm_label": self.confirm_label,
+        }
+
+
+def make_approval_request(
+    *,
+    action: str,
+    action_kind: str,
+    target_app: str = "",
+    item: str = "",
+    reversible: Reversibility = "unknown",
+    detail: str = "",
+    confirm_label: str = "",
+) -> ApprovalRequest:
+    clean_action = (action or "Perform action").strip()[:80]
+    return ApprovalRequest(
+        id=uuid.uuid4().hex,
+        action=clean_action,
+        action_kind=(action_kind or "unknown").strip()[:32],
+        target_app=(target_app or "").strip()[:80],
+        item=(item or "").strip()[:240],
+        reversible=reversible if reversible in ("yes", "no", "unknown") else "unknown",
+        detail=(detail or clean_action).strip()[:400],
+        confirm_label=(confirm_label or clean_action).strip()[:48],
+    )
+
+
+@dataclass(frozen=True)
 class GateVerdict:
     decision: Decision
     reason: str = ""
     prompt: str = ""
+    approval: ApprovalRequest | None = None
 
 
 def confirmations_enabled() -> bool:
@@ -331,77 +381,158 @@ def _check_key_combo(
                 "deny",
                 reason=f"System session shortcut '{combo}' is blocked (lock/logout/Force Quit).",
             )
+    app_norm = (target_app or "").strip().lower()
+    app_display = (target_app or "").strip() or "unknown app"
     for close_combo in _CLOSE_COMBOS_MACOS:
         if close_combo == keys:
+            action_name = "Quit app" if "q" in keys else "Close window or tab"
+            detail = f"Pressing {combo} in {app_display}, which quits an app or closes a window/tab."
             return GateVerdict(
                 "confirm",
                 reason=f"Shortcut '{combo}' quits an app or closes a window/tab.",
                 prompt=f"LOKI wants to press {combo}, which closes a window or quits an app. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action=action_name,
+                    action_kind="key_combo",
+                    target_app=target_app,
+                    item=combo,
+                    reversible="unknown",
+                    detail=detail,
+                    confirm_label=action_name,
+                ),
             )
     if not confirm_enabled:
         return GateVerdict("allow")
 
-    app_norm = (target_app or "").strip().lower()
-    app_display = (target_app or "").strip() or "unknown app"
     layer = str((focused_element or {}).get("layer") or "").strip().lower()
     role = str((focused_element or {}).get("role") or "").strip()
     is_default = bool((focused_element or {}).get("is_default"))
 
     if keys in (frozenset({"cmd", "return"}), frozenset({"control", "return"})):
         if not app_norm or focused_element is None or _app_matches(app_norm, _SEND_SUBMIT_APPS) or layer in ("dialog", "sheet"):
+            detail = f"Pressing {combo} in {app_display}, which may send or submit content."
             return GateVerdict(
                 "confirm",
                 reason=f"Shortcut '{combo}' may send or submit content in {app_display}.",
                 prompt=f"LOKI wants to press {combo} in {app_display}, which may send or submit content. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action="Send or submit",
+                    action_kind="key_combo",
+                    target_app=target_app,
+                    item=combo,
+                    reversible="no" if _app_matches(app_norm, _MESSAGING_APPS) else "unknown",
+                    detail=detail,
+                    confirm_label="Send / Submit",
+                ),
             )
         return GateVerdict("allow")
 
     if keys == frozenset({"cmd", "delete"}):
         if not app_norm or focused_element is None or _app_matches(app_norm, _DELETE_APPS) or layer in ("dialog", "sheet"):
+            detail = f"Pressing {combo} in {app_display}, which may delete items or move them to Trash."
             return GateVerdict(
                 "confirm",
                 reason=f"Shortcut '{combo}' may delete items or move them to Trash in {app_display}.",
                 prompt=f"LOKI wants to press {combo} in {app_display}, which may delete items. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action="Delete item",
+                    action_kind="key_combo",
+                    target_app=target_app,
+                    item=combo,
+                    reversible="no",
+                    detail=detail,
+                    confirm_label="Delete",
+                ),
             )
         return GateVerdict("allow")
 
     if keys == frozenset({"return"}):
         if layer in ("dialog", "sheet"):
+            detail = f"Pressing {combo} inside a {layer} in {app_display}."
             return GateVerdict(
                 "confirm",
                 reason=f"Shortcut '{combo}' may confirm a dialog or sheet in {app_display}.",
                 prompt=f"LOKI wants to press {combo} inside a dialog in {app_display}. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action=f"Confirm {layer}",
+                    action_kind="key_combo",
+                    target_app=target_app,
+                    item=combo,
+                    reversible="unknown",
+                    detail=detail,
+                    confirm_label="Press Return",
+                ),
             )
         if is_default:
+            detail = f"Pressing {combo} triggers the default button in {app_display}."
             return GateVerdict(
                 "confirm",
                 reason=f"Shortcut '{combo}' triggers the default button in {app_display}.",
                 prompt=f"LOKI wants to press {combo} on the default button in {app_display}. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action="Trigger default button",
+                    action_kind="key_combo",
+                    target_app=target_app,
+                    item=combo,
+                    reversible="unknown",
+                    detail=detail,
+                    confirm_label="Press Return",
+                ),
             )
         if not app_norm or not role:
+            detail = f"Pressing {combo} in {app_display}, but the target element is unknown."
             return GateVerdict(
                 "confirm",
                 reason=f"Shortcut '{combo}' has unknown app or focused element context.",
                 prompt=f"LOKI wants to press {combo} in {app_display}, but the target element is unknown. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action="Press Return",
+                    action_kind="key_combo",
+                    target_app=target_app,
+                    item=combo,
+                    reversible="unknown",
+                    detail=detail,
+                    confirm_label="Press Return",
+                ),
             )
         if _app_matches(app_norm, _MESSAGING_APPS):
+            detail = f"Pressing {combo} in {app_display}, which may send a message."
             return GateVerdict(
                 "confirm",
                 reason=f"Shortcut '{combo}' may send a message in {app_display}.",
                 prompt=f"LOKI wants to press {combo} in {app_display}, which may send a message. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action="Send message",
+                    action_kind="key_combo",
+                    target_app=target_app,
+                    item=combo,
+                    reversible="no",
+                    detail=detail,
+                    confirm_label="Send message",
+                ),
             )
         if role in _NON_DESTRUCTIVE_RETURN_ROLES:
             return GateVerdict("allow")
+        detail = f"Pressing {combo} on {role} in {app_display}."
         return GateVerdict(
             "confirm",
             reason=f"Shortcut '{combo}' in role '{role}' ({app_display}) may trigger an action.",
             prompt=f"LOKI wants to press {combo} on {role} in {app_display}. Proceed? (yes/no)",
+            approval=make_approval_request(
+                action="Press Return",
+                action_kind="key_combo",
+                target_app=target_app,
+                item=role,
+                reversible="unknown",
+                detail=detail,
+                confirm_label="Press Return",
+            ),
         )
 
     return GateVerdict("allow")
 
 
-def _check_typed_text(text: str, *, confirm_enabled: bool) -> GateVerdict:
+def _check_typed_text(text: str, *, target_app: str = "", confirm_enabled: bool) -> GateVerdict:
     if not text:
         return GateVerdict("allow")
     if _DENY_SHELL_RE.search(text):
@@ -411,18 +542,47 @@ def _check_typed_text(text: str, *, confirm_enabled: bool) -> GateVerdict:
         )
     if confirm_enabled and any(ch in _LINE_BREAKS for ch in text):
         preview = text.replace("\n", " ").replace("\r", " ")[:60]
+        app_display = (target_app or "").strip() or "current app"
         return GateVerdict(
             "confirm",
             reason="Typed text contains a line break that may submit or send a message.",
             prompt=f'LOKI wants to type multi-line text ("{preview}..."). Proceed? (yes/no)',
+            approval=make_approval_request(
+                action="Type multi-line text",
+                action_kind="type_text",
+                target_app=target_app,
+                item=preview,
+                reversible="unknown",
+                detail=f'Typing multi-line text in {app_display}: "{preview}"',
+                confirm_label="Type text",
+            ),
         )
     return GateVerdict("allow")
+
+
+def _classify_click_reversibility(text: str) -> Reversibility:
+    lowered = (text or "").lower()
+    if any(
+        k in lowered
+        for k in (
+            "send", "envoyer", "enviar", "senden", "发送", "送信",
+            "delete", "supprimer", "eliminar", "borrar", "löschen", "loschen", "删除", "削除",
+            "remove", "erase", "destroy", "wipe", "format", "permanently", "trash",
+            "pay", "purchase", "buy now", "place order", "checkout", "transfer",
+            "payer", "pagar", "bezahlen", "支付", "支払",
+            "publish", "post", "publier", "publicar", "veröffentlichen", "发布", "公開",
+            "merge", "fusionner", "合并", "force push", "deploy", "terminate", "revoke",
+        )
+    ):
+        return "no"
+    return "unknown"
 
 
 def _check_click_target(
     label: str,
     snapshot: dict[str, Any] | None,
     *,
+    target_app: str = "",
     is_coordinate_click: bool = False,
     confirm_enabled: bool,
 ) -> GateVerdict:
@@ -437,6 +597,7 @@ def _check_click_target(
     layer = str(snap.get("layer") or "").strip().lower()
     dialog_text = str(snap.get("dialog_text") or "").strip()
     is_default = bool(snap.get("is_default"))
+    app_display = (target_app or "").strip() or "current app"
 
     norm_clean = _normalize_label(clean_label)
     norm_snap = _normalize_label(snap_label)
@@ -457,26 +618,62 @@ def _check_click_target(
                 "confirm",
                 reason=f"Target '{target_name[:40]}' is the default button in a {layer}.",
                 prompt=f'LOKI wants to click default button "{target_name[:40]}" in a {layer}. Proceed? (yes/no)',
+                approval=make_approval_request(
+                    action=f'Click "{target_name[:40]}"',
+                    action_kind="click",
+                    target_app=target_app,
+                    item=dialog_text[:200] or target_name[:80],
+                    reversible=_classify_click_reversibility(f"{target_name} {dialog_text}"),
+                    detail=f'Clicking default button "{target_name[:60]}" in a {layer} in {app_display}.',
+                    confirm_label=f"Click {target_name[:28]}",
+                ),
             )
         if not combined_label:
             return GateVerdict(
                 "confirm",
                 reason=f"Target is an unlabelled element inside a {layer}.",
                 prompt=f"LOKI wants to click an unlabelled element in a {layer}. Proceed? (yes/no)",
+                approval=make_approval_request(
+                    action="Click unlabelled button",
+                    action_kind="click",
+                    target_app=target_app,
+                    item=dialog_text[:200] or f"Unlabelled element in {layer}",
+                    reversible="unknown",
+                    detail=f"Clicking an unlabelled element inside a {layer} in {app_display}.",
+                    confirm_label="Click element",
+                ),
             )
         if _GENERIC_DIALOG_AFFIRMATIVES_RE.match(_normalize_label(primary_label)):
             return GateVerdict(
                 "confirm",
                 reason=f"Target '{primary_label[:40]}' confirms a {layer}.",
                 prompt=f'LOKI wants to click "{primary_label[:40]}" in a {layer}. Proceed? (yes/no)',
+                approval=make_approval_request(
+                    action=f'Confirm "{primary_label[:40]}"',
+                    action_kind="click",
+                    target_app=target_app,
+                    item=dialog_text[:200] or primary_label[:80],
+                    reversible=_classify_click_reversibility(f"{primary_label} {dialog_text}"),
+                    detail=f'Clicking "{primary_label[:60]}" in a {layer} in {app_display}.',
+                    confirm_label=primary_label[:32],
+                ),
             )
         if (dialog_text and _RISKY_STEMS_RE.search(dialog_text)) or _RISKY_STEMS_RE.search(combined_label):
             target_name = primary_label or "button"
-            detail = f': "{dialog_text[:80]}"' if dialog_text else ""
+            detail_suffix = f': "{dialog_text[:80]}"' if dialog_text else ""
             return GateVerdict(
                 "confirm",
-                reason=f"Target '{target_name[:40]}' is inside a destructive {layer}{detail}.",
-                prompt=f'LOKI wants to click "{target_name[:40]}" in {layer}{detail}. Proceed? (yes/no)',
+                reason=f"Target '{target_name[:40]}' is inside a destructive {layer}{detail_suffix}.",
+                prompt=f'LOKI wants to click "{target_name[:40]}" in {layer}{detail_suffix}. Proceed? (yes/no)',
+                approval=make_approval_request(
+                    action=f'Click "{target_name[:40]}"',
+                    action_kind="click",
+                    target_app=target_app,
+                    item=dialog_text[:200] or target_name[:80],
+                    reversible=_classify_click_reversibility(f"{combined_label} {dialog_text}"),
+                    detail=f'Clicking "{target_name[:60]}" in {layer} in {app_display}{detail_suffix}.',
+                    confirm_label=target_name[:32],
+                ),
             )
 
     # 3. Unlabelled / unknown action target or missing snapshot on coordinate click.
@@ -485,12 +682,30 @@ def _check_click_target(
             "confirm",
             reason="Coordinate click has no element snapshot.",
             prompt="LOKI wants to click at screen coordinates without knowing the target element. Proceed? (yes/no)",
+            approval=make_approval_request(
+                action="Click unknown target",
+                action_kind="click",
+                target_app=target_app,
+                item="Screen coordinates (element unknown)",
+                reversible="unknown",
+                detail=f"Clicking at screen coordinates in {app_display} without an element snapshot.",
+                confirm_label="Click anyway",
+            ),
         )
     if not combined_label and not identifier and role in _ACTION_ROLES:
         return GateVerdict(
             "confirm",
             reason=f"Unlabelled {role} has no label or identifier.",
             prompt=f"LOKI wants to click an unlabelled {role}. Proceed? (yes/no)",
+            approval=make_approval_request(
+                action="Click unlabelled button",
+                action_kind="click",
+                target_app=target_app,
+                item=role,
+                reversible="unknown",
+                detail=f"Clicking an unlabelled {role} in {app_display}.",
+                confirm_label="Click anyway",
+            ),
         )
 
     # 4. Language-agnostic AX identifier check.
@@ -500,14 +715,33 @@ def _check_click_target(
             "confirm",
             reason=f"Target identifier '{identifier[:60]}' indicates a risky action.",
             prompt=f'LOKI wants to click "{target_name[:60]}". Proceed? (yes/no)',
+            approval=make_approval_request(
+                action=target_name[:60],
+                action_kind="click",
+                target_app=target_app,
+                item=identifier[:120],
+                reversible=_classify_click_reversibility(f"{primary_label} {identifier}"),
+                detail=f'Clicking "{target_name[:60]}" ({identifier[:60]}) in {app_display}.',
+                confirm_label=target_name[:32],
+            ),
         )
 
     # 5. Multilingual label & action stems.
     if combined_label and _RISKY_STEMS_RE.search(combined_label):
+        target_name = primary_label or combined_label
         return GateVerdict(
             "confirm",
             reason=f"Target '{combined_label[:60]}' looks like an irreversible action.",
             prompt=f'LOKI wants to click "{combined_label[:60]}". Proceed? (yes/no)',
+            approval=make_approval_request(
+                action=target_name[:60],
+                action_kind="click",
+                target_app=target_app,
+                item=target_name[:120],
+                reversible=_classify_click_reversibility(combined_label),
+                detail=f'Clicking "{target_name[:60]}" in {app_display}.',
+                confirm_label=target_name[:32],
+            ),
         )
 
     # 6. Fallback: known benign role + non-empty non-risky label + outside dialog/sheet.
@@ -536,7 +770,11 @@ def evaluate_action(
         )
 
     if action == "type_text":
-        return _check_typed_text(str(decision.get("text") or ""), confirm_enabled=use_confirm)
+        return _check_typed_text(
+            str(decision.get("text") or ""),
+            target_app=target_app,
+            confirm_enabled=use_confirm,
+        )
 
     if action == "click":
         raw_selector = str(decision.get("selector") or decision.get("target") or "")
@@ -546,6 +784,7 @@ def evaluate_action(
         return _check_click_target(
             target_label,
             element_snapshot,
+            target_app=target_app,
             is_coordinate_click=is_coord,
             confirm_enabled=use_confirm,
         )
