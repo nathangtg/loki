@@ -332,3 +332,62 @@ the earlier session.
 
 **Regression on `main`.** 623 Python tests pass, Ruff is clean, `swift build` passes, and `LokiOrbChecks`
 reports 44 passing checks.
+
+## 2026-12-23: PyObjC, Pillow, and Vision OCR baseline (pre-`LokiMacBridge`)
+
+Same machine (Mac16,12, Apple M4, 16 GB RAM). Base commit `b65a250` on `chore/code-optim`.
+Measured to establish the before-migration baseline for [MIGRATION_PLANNING.md](MIGRATION_PLANNING.md).
+
+### Isolated per-framework `phys_footprint` and import time (fresh Python 3.12 process)
+
+| Import | `phys_footprint` before → after | Delta | Import time |
+| :-- | --: | --: | --: |
+| `ApplicationServices` only | 10.1 → 94.4 MB | **+84.3 MB** | 204 ms |
+| `Cocoa` only | 10.1 → 91.8 MB | **+81.8 MB** | 145 ms |
+| `Quartz` only | 10.1 → 94.2 MB | **+84.1 MB** | 187 ms |
+| `Vision` (`objc.loadBundle`) only | 10.1 → 116.3 MB | **+106.2 MB** | 238 ms |
+| `PIL.Image` + `ImageDraw` only | 10.1 → 21.8 MB | **+11.7 MB** | 28 ms |
+| `pyautogui` only | 10.0 → 99.4 MB | **+89.5 MB** | 295 ms |
+
+### Cumulative in one Python process (all macOS UI modules loaded)
+
+| Step | `phys_footprint` | Delta | Peak RSS (`ru_maxrss`) | Import time |
+| :-- | --: | --: | --: | --: |
+| Baseline Python | 11.4 MB | — | 18.1 MB | — |
+| + `ApplicationServices` | 94.6 MB | +83.2 MB | 127.1 MB | 342.7 ms |
+| + `Cocoa` | 94.6 MB | +0.0 MB | 127.1 MB | 0.0 ms |
+| + `Quartz` | 94.6 MB | +0.0 MB | 127.1 MB | 0.0 ms |
+| + `Vision` (`objc.loadBundle`) | **305.6 MB** | **+211.0 MB** | 369.3 MB | 885.0 ms |
+| + `PIL.Image` | 307.5 MB | +1.8 MB | 370.0 MB | 102.6 ms |
+| + `pyautogui` | **311.5 MB** | +4.0 MB | **374.9 MB** | 147.4 ms |
+
+### Runtime latency (warm, headless shell)
+
+| Operation | Result |
+| :-- | --: |
+| `cgevent_poster.list_on_screen_windows()` (5 windows, 20 runs) | p50 **0.47 ms**, p95 6.92 ms |
+| `window_capture.downscale_to_logical()` (synthetic 2940×1912 PNG → 1280 px, 6 runs) | p50 **39.5 ms**, max 42.0 ms |
+| `window_capture.redact_secure_fields()` (1 rect, 6 runs) | p50 **5.5 ms**, max 5.6 ms |
+| `ocr._run_apple_vision_ocr()` cold (incl. `Vision` bundle load) | **340.9 ms** (+130.2 MB footprint) |
+| `ocr._run_apple_vision_ocr()` warm (5 runs) | p50 **42.3 ms** |
+
+- **Key finding:** The largest resource win from `LokiMacBridge` is **memory footprint**, not just CPU latency. Loading `ApplicationServices`/`Cocoa`/`Quartz` adds **~83 MB** to the Python server, and loading `Vision` via PyObjC adds **another +211 MB** (total **~300 MB `phys_footprint` / ~357 MB peak RSS** in Python).
+- Live AX tree walks could not be re-run in this shell (`AXIsProcessTrusted: False`); see the 2026-12-19 AX walk tables above (Finder 6.4 ms vs 6.2 ms Swift, Safari 20.0 ms vs 12.0 ms Swift, Edge 21.9 ms vs 12.8 ms Swift) for the existing latency baseline.
+- Warm `ocr._run_apple_vision_ocr()` returned `lines=[]` on the synthetic low-contrast Pillow bitmap; re-run with a real screenshot when verifying Phase 2 OCR parity.
+
+### Phase 1 Before/After: `LokiMacBridge` (AX / AppKit helper vs. PyObjC)
+
+Same machine, same session. Measured `ax_locator.resolve_frontmost_target_pid()` (cold) followed by
+30 warm `ax_locator.find_app_pid("Finder")` calls, comparing `LOKI_MAC_BRIDGE=0` (legacy PyObjC) against
+`LOKI_MAC_BRIDGE=1` (persistent Swift helper, debug build).
+
+| Metric | Before (`LOKI_MAC_BRIDGE=0`) | After (`LokiMacBridge`) | Change |
+| :-- | --: | --: | --: |
+| Python `phys_footprint` delta | +60.5 MB (71.9 → 132.4 MB) | **+0.0 MB** (72.0 → 72.0 MB) | **-60.5 MB** |
+| `LokiMacBridge` `phys_footprint` | — | **2.6 MB** | +2.6 MB |
+| **Combined `phys_footprint` delta** | **+60.5 MB** | **+2.6 MB** | **-57.9 MB (-95.7%)** |
+| PyObjC modules loaded | `true` | **`false`** | eliminated |
+| Cold `resolve_frontmost_target_pid()` | 140.8 ms | **7.2 ms** | **19.6× faster** |
+| Warm `find_app_pid("Finder")` p50 / p95 | 0.070 / 0.104 ms | 0.099 / 0.171 ms | +0.029 ms IPC RTT |
+
+- Live `ax.snapshot` parity & timing could not be run in this shell (`AXIsProcessTrusted: False`); run from a Terminal with Accessibility permission granted to compare live Finder/Safari/Edge trees.
