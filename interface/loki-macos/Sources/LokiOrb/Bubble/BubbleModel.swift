@@ -59,14 +59,6 @@ enum AssistantPhase: Equatable {
         }
     }
 
-    /// Phases that are actively doing work on the user's behalf.
-    var isBusy: Bool {
-        switch self {
-        case .thinking, .executing, .responding: return true
-        default: return false
-        }
-    }
-
     /// Frame interval for the bubble's timeline. Quiet states render at a low rate.
     var renderInterval: TimeInterval {
         switch self {

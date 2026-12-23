@@ -4,12 +4,23 @@ import LokiOrbCore
 import UniformTypeIdentifiers
 
 /// Drives the Settings > Models tab: inspects local Ollama & GGUF models, switches active backends
-/// without restarting the server, and streams Ollama pull progress.
+/// without restarting the server, and streams Ollama / Hugging Face download progress.
 @MainActor
 final class ModelsViewModel: ObservableObject {
     enum Feedback: Equatable {
         case success(String)
         case error(String)
+
+        var text: String {
+            switch self {
+            case .success(let msg), .error(let msg): return msg
+            }
+        }
+
+        var isError: Bool {
+            if case .error = self { return true }
+            return false
+        }
     }
 
     enum PathStatus: Equatable {
@@ -64,10 +75,12 @@ final class ModelsViewModel: ObservableObject {
 
     var isStrictOffline: Bool { inventory?.strictOffline == true }
     var is8GBProfile: Bool { inventory?.memoryProfile == "8gb" }
+    var curatedHFModels: [CuratedHFModel] { inventory?.curatedHfModels ?? [] }
+    var isAppleFMActive: Bool { inventory?.active.backendKind == .appleFm }
 
     var filteredOllamaModels: [OllamaModelInfo] {
         let all = inventory?.ollama.models ?? []
-        let q = ollamaSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = ollamaSearchQuery.trimmed.lowercased()
         guard !q.isEmpty else { return all }
         return all.filter {
             $0.name.lowercased().contains(q)
@@ -77,31 +90,23 @@ final class ModelsViewModel: ObservableObject {
     }
 
     var canPullTag: Bool {
-        guard !isStrictOffline,
-            inventory?.ollama.running == true,
-            !isStartingPull,
-            activePull == nil || activePull?.done == true
-        else { return false }
-        return ModelFormatting.isValidOllamaTag(pullTagInput)
+        !isStrictOffline
+            && inventory?.ollama.running == true
+            && !isStartingPull
+            && (activePull == nil || activePull?.done == true)
+            && ModelFormatting.isValidOllamaTag(pullTagInput)
     }
 
     var isHFDownloadRunning: Bool {
-        if isStartingHFDownload { return true }
-        if let job = activeHFDownload, !job.done { return true }
-        return false
+        isStartingHFDownload || (activeHFDownload?.done == false)
     }
 
     var canInspectHFRepo: Bool {
         !isStrictOffline && !isInspectingHF && ModelFormatting.isValidHFRepoId(hfRepoInput)
     }
 
-    var curatedHFModels: [CuratedHFModel] {
-        inventory?.curatedHfModels ?? []
-    }
-
-    func isLocalFilenameInstalled(_ filename: String) -> Bool {
-        let base = URL(fileURLWithPath: filename).lastPathComponent.lowercased()
-        return (inventory?.localFiles ?? []).contains { $0.name.lowercased() == base }
+    var canSelectAppleFM: Bool {
+        !isStrictOffline && !isSwitching && inventory?.appleFm?.available == true && !isAppleFMActive
     }
 
     var ggufPathStatus: PathStatus {
@@ -109,13 +114,12 @@ final class ModelsViewModel: ObservableObject {
     }
 
     var mmprojPathStatus: PathStatus {
-        let trimmed = mmprojPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .empty }
-        return Self.validateLocalPath(trimmed, expectGGUF: true)
+        let trimmed = mmprojPathInput.trimmed
+        return trimmed.isEmpty ? .empty : Self.validateLocalPath(trimmed, expectGGUF: true)
     }
 
     var mlxPathStatus: PathStatus {
-        let trimmed = mlxPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = mlxPathInput.trimmed
         guard !trimmed.isEmpty else { return .empty }
         if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") || trimmed.hasPrefix(".") {
             return Self.validateLocalPath(trimmed, expectGGUF: false)
@@ -141,12 +145,9 @@ final class ModelsViewModel: ObservableObject {
         }
     }
 
-    var isAppleFMActive: Bool {
-        inventory?.active.backendKind == .appleFm
-    }
-
-    var canSelectAppleFM: Bool {
-        !isStrictOffline && !isSwitching && inventory?.appleFm?.available == true && !isAppleFMActive
+    func isLocalFilenameInstalled(_ filename: String) -> Bool {
+        let base = URL(fileURLWithPath: filename).lastPathComponent.lowercased()
+        return (inventory?.localFiles ?? []).contains { $0.name.lowercased() == base }
     }
 
     func isOllamaModelActive(_ name: String) -> Bool {
@@ -158,6 +159,11 @@ final class ModelsViewModel: ObservableObject {
         guard let active = inventory?.active, active.backendKind == .llamacpp else { return false }
         return URL(fileURLWithPath: active.modelPath).standardizedFileURL.path
             == URL(fileURLWithPath: path).standardizedFileURL.path
+    }
+
+    private var nonEmptyOllamaHost: String? {
+        let host = ollamaHostInput.trimmed
+        return host.isEmpty ? nil : host
     }
 
     // MARK: - Loading & Refresh
@@ -178,6 +184,7 @@ final class ModelsViewModel: ObservableObject {
         loadError = nil
         let hostOverride = useEnteredOllamaHost ? ollamaHostInput : nil
         Task {
+            defer { isLoading = false }
             do {
                 let result = try await client.fetchModels(ollamaHost: hostOverride)
                 inventory = result
@@ -186,7 +193,6 @@ final class ModelsViewModel: ObservableObject {
             } catch {
                 loadError = Self.describe(error)
             }
-            isLoading = false
         }
     }
 
@@ -219,102 +225,68 @@ final class ModelsViewModel: ObservableObject {
     // MARK: - Selection
 
     func selectAppleFM() {
-        guard !isSwitching else { return }
-        isSwitching = true
-        switchingTarget = LLMBackendKind.appleFm.rawValue
-        feedback = nil
-        Task {
-            do {
-                let updated = try await client.selectModel(ModelSelectRequest(backend: .appleFm))
-                feedback = .success("Switched to \(updated.displayName)")
-                await reloadQuietly()
-            } catch {
-                feedback = .error(Self.describe(error))
-            }
-            isSwitching = false
-            switchingTarget = nil
-        }
-    }
-
-    func openAppleIntelligenceSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
-            NSWorkspace.shared.open(url)
-        }
+        switchModel(
+            target: LLMBackendKind.appleFm.rawValue,
+            request: ModelSelectRequest(backend: .appleFm)
+        ) { "Switched to \($0.displayName)" }
     }
 
     func selectOllamaModel(_ name: String) {
-        guard !isSwitching else { return }
-        isSwitching = true
-        switchingTarget = name
-        feedback = nil
-        let host = ollamaHostInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
-            do {
-                let req = ModelSelectRequest(
-                    backend: .ollama,
-                    ollamaModel: name,
-                    ollamaHost: host.isEmpty ? nil : host
-                )
-                let updated = try await client.selectModel(req)
-                feedback = .success("Switched to Ollama · \(updated.displayName)")
-                await reloadQuietly()
-            } catch {
-                feedback = .error(Self.describe(error))
-            }
-            isSwitching = false
-            switchingTarget = nil
-        }
+        let req = ModelSelectRequest(backend: .ollama, ollamaModel: name, ollamaHost: nonEmptyOllamaHost)
+        switchModel(target: name, request: req) { "Switched to Ollama · \($0.displayName)" }
     }
 
     func selectDiscoveredGGUF(_ file: LocalModelFile) {
         localBackend = .llamacpp
         ggufPathInput = file.path
-        // Auto-pair a sibling mmproj file if none is filled yet and memory profile allows vision.
-        if mmprojPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            !is8GBProfile,
-            let sibling = siblingMmproj(for: file.path)
-        {
-            mmprojPathInput = sibling.path
-        }
+        autoPairSiblingMmproj(for: file.path)
         applyLocalSelection()
     }
 
     func applyLocalSelection() {
+        let target = localBackend == .llamacpp ? ggufPathInput : mlxPathInput
+        let req: ModelSelectRequest =
+            localBackend == .llamacpp
+            ? ModelSelectRequest(
+                backend: .llamacpp,
+                modelPath: ggufPathInput.trimmed,
+                mmprojPath: mmprojPathInput.trimmed
+            )
+            : ModelSelectRequest(backend: .mlx, mlxModelPath: mlxPathInput.trimmed)
+
+        switchModel(target: target, request: req) {
+            "Switched to \($0.backendKind.shortBadge) · \($0.displayName)"
+        }
+    }
+
+    private func switchModel(
+        target: String,
+        request: ModelSelectRequest,
+        successMessage: @escaping (ActiveLLMConfig) -> String
+    ) {
         guard !isSwitching else { return }
         isSwitching = true
-        switchingTarget = localBackend == .llamacpp ? ggufPathInput : mlxPathInput
+        switchingTarget = target
         feedback = nil
-        let req: ModelSelectRequest
-        if localBackend == .llamacpp {
-            let trimmedMmproj = mmprojPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            req = ModelSelectRequest(
-                backend: .llamacpp,
-                modelPath: ggufPathInput.trimmingCharacters(in: .whitespacesAndNewlines),
-                mmprojPath: trimmedMmproj
-            )
-        } else {
-            req = ModelSelectRequest(
-                backend: .mlx,
-                mlxModelPath: mlxPathInput.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
         Task {
+            defer {
+                isSwitching = false
+                switchingTarget = nil
+            }
             do {
-                let updated = try await client.selectModel(req)
-                feedback = .success("Switched to \(updated.backendKind.shortBadge) · \(updated.displayName)")
+                let updated = try await client.selectModel(request)
+                feedback = .success(successMessage(updated))
                 await reloadQuietly()
             } catch {
                 feedback = .error(Self.describe(error))
             }
-            isSwitching = false
-            switchingTarget = nil
         }
     }
 
     // MARK: - Ollama Pull
 
     func startPull(autoSelect: Bool = true) {
-        let tag = pullTagInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tag = pullTagInput.trimmed
         guard ModelFormatting.isValidOllamaTag(tag) else {
             feedback = .error("Enter a valid Ollama model tag (for example, gemma3:4b).")
             return
@@ -322,20 +294,16 @@ final class ModelsViewModel: ObservableObject {
         guard !isStartingPull else { return }
         isStartingPull = true
         feedback = nil
-        let host = ollamaHostInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = nonEmptyOllamaHost
         Task {
+            defer { isStartingPull = false }
             do {
-                let job = try await client.startOllamaPull(
-                    tag: tag,
-                    host: host.isEmpty ? nil : host,
-                    autoSelect: autoSelect
-                )
+                let job = try await client.startOllamaPull(tag: tag, host: host, autoSelect: autoSelect)
                 activePull = job
-                beginPollingPull(id: job.pullId)
+                pollPull(id: job.pullId)
             } catch {
                 feedback = .error(Self.describe(error))
             }
-            isStartingPull = false
         }
     }
 
@@ -348,43 +316,34 @@ final class ModelsViewModel: ObservableObject {
         }
     }
 
-    private func beginPollingPull(id: String) {
+    private func pollPull(id: String) {
         pullPollTask?.cancel()
-        pullPollTask = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                guard !Task.isCancelled else { break }
-                do {
-                    let latest = try await self.client.pollOllamaPull(id: id)
-                    self.activePull = latest
-                    if latest.done {
-                        if latest.cancelled {
-                            self.feedback = .error("Cancelled downloading \(latest.tag).")
-                        } else if let err = latest.error, !err.isEmpty {
-                            self.feedback = .error(err)
-                        } else if latest.selected {
-                            self.pullTagInput = ""
-                            self.feedback = .success("Downloaded and switched to Ollama · \(latest.tag)")
-                        } else {
-                            self.pullTagInput = ""
-                            self.feedback = .success("Downloaded \(latest.tag) into Ollama.")
-                        }
-                        await self.reloadQuietly()
-                        break
-                    }
-                } catch {
-                    self.feedback = .error(Self.describe(error))
-                    break
+        pullPollTask = pollJob(
+            fetch: { [client] in try await client.pollOllamaPull(id: id) },
+            isDone: \.done,
+            onUpdate: { [weak self] in self?.activePull = $0 },
+            onComplete: { [weak self] latest in
+                guard let self else { return }
+                if latest.cancelled {
+                    self.feedback = .error("Cancelled downloading \(latest.tag).")
+                } else if let err = latest.error, !err.isEmpty {
+                    self.feedback = .error(err)
+                } else {
+                    self.pullTagInput = ""
+                    self.feedback = .success(
+                        latest.selected
+                            ? "Downloaded and switched to Ollama · \(latest.tag)"
+                            : "Downloaded \(latest.tag) into Ollama."
+                    )
                 }
             }
-        }
+        )
     }
 
     // MARK: - Hugging Face GGUF Puller
 
     func inspectHFRepo() {
-        let repo = hfRepoInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repo = hfRepoInput.trimmed
         guard ModelFormatting.isValidHFRepoId(repo) else {
             feedback = .error("Enter a valid Hugging Face repo ID (owner/model-name).")
             return
@@ -393,6 +352,7 @@ final class ModelsViewModel: ObservableObject {
         isInspectingHF = true
         feedback = nil
         Task {
+            defer { isInspectingHF = false }
             do {
                 let result = try await client.inspectHFRepo(repoId: repo)
                 hfInspection = result
@@ -405,41 +365,34 @@ final class ModelsViewModel: ObservableObject {
                 hfInspection = nil
                 feedback = .error(Self.describe(error))
             }
-            isInspectingHF = false
         }
     }
 
     func downloadCuratedHF(_ model: CuratedHFModel) {
         let mmproj = (!is8GBProfile && includeVisionProjector) ? (model.mmprojFilename ?? "") : ""
-        let mmprojSha = mmproj.isEmpty ? "" : (model.mmprojSha256 ?? "")
-        let req = HFDownloadRequest(
+        startHFDownload(HFDownloadRequest(
             repoId: model.repoId,
             filename: model.filename,
             revision: model.revision,
             mmprojFilename: mmproj,
             expectedSha256: model.sha256,
-            mmprojSha256: mmprojSha,
+            mmprojSha256: mmproj.isEmpty ? "" : (model.mmprojSha256 ?? ""),
             autoSelect: true
-        )
-        startHFDownload(req)
+        ))
     }
 
     func downloadInspectedHFFile(_ file: HFGGUFFile) {
         guard let inspection = hfInspection else { return }
-        let mmproj = (!is8GBProfile && includeVisionProjector)
-            ? (inspection.projectors.first?.filename ?? "")
-            : ""
-        let mmprojSha = (!mmproj.isEmpty) ? (inspection.projectors.first?.sha256 ?? "") : ""
-        let req = HFDownloadRequest(
+        let projector = (!is8GBProfile && includeVisionProjector) ? inspection.projectors.first : nil
+        startHFDownload(HFDownloadRequest(
             repoId: inspection.repoId,
             filename: file.filename,
             revision: inspection.revision,
-            mmprojFilename: mmproj,
+            mmprojFilename: projector?.filename ?? "",
             expectedSha256: file.sha256,
-            mmprojSha256: mmprojSha,
+            mmprojSha256: projector?.sha256 ?? "",
             autoSelect: true
-        )
-        startHFDownload(req)
+        ))
     }
 
     private func startHFDownload(_ req: HFDownloadRequest) {
@@ -447,14 +400,14 @@ final class ModelsViewModel: ObservableObject {
         isStartingHFDownload = true
         feedback = nil
         Task {
+            defer { isStartingHFDownload = false }
             do {
                 let job = try await client.startHFDownload(req)
                 activeHFDownload = job
-                beginPollingHFDownload(id: job.downloadId)
+                pollHFDownload(id: job.downloadId)
             } catch {
                 feedback = .error(Self.describe(error))
             }
-            isStartingHFDownload = false
         }
     }
 
@@ -467,30 +420,47 @@ final class ModelsViewModel: ObservableObject {
         }
     }
 
-    private func beginPollingHFDownload(id: String) {
+    private func pollHFDownload(id: String) {
         hfPollTask?.cancel()
-        hfPollTask = Task { [weak self] in
-            guard let self else { return }
+        hfPollTask = pollJob(
+            fetch: { [client] in try await client.pollHFDownload(id: id) },
+            isDone: \.done,
+            onUpdate: { [weak self] in self?.activeHFDownload = $0 },
+            onComplete: { [weak self] latest in
+                guard let self else { return }
+                if latest.cancelled {
+                    self.feedback = .error("Cancelled downloading \(latest.filename). Partial file kept to resume.")
+                } else if let err = latest.error, !err.isEmpty {
+                    self.feedback = .error(err)
+                } else {
+                    self.ggufPathInput = latest.savedPath
+                    if latest.selected {
+                        self.mmprojPathInput = latest.savedMmprojPath
+                        let tag = latest.verifiedSha256 ? " (SHA-256 verified)" : ""
+                        self.feedback = .success("Downloaded and switched to \(latest.filename)\(tag)")
+                    } else {
+                        self.feedback = .success("Downloaded \(latest.filename) to models/.")
+                    }
+                }
+            }
+        )
+    }
+
+    private func pollJob<Job>(
+        fetch: @escaping () async throws -> Job,
+        isDone: @escaping (Job) -> Bool,
+        onUpdate: @escaping (Job) -> Void,
+        onComplete: @escaping (Job) -> Void
+    ) -> Task<Void, Never> {
+        Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 400_000_000)
-                guard !Task.isCancelled else { break }
+                guard !Task.isCancelled, let self else { break }
                 do {
-                    let latest = try await self.client.pollHFDownload(id: id)
-                    self.activeHFDownload = latest
-                    if latest.done {
-                        if latest.cancelled {
-                            self.feedback = .error("Cancelled downloading \(latest.filename). Partial file kept to resume.")
-                        } else if let err = latest.error, !err.isEmpty {
-                            self.feedback = .error(err)
-                        } else if latest.selected {
-                            self.ggufPathInput = latest.savedPath
-                            self.mmprojPathInput = latest.savedMmprojPath
-                            let tag = latest.verifiedSha256 ? " (SHA-256 verified)" : ""
-                            self.feedback = .success("Downloaded and switched to \(latest.filename)\(tag)")
-                        } else {
-                            self.ggufPathInput = latest.savedPath
-                            self.feedback = .success("Downloaded \(latest.filename) to models/.")
-                        }
+                    let latest = try await fetch()
+                    onUpdate(latest)
+                    if isDone(latest) {
+                        onComplete(latest)
                         await self.reloadQuietly()
                         break
                     }
@@ -502,60 +472,74 @@ final class ModelsViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Native macOS Helpers
+
     func openExternalURL(_ raw: String) {
         if let url = URL(string: raw) {
             NSWorkspace.shared.open(url)
         }
     }
 
-    // MARK: - Native macOS Helpers
+    func openAppleIntelligenceSettings() {
+        openExternalURL("x-apple.systempreferences:com.apple.Siri-Settings.extension")
+    }
+
+    func openOllamaDownloadPage() {
+        openExternalURL("https://ollama.com/download/mac")
+    }
 
     func browseForLocalModel() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseFiles = localBackend == .llamacpp
-        panel.canChooseDirectories = localBackend == .mlx
-        panel.title = localBackend == .llamacpp ? "Choose a GGUF Model File" : "Choose an MLX Model Folder"
-        panel.prompt = "Select"
-        if localBackend == .llamacpp, let ggufType = UTType(filenameExtension: "gguf") {
-            panel.allowedContentTypes = [ggufType]
-        }
-        let current = localBackend == .llamacpp ? ggufPathInput : mlxPathInput
-        if !current.isEmpty {
-            let expanded = (current as NSString).expandingTildeInPath
-            panel.directoryURL = URL(fileURLWithPath: expanded).deletingLastPathComponent()
-        }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        if localBackend == .llamacpp {
-            ggufPathInput = url.path
-            if mmprojPathInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                !is8GBProfile,
-                let sibling = siblingMmproj(for: url.path)
-            {
-                mmprojPathInput = sibling.path
-            }
+        let isGGUF = localBackend == .llamacpp
+        let ggufTypes = isGGUF ? [UTType(filenameExtension: "gguf")].compactMap { $0 } : []
+        guard let path = choosePath(
+            title: isGGUF ? "Choose a GGUF Model File" : "Choose an MLX Model Folder",
+            canChooseFiles: isGGUF,
+            canChooseDirectories: !isGGUF,
+            allowedTypes: ggufTypes,
+            anchorPath: isGGUF ? ggufPathInput : mlxPathInput
+        ) else { return }
+
+        if isGGUF {
+            ggufPathInput = path
+            autoPairSiblingMmproj(for: path)
         } else {
-            mlxPathInput = url.path
+            mlxPathInput = path
         }
     }
 
     func browseForMmprojFile() {
+        let ggufTypes = [UTType(filenameExtension: "gguf")].compactMap { $0 }
+        let anchor = mmprojPathInput.isEmpty ? ggufPathInput : mmprojPathInput
+        if let path = choosePath(
+            title: "Choose a Vision Projector (mmproj) File",
+            canChooseFiles: true,
+            canChooseDirectories: false,
+            allowedTypes: ggufTypes,
+            anchorPath: anchor
+        ) {
+            mmprojPathInput = path
+        }
+    }
+
+    private func choosePath(
+        title: String,
+        canChooseFiles: Bool,
+        canChooseDirectories: Bool,
+        allowedTypes: [UTType],
+        anchorPath: String
+    ) -> String? {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.title = "Choose a Vision Projector (mmproj) File"
+        panel.canChooseFiles = canChooseFiles
+        panel.canChooseDirectories = canChooseDirectories
+        panel.title = title
         panel.prompt = "Select"
-        if let ggufType = UTType(filenameExtension: "gguf") {
-            panel.allowedContentTypes = [ggufType]
-        }
-        let anchor = !mmprojPathInput.isEmpty ? mmprojPathInput : ggufPathInput
-        if !anchor.isEmpty {
-            let expanded = (anchor as NSString).expandingTildeInPath
+        if !allowedTypes.isEmpty { panel.allowedContentTypes = allowedTypes }
+        if !anchorPath.isEmpty {
+            let expanded = (anchorPath as NSString).expandingTildeInPath
             panel.directoryURL = URL(fileURLWithPath: expanded).deletingLastPathComponent()
         }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        mmprojPathInput = url.path
+        return panel.runModal() == .OK ? panel.url?.path : nil
     }
 
     func openOllamaApp() {
@@ -575,28 +559,24 @@ final class ModelsViewModel: ObservableObject {
         }
     }
 
-    func openOllamaDownloadPage() {
-        if let url = URL(string: "https://ollama.com/download/mac") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    private func siblingMmproj(for modelPath: String) -> LocalModelFile? {
+    private func autoPairSiblingMmproj(for modelPath: String) {
+        guard mmprojPathInput.trimmed.isEmpty, !is8GBProfile else { return }
         let dir = URL(fileURLWithPath: modelPath).deletingLastPathComponent().standardizedFileURL.path
-        return inventory?.projectorFiles.first {
+        if let sibling = inventory?.projectorFiles.first(where: {
             URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path == dir
+        }) {
+            mmprojPathInput = sibling.path
         }
     }
 
     private func reloadQuietly() async {
-        let host = ollamaHostInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let refreshed = try? await client.fetchModels(ollamaHost: host.isEmpty ? nil : host) {
+        if let refreshed = try? await client.fetchModels(ollamaHost: nonEmptyOllamaHost) {
             inventory = refreshed
         }
     }
 
     private static func validateLocalPath(_ raw: String, expectGGUF: Bool) -> PathStatus {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = raw.trimmed
         guard !trimmed.isEmpty else { return .empty }
         let expanded = (trimmed as NSString).expandingTildeInPath
         var isDir: ObjCBool = false
@@ -617,12 +597,12 @@ final class ModelsViewModel: ObservableObject {
     }
 
     private static func describe(_ error: Error) -> String {
-        if let server = error as? OrchestrationServerError {
-            return server.message
-        }
-        if let api = error as? LocalAPIError, let desc = api.errorDescription {
-            return desc
-        }
+        if let server = error as? OrchestrationServerError { return server.message }
+        if let api = error as? LocalAPIError, let desc = api.errorDescription { return desc }
         return error.localizedDescription
     }
+}
+
+private extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }

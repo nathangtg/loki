@@ -1,37 +1,49 @@
 import SwiftUI
 
+/// Shared compact capsule pill used by status, execution mode, and stop controls.
+private struct StatusPill: View {
+    let symbol: String
+    let title: String
+    let foreground: Color
+    let fill: Color
+    let stroke: Color
+    var symbolSize: CGFloat = 9
+    var symbolWeight: Font.Weight = .semibold
+    var horizontalPadding: CGFloat = 7
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: symbolSize, weight: symbolWeight))
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundColor(foreground)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, 3)
+        .background(fill, in: Capsule())
+        .overlay(Capsule().stroke(stroke, lineWidth: 0.8))
+    }
+}
+
 /// Compact pill showing LOKI's on-device privacy state ("Offline • Local" when Wi-Fi is off,
-/// or "100% On-Device" when online).
+/// or "On-Device" when online).
 struct LocalStatusBadge: View {
     let isOffline: Bool
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: isOffline ? "airplane" : "lock.shield.fill")
-                .font(.system(size: 9, weight: .semibold))
-            Text(isOffline ? "Offline • Local" : "On-Device")
-                .font(.system(size: 10, weight: .semibold))
-        }
-        .foregroundColor(
-            isOffline
+        StatusPill(
+            symbol: isOffline ? "airplane" : "lock.shield.fill",
+            title: isOffline ? "Offline • Local" : "On-Device",
+            foreground: isOffline
                 ? LokiDesign.Colors.tint(LokiDesign.Palette.mint)
-                : LokiDesign.Colors.textSecondary
-        )
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(
-            isOffline
+                : LokiDesign.Colors.textSecondary,
+            fill: isOffline
                 ? LokiDesign.Palette.mint.color(opacity: 0.14)
                 : LokiDesign.Colors.surfaceRaised,
-            in: Capsule()
-        )
-        .overlay(
-            Capsule().stroke(
-                isOffline
-                    ? LokiDesign.Palette.mint.color(opacity: 0.32)
-                    : LokiDesign.Colors.hairline,
-                lineWidth: 0.8
-            )
+            stroke: isOffline
+                ? LokiDesign.Palette.mint.color(opacity: 0.32)
+                : LokiDesign.Colors.hairline
         )
         .help(
             isOffline
@@ -46,42 +58,21 @@ struct ExecutionModePill: View {
     @ObservedObject var controller: LokiController
 
     var body: some View {
-        Button {
-            controller.toggleExecutionMode()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: controller.executionMode == .background ? "square.stack.3d.down.right" : "cursorarrow.motionlines")
-                    .font(.system(size: 9, weight: .semibold))
-                Text(controller.executionMode == .background ? "BG" : "Drive")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundColor(
-                controller.executionMode == .drive
-                    ? LokiDesign.Palette.ember.color
-                    : LokiDesign.Colors.textSecondary
-            )
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                controller.executionMode == .drive
-                    ? LokiDesign.Palette.ember.color(opacity: 0.14)
-                    : LokiDesign.Colors.surfaceRaised,
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(
-                    controller.executionMode == .drive
-                        ? LokiDesign.Palette.ember.color(opacity: 0.35)
-                        : LokiDesign.Colors.hairline,
-                    lineWidth: 0.8
-                )
+        let isDrive = controller.executionMode == .drive
+        Button(action: controller.toggleExecutionMode) {
+            StatusPill(
+                symbol: isDrive ? "cursorarrow.motionlines" : "square.stack.3d.down.right",
+                title: isDrive ? "Drive" : "BG",
+                foreground: isDrive ? LokiDesign.Palette.ember.color : LokiDesign.Colors.textSecondary,
+                fill: isDrive ? LokiDesign.Palette.ember.color(opacity: 0.14) : LokiDesign.Colors.surfaceRaised,
+                stroke: isDrive ? LokiDesign.Palette.ember.color(opacity: 0.35) : LokiDesign.Colors.hairline
             )
         }
         .buttonStyle(.plain)
         .help(
-            controller.executionMode == .background
-                ? "Background mode: pointer stays untouched. Click to switch to Drive mode."
-                : "Drive mode: uses real mouse & keyboard (move mouse or press Esc twice to stop). Click for Background mode."
+            isDrive
+                ? "Drive mode: uses real mouse & keyboard (move mouse or press Esc twice to stop). Click for Background mode."
+                : "Background mode: pointer stays untouched. Click to switch to Drive mode."
         )
     }
 }
@@ -91,20 +82,17 @@ struct EmergencyStopPill: View {
     @ObservedObject var controller: LokiController
 
     var body: some View {
-        Button {
-            controller.emergencyStop()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "stop.fill")
-                    .font(.system(size: 8, weight: .bold))
-                Text("Stop")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundColor(LokiDesign.Palette.ember.color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(LokiDesign.Palette.ember.color(opacity: 0.16), in: Capsule())
-            .overlay(Capsule().stroke(LokiDesign.Palette.ember.color(opacity: 0.4), lineWidth: 0.8))
+        Button(action: controller.emergencyStop) {
+            StatusPill(
+                symbol: "stop.fill",
+                title: "Stop",
+                foreground: LokiDesign.Palette.ember.color,
+                fill: LokiDesign.Palette.ember.color(opacity: 0.16),
+                stroke: LokiDesign.Palette.ember.color(opacity: 0.4),
+                symbolSize: 8,
+                symbolWeight: .bold,
+                horizontalPadding: 8
+            )
         }
         .buttonStyle(.plain)
         .help("Stop immediately (Esc twice)")
@@ -162,9 +150,7 @@ struct SafetyConfirmPill: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(
-            reduceTransparency
-                ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
-                : AnyShapeStyle(.ultraThinMaterial),
+            LokiDesign.Colors.glassMaterial(reduceTransparency: reduceTransparency),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
         .overlay(

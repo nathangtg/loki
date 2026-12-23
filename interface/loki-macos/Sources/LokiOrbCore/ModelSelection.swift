@@ -77,6 +77,10 @@ public struct ActiveLLMSummary: Codable, Equatable {
     public var backendKind: LLMBackendKind? {
         LLMBackendKind(rawValue: backend.lowercased())
     }
+
+    public var badgeTitle: String {
+        "\(backendKind?.shortBadge ?? backend) · \(displayName)"
+    }
 }
 
 public struct ActiveLLMConfig: Codable, Equatable {

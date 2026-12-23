@@ -26,10 +26,10 @@ enum BubbleRenderer {
         let scale = 1 + breathing + level * 0.12 + style.swell * 0.5 + burstBump
         let radius = min(baseRadius * scale, maxRadius * 0.88)
 
-        let field0 = style.color(0)
-        let field1 = style.color(1)
-        let accent = style.color(3)
-        let rim = style.color(4)
+        let field0 = style.field0
+        let field1 = style.field1
+        let accent = style.accent
+        let rim = style.rim
 
         // 1. Subtle ambient caustic halo behind the glass
         drawAmbientHalo(&context, center: center, radius: radius, outer: maxRadius, style: style, rim: rim, level: level)

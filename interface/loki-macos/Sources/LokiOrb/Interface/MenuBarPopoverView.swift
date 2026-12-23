@@ -228,11 +228,7 @@ struct MenuBarPopoverView: View {
     }
 
     private var activeModelTitle: String {
-        if let active = runtime.readiness?.activeLlm {
-            let prefix = active.backendKind?.shortBadge ?? active.backend
-            return "\(prefix) · \(active.displayName)"
-        }
-        return "Choose Model…"
+        runtime.readiness?.activeLlm?.badgeTitle ?? "Choose Model…"
     }
 
     private func sendDraft() {
