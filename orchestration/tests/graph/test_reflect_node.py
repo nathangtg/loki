@@ -143,3 +143,68 @@ def test_success_without_a_plan_or_with_an_unknown_action_changes_nothing(monkey
     _no_llm(monkeypatch)
     assert reflect_mod.reflect_node(_state([_h("click")], plan=[])) == {}
     assert reflect_mod.reflect_node(_state([_h("mystery")])) == {}
+
+
+def test_detect_alternating_read_page_cycle_completes_with_answer(monkeypatch):
+    monkeypatch.setattr(reflect_mod, "synthesize_answer_or_complete", lambda state, history: "Summary from page")
+    history = [
+        {"action": "click", "target": "[40]", "result": "Pressed Read"},
+        {"action": "read_page", "target": "", "result": "Read Safari page (3500 chars)"},
+        {"action": "click", "target": "[40]", "result": "Pressed Read"},
+        {"action": "read_page", "target": "", "result": "Read Safari page (3500 chars)"},
+    ]
+    state = {
+        "goal": "What is this page about?",
+        "history": history,
+        "plan": ["Read the page"],
+        "plan_step": 0,
+        "page_text": "Doctor Strange is a 2016 film.",
+    }
+    out = reflect_mod.reflect_node(state)
+    assert out["done"] is True
+    assert out["result"] == "Summary from page"
+
+
+def test_detect_repeated_single_action_loop_stops_but_allows_scroll(monkeypatch):
+    monkeypatch.setattr(reflect_mod, "_recover_with_llm", lambda *a, **kw: None)
+
+    # Repeated click x3 triggers loop breaker.
+    click_hist = [
+        {"action": "click", "target": "[12]", "result": "Pressed Next"},
+        {"action": "click", "target": "[12]", "result": "Pressed Next"},
+        {"action": "click", "target": "[12]", "result": "Pressed Next"},
+    ]
+    out_click = reflect_mod.reflect_node({"goal": "open item", "history": click_hist, "plan": ["open"], "plan_step": 0})
+    assert out_click["done"] is True
+    assert "repeating" in out_click["result"].lower()
+
+    # Repeated scroll x3 is allowed (fast-continue).
+    scroll_hist = [
+        {"action": "scroll", "target": "down", "result": "Scrolled"},
+        {"action": "scroll", "target": "down", "result": "Scrolled"},
+        {"action": "scroll", "target": "down", "result": "Scrolled"},
+    ]
+    out_scroll = reflect_mod.reflect_node({"goal": "scroll down", "history": scroll_hist, "plan": ["scroll"], "plan_step": 0})
+    assert out_scroll == {}
+
+
+def test_detect_noop_click_stagnation_triggers_recovery(monkeypatch):
+    called = []
+    monkeypatch.setattr(
+        reflect_mod,
+        "_recover_with_llm",
+        lambda state, plan, step, history, heading="": called.append(heading) or {"plan": plan, "plan_step": 0},
+    )
+    history = [
+        {"action": "click", "target": "[05]", "result": "Pressed Tab"},
+        {"action": "click", "target": "[05]", "result": "Pressed Tab"},
+    ]
+    state = {
+        "goal": "switch tab",
+        "history": history,
+        "plan": ["switch tab"],
+        "plan_step": 0,
+        "ui_delta_summary": "0 structural UI changes since last action",
+    }
+    reflect_mod.reflect_node(state)
+    assert called and "no-op click" in called[0].lower()

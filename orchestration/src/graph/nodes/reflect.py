@@ -85,7 +85,38 @@ def _consecutive_failures(history: list[HistoryEntry]) -> int:
     return count
 
 
-def _recovery_prompt(state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry]) -> str:
+def _action_signature(entry: HistoryEntry) -> tuple[str, str]:
+    action = str(entry.get("action") or "").strip().lower()
+    target = str(entry.get("selector") or entry.get("target") or "").strip().lower()[:60]
+    return action, target
+
+
+def _detect_cycle(history: list[HistoryEntry], ui_delta_summary: str = "") -> str | None:
+    """Detects repeating action cycles or no-op click stagnation."""
+    entries = [h for h in history if str(h.get("action") or "").lower() != "summary"]
+    if len(entries) >= 4:
+        s4, s3, s2, s1 = (_action_signature(e) for e in entries[-4:])
+        if s1 == s3 and s2 == s4 and s1 != s2:
+            return f"alternating cycle {s2[0]}({s2[1]}) <-> {s1[0]}({s1[1]})"
+    if len(entries) >= 3:
+        s3, s2, s1 = (_action_signature(e) for e in entries[-3:])
+        if s1 == s2 == s3 and s1[0] != "scroll":
+            return f"repeated action {s1[0]}({s1[1]}) x3"
+    if len(entries) >= 2 and (ui_delta_summary or "").startswith("0 structural"):
+        s2, s1 = (_action_signature(e) for e in entries[-2:])
+        if s1[0] == "click" and s1 == s2:
+            return f"no-op click on {s1[1] or 'element'}"
+    return None
+
+
+def _recovery_prompt(
+    state: LokiState,
+    plan: list[str],
+    plan_step: int,
+    history: list[HistoryEntry],
+    *,
+    heading: str = "RECENT FAILED ACTIONS",
+) -> str:
     cur_step_text = plan[plan_step] if plan_step < len(plan) else ""
     recent_lines = "\n".join(
         f"- {h.get('action')}: {h.get('target', '')} -> {str(h.get('result', ''))[:_RECENT_RESULT_CHARS]}"
@@ -95,17 +126,22 @@ def _recovery_prompt(state: LokiState, plan: list[str], plan_step: int, history:
         f"GOAL: {state.get('goal', '')}\n"
         f"CURRENT PLAN: {plan}\n"
         f"CURRENT STEP ({plan_step + 1}/{len(plan)}): {cur_step_text}\n"
-        f"RECENT FAILED ACTIONS:\n{recent_lines}"
+        f"{heading}:\n{recent_lines}"
     )
 
 
 def _recover_with_llm(
-    state: LokiState, plan: list[str], plan_step: int, history: list[HistoryEntry]
+    state: LokiState,
+    plan: list[str],
+    plan_step: int,
+    history: list[HistoryEntry],
+    *,
+    heading: str = "RECENT FAILED ACTIONS",
 ) -> dict[str, Any] | None:
     try:
         raw = call_llm(
             REFLECT_SYSTEM,
-            _recovery_prompt(state, plan, plan_step, history),
+            _recovery_prompt(state, plan, plan_step, history, heading=heading),
             num_predict=_REFLECT_NUM_PREDICT,
             temperature=0.0,
             grammar=load_grammar(REFLECT_GRAMMAR),
@@ -192,11 +228,35 @@ def reflect_node(state: LokiState) -> dict[str, Any]:
             "result": humanize_goal_completion(state.get("goal", ""), history=history),
         }
 
+    if _is_failed_result(last_result_lower):
+        return _after_failure(state, plan, plan_step, history, last_action)
+
+    cycle = _detect_cycle(history, str(state.get("ui_delta_summary") or ""))
+    if cycle is not None:
+        LOGGER.warning("reflect: detected %s — breaking loop", cycle)
+        has_page_text = bool(str(state.get("page_text") or "").strip())
+        if (last_action == "read_page" or has_page_text) and goal_needs_spoken_answer(state.get("goal", "")):
+            return {
+                "done": True,
+                "result": synthesize_answer_or_complete(state, history),
+            }
+        if plan:
+            recovered = _recover_with_llm(
+                state,
+                plan,
+                plan_step,
+                history,
+                heading=f"ACTION LOOP DETECTED ({cycle})",
+            )
+            if recovered is not None:
+                return recovered
+        return {
+            "done": True,
+            "result": f"I stopped because I kept repeating the same step ({cycle}).",
+        }
+
     if last_action in _FAST_CONTINUE_ACTIONS:
         LOGGER.info("reflect: fast-continue after '%s'", last_action)
         return {}
-
-    if _is_failed_result(last_result_lower):
-        return _after_failure(state, plan, plan_step, history, last_action)
 
     return _after_success(state, plan, plan_step, history, last_action, last_result_lower)
