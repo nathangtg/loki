@@ -70,7 +70,7 @@ def _run(
             }
         if offline:
             return {"status": "error", "message": OFFLINE_BLOCKED, "turns": 0}
-        return _run_safari_selection(selection.position, ask_user, cancel_event, ask_approval=ask_approval)
+        return _run_safari_selection(goal, selection.position, ask_user, cancel_event, ask_approval=ask_approval)
 
     if not offline:
         instant = match_instant_command(goal)
@@ -88,6 +88,8 @@ def _run(
             status = "error" if outcome.get("error") else "ok"
             if cancel_event is not None and cancel_event.is_set():
                 return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
+            if hasattr(memory, "record_turn"):
+                memory.record_turn(goal, status, str(outcome["result"]))
             return {"status": status, "message": outcome["result"], "turns": 0}
 
         macro_message = _replay_known_macro(goal, on_step)
@@ -115,17 +117,23 @@ def _run(
     if not offline:
         _record_outcome(goal, memory, final)
 
+    final_status = (
+        "cancelled" if (cancel_event is not None and cancel_event.is_set())
+        else "error" if offline and final.get("error") else "ok"
+    )
+    final_message = final.get("result", "")
+    if hasattr(memory, "record_turn"):
+        memory.record_turn(goal, final_status, str(final_message))
+
     return {
-        "status": (
-            "cancelled" if (cancel_event is not None and cancel_event.is_set())
-            else "error" if offline and final.get("error") else "ok"
-        ),
-        "message": final.get("result", ""),
+        "status": final_status,
+        "message": final_message,
         "turns": final.get("turn", 0),
     }
 
 
 def _run_safari_selection(
+    goal: str,
     position: int,
     ask_user: Callable[..., Any] | None,
     cancel_event: Any,
@@ -149,6 +157,11 @@ def _run_safari_selection(
             if cancelled():
                 return {"status": "cancelled", "message": "Cancelled by user.", "turns": 0}
             return {"status": "error", "message": str(exc), "turns": 0}
+    memory = SessionMemory()
+    if hasattr(memory, "record_action"):
+        memory.record_action("safari", "open_safari_result", str(position), message)
+    if hasattr(memory, "record_turn"):
+        memory.record_turn(goal, "ok", message)
     return {"status": "ok", "message": message, "turns": 0}
 
 

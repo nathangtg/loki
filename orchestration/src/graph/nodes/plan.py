@@ -196,7 +196,12 @@ def _build_plan_prompt(state: LokiState, goal: str) -> str:
 
     session_ctx = state.get("session_context", "")
     if session_ctx:
-        user_parts.append(f"\n{session_ctx}")
+        user_parts.append(
+            f"\n{session_ctx}"
+            "If the user refers to 'this page', 'it', 'that', or 'the page', "
+            "use mode='automation' to read the currently open page (e.g. read_page) "
+            "instead of asking them to paste it.\n"
+        )
 
     cur_url = state.get("current_url", "")
     cur_title = state.get("page_title", "")

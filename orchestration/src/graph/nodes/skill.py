@@ -13,6 +13,7 @@ from src.graph.goal_patterns import (
 from src.graph.grammars import grammar_for_skill_candidates
 from src.graph.llm import call_llm, extract_json
 from src.graph.prompts import SKILL_ROUTE_SYSTEM
+from src.memory import SessionMemory
 from src.runtime_policy import OfflinePolicyError
 from src.skills import all_skills, discover_skill_for_app, ensure_builtin_skills_loaded, iter_goal_matches
 from src.skills.registry import find_skill_by_name
@@ -81,6 +82,11 @@ def _run_skill(
             on_step(intent_name, skill.name, result_msg[:120])
         except Exception:
             pass
+
+    try:
+        SessionMemory().record_action("skill", intent_name, target_label or skill.name, result_msg[:200])
+    except Exception:
+        pass
 
     history = list(state.get("history", []))
     history.append({"action": intent_name, "target": target_label or skill.name, "result": result_msg})
