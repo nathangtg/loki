@@ -84,6 +84,23 @@ def _focused_browser_pid() -> int | None:
     return None
 
 
+_BROWSER_APP_NAMES = frozenset({"safari", "google chrome", "chrome", "arc", "brave", "firefox", "microsoft edge", "edge"})
+
+
+def _session_browser_pid() -> int | None:
+    try:
+        from src.memory import SessionMemory
+        from src.tools.utils.ax_locator import find_app_pid
+
+        app_name = SessionMemory().get_fresh_context().get("current_app", "").strip()
+        if not app_name or app_name.lower() not in _BROWSER_APP_NAMES:
+            return None
+        pid = find_app_pid(app_name)
+        return int(pid) if pid is not None and pid > 0 else None
+    except Exception:
+        return None
+
+
 def execute_instant_action(decision: Action, *, cancelled: Callable[[], bool] | None = None) -> str:
     # Only call after the graph's cancellation and SafetyGate checks.
     if decision == _COMMANDS["open calculator"]:
@@ -94,6 +111,8 @@ def execute_instant_action(decision: Action, *, cancelled: Callable[[], bool] | 
         raise InstantActionError("Unsupported instant command.")
 
     pid = _focused_browser_pid()
+    if pid is None and decision["action"] == "scroll":
+        pid = _session_browser_pid()
     if cancelled is not None and cancelled():
         raise InstantActionError("Cancelled by user.")
     if pid is None:
