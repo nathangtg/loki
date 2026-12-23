@@ -293,6 +293,7 @@ def test_resolve_frontmost_target_pid_skips_loki_orb(monkeypatch):
         def sharedWorkspace():
             return types.SimpleNamespace(frontmostApplication=lambda: _FrontApp())
 
+    monkeypatch.setenv("LOKI_MAC_BRIDGE", "0")
     monkeypatch.setattr(ax_locator.platform, "system", lambda: "Darwin")
     monkeypatch.setitem(sys.modules, "Cocoa", types.SimpleNamespace(NSWorkspace=_Workspace))
     monkeypatch.setattr(
