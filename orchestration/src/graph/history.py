@@ -6,10 +6,20 @@ SUMMARY_ACTION = "summary"
 
 _LINE_TARGET_MAX = 40
 _LINE_RESULT_MAX = 80
+_SIDE_EFFECT_ACTIONS = frozenset(
+    {"open_app", "navigate", "write_content", "type_content", "read_page", "web_search", "read_url"}
+)
+_FAILURE_MARKERS = ("error", "blocked", "cancelled", "failed", "timed out", "could not")
 
 
 def is_summary_entry(entry: dict) -> bool:
     return entry.get("action") == SUMMARY_ACTION
+
+
+def _is_salient_line(line: str) -> bool:
+    low = line.lower()
+    head = low.split(" ", 1)[0].strip()
+    return head in _SIDE_EFFECT_ACTIONS or any(m in low for m in _FAILURE_MARKERS)
 
 
 def _entry_line(entry: dict) -> str:
@@ -19,13 +29,18 @@ def _entry_line(entry: dict) -> str:
 
 
 def _cap_lines(lines: list[str], max_chars: int) -> str:
+    if max_chars <= 0 or not lines:
+        return ""
     kept = list(lines)
-    while kept and len("\n".join(kept)) > max_chars:
-        kept.pop(0)
-    if kept:
-        return "\n".join(kept)
+    # Drop oldest non-salient lines first so side effects and failures survive truncation.
+    while len("\n".join(kept)) > max_chars and len(kept) > 1:
+        drop_idx = next((i for i, ln in enumerate(kept[:-1]) if not _is_salient_line(ln)), 0)
+        kept.pop(drop_idx)
+    joined = "\n".join(kept)
+    if len(joined) <= max_chars:
+        return joined
     # Even the newest line is too long: keep its tail.
-    return lines[-1][-max_chars:] if lines and max_chars > 0 else ""
+    return kept[-1][-max_chars:]
 
 
 def summarize_if_needed(

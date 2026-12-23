@@ -82,3 +82,18 @@ def test_reason_node_persists_summarized_history(monkeypatch: pytest.MonkeyPatch
 
     short = dict(state, history=_entries(2))
     assert "history" not in reason_mod.reason_node(short)
+
+
+def test_salient_side_effects_and_failures_survive_truncation():
+    history = [
+        {"action": "navigate", "target": "https://example.com/report", "result": "Navigated"},
+        {"action": "click", "target": "bad_btn", "result": "Error: element not found"},
+        *[{"action": "click", "target": f"noise{i}", "result": f"ok{i}"} for i in range(15)],
+        {"action": "read_page", "target": "Safari", "result": "Read 1200 chars"},
+    ]
+    out = summarize_if_needed(history, keep_recent=2, max_chars=180)
+    text = out[0]["result"]
+    assert len(text) <= 180
+    assert "navigate https://example.com/report" in text
+    assert "Error: element not found" in text
+    assert "noise0 " not in text
