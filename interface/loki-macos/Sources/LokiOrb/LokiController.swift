@@ -74,6 +74,13 @@ final class LokiController: ObservableObject {
     @Published var inputText: String = ""
     @Published var pendingQuestion: String? = nil
     @Published var pendingApproval: ApprovalRequest? = nil
+    /// Target app of the current step or approval request, shown while working.
+    @Published private(set) var activeTargetApp: String? = nil
+    /// Reason for the most recent stop, used by the `Stopped` summary state.
+    @Published private(set) var lastStopReason: StopReason? = nil
+    /// Steps finished vs. not run during the current or most recently stopped job.
+    @Published private(set) var completedSteps: [String] = []
+    @Published private(set) var skippedSteps: [String] = []
     /// True when macOS reports no active network path (e.g. Wi-Fi off / Airplane mode).
     @Published private(set) var isOffline: Bool = false
     /// Mirrors `LokiSettings.shared.executionMode` for quick header/popover switching.
@@ -134,7 +141,7 @@ final class LokiController: ObservableObject {
 
     /// True while a command is in flight (not while merely listening).
     var isWorking: Bool {
-        phase == .thinking || phase == .executing || phase == .responding || phase == .awaitingReply
+        phase == .thinking || phase == .executing || phase == .responding || phase == .awaitingReply || phase == .needsApproval
     }
 
     var canSubmitText: Bool {
@@ -148,8 +155,15 @@ final class LokiController: ObservableObject {
             if let partialTranscript { return Self.firstLine("Listening: \(partialTranscript)") }
             return phase.title
         case .executing, .thinking:
-            if let label = activityLabel, !label.isEmpty { return label }
-            return phase.title
+            let base = (activityLabel?.isEmpty == false) ? activityLabel! : phase.title
+            if let app = activeTargetApp, !app.isEmpty {
+                return "\(base) · \(app)"
+            }
+            return base
+        case .needsApproval:
+            return pendingApproval?.action ?? phase.title
+        case .stopped(let reason):
+            return "Stopped · \(reason.title)"
         case .error:
             return messages.last(where: { $0.role == .error })?.text ?? phase.title
         case .awaitingReply where !isExpanded:
@@ -453,9 +467,9 @@ final class LokiController: ObservableObject {
         client.stopServerSpeech()
     }
 
-    /// Global Double-Esc emergency stop: halts speech, cancels any in-flight job on the server,
-    /// and returns the orb to idle.
-    func emergencyStop() {
+    /// Global emergency stop: halts speech, cancels any in-flight job on the server,
+    /// and transitions to `.stopped(reason)` with completed/incomplete step context.
+    func emergencyStop(reason: StopReason = .escape) {
         let wasActive = isWorking || phase == .listening || phase == .confirming || isSpeaking
         if phase == .listening || phase == .confirming {
             abandonCapture()
@@ -471,10 +485,20 @@ final class LokiController: ObservableObject {
         pendingApproval = nil
         pendingQuestion = nil
         activityLabel = nil
+        activeTargetApp = nil
         bubble.meter.reset()
-        phase = .idle
         if wasActive {
-            announcer.announce("Stopped", priority: .high)
+            lastStopReason = reason
+            phase = .stopped(reason)
+            announcer.announce("Stopped: \(reason.title)", priority: .high)
+            settleTask?.cancel()
+            settleTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard !Task.isCancelled, let self, case .stopped = self.phase else { return }
+                self.phase = .idle
+            }
+        } else {
+            phase = .idle
         }
     }
 
@@ -809,6 +833,10 @@ final class LokiController: ObservableObject {
         client.stopServerSpeech()
         announcer.beginJob()
         activityLabel = nil
+        activeTargetApp = nil
+        lastStopReason = nil
+        completedSteps = []
+        skippedSteps = []
         phase = .thinking
         // Return focus to the user's active macOS app so Accessibility / browser commands target it.
         onFocusRequest?(false)
@@ -932,15 +960,18 @@ final class LokiController: ObservableObject {
     private func presentApproval(_ approval: ApprovalRequest) async {
         pendingApproval = approval
         pendingQuestion = nil
+        if !approval.targetApp.isEmpty {
+            activeTargetApp = approval.targetApp
+        }
         append(ChatMessage(role: .assistant, text: approval.detail))
         if settings.openConversationForQuestions { setExpanded(true) }
         announcer.announce("Approval needed: \(approval.action)", priority: .high)
         if speaksAloud {
-            phase = .responding
             await speechOutput.speak(approval.detail)
-        } else {
-            bubble.meter.reset()
-            phase = .awaitingReply
+        }
+        bubble.meter.reset()
+        if pendingApproval?.id == approval.id {
+            phase = .needsApproval
         }
     }
 
@@ -968,9 +999,17 @@ final class LokiController: ObservableObject {
         case "thinking":
             if phase != .executing { activityLabel = Self.firstLine(content) }
         case "step":
-            activityLabel = Self.firstLine(content)
+            let line = Self.firstLine(content)
+            activityLabel = line
+            completedSteps.append(line)
+            if let appRange = line.range(of: " in ", options: .backwards) {
+                let candidate = String(line[appRange.upperBound...]).trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+                if !candidate.isEmpty && candidate.count <= 32 {
+                    activeTargetApp = candidate
+                }
+            }
             append(ChatMessage(role: .activity, text: content))
-            announcer.announceStep(Self.firstLine(content))
+            announcer.announceStep(line)
             return true
         default:
             // `transcription` is shown from the accept response; `question` is handled via

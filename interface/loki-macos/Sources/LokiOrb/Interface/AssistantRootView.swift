@@ -33,20 +33,35 @@ struct CompactBubbleView: View {
         let hovering = hover.isOn
         return VStack(spacing: 6) {
             if let approval = controller.pendingApproval {
-                SafetyConfirmPill(controller: controller, approval: approval)
-                    .frame(maxWidth: 260)
+                ApprovalCardView(controller: controller, approval: approval)
+                    .frame(maxWidth: 290)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                HStack(spacing: 6) {
+                    ModeBadge(mode: controller.executionMode)
+                    StopButton { controller.emergencyStop(reason: .stopButton) }
+                }
+                .transition(.opacity)
+            } else if case .stopped(let reason) = controller.phase {
+                StatusCaption(phase: controller.phase, text: "Stopped · \(reason.title)")
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if controller.phase == .confirming {
                 StatusCaption(phase: controller.phase, text: controller.statusLine)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                GraceCancelButton(controller: controller)
-                    .keyboardShortcut(.cancelAction)
-                    .transition(.opacity)
-            } else if controller.phase != .idle {
                 HStack(spacing: 6) {
+                    GraceCancelButton(controller: controller)
+                        .keyboardShortcut(.cancelAction)
+                    ModeBadge(mode: controller.executionMode)
+                    StopButton { controller.emergencyStop(reason: .stopButton) }
+                }
+                .transition(.opacity)
+            } else if controller.phase != .idle {
+                VStack(spacing: 5) {
                     StatusCaption(phase: controller.phase, text: controller.statusLine)
                     if controller.isWorking {
-                        EmergencyStopPill(controller: controller)
+                        HStack(spacing: 6) {
+                            ModeBadge(mode: controller.executionMode)
+                            StopButton { controller.emergencyStop(reason: .stopButton) }
+                        }
                     }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))

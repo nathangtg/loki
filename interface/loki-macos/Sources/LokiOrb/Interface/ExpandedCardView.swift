@@ -14,10 +14,19 @@ struct ExpandedCardView: View {
                 .frame(height: 1)
             ConversationView(controller: controller)
             if let approval = controller.pendingApproval {
-                SafetyConfirmPill(controller: controller, approval: approval)
+                ApprovalCardView(controller: controller, approval: approval)
                     .padding(.horizontal, LokiDesign.Spacing.m)
                     .padding(.bottom, LokiDesign.Spacing.xs)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if case .stopped(let reason) = controller.phase {
+                StoppedSummaryView(
+                    reason: reason,
+                    completedSteps: controller.completedSteps,
+                    skippedSteps: controller.skippedSteps
+                )
+                .padding(.horizontal, LokiDesign.Spacing.m)
+                .padding(.bottom, LokiDesign.Spacing.xs)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             InputBar(controller: controller)
                 .padding(.horizontal, LokiDesign.Spacing.m)
@@ -144,9 +153,12 @@ private struct CardHeader: View {
             Spacer(minLength: 0)
 
             if controller.isWorking {
-                EmergencyStopPill(controller: controller)
+                StopButton { controller.emergencyStop(reason: .stopButton) }
             } else if controller.phase == .confirming {
-                GraceCancelButton(controller: controller)
+                HStack(spacing: 6) {
+                    GraceCancelButton(controller: controller)
+                    StopButton { controller.emergencyStop(reason: .stopButton) }
+                }
             } else {
                 ExecutionModePill(controller: controller)
             }
