@@ -95,7 +95,7 @@ runtime: build-runtime ## Run loki-runtime, which supervises the server (PORT=98
 
 dev: ## Start the server (under loki-runtime when Rust is installed), wait for /health, then run the macOS app
 	@set -e; \
-	(cd $(INTERFACE_DIR) && swift build --product LokiAppleFM) >/dev/null 2>&1 || true; \
+	(cd $(INTERFACE_DIR) && swift build --product LokiAppleFM && swift build --product LokiMacBridge) >/dev/null 2>&1 || true; \
 	if command -v cargo >/dev/null 2>&1; then \
 		$(MAKE) --no-print-directory build-runtime; \
 		LOKI_PORT=$(PORT) $(RUNTIME_BIN) serve & \

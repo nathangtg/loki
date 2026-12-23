@@ -1,0 +1,157 @@
+import ApplicationServices
+import CoreGraphics
+import Foundation
+
+private struct BridgeError: Encodable {
+    let code: String
+    let message: String
+}
+
+private struct ResponseEnvelope<Result: Encodable>: Encodable {
+    let id: Int
+    let ok: Bool
+    let result: Result?
+    let error: BridgeError?
+}
+
+private struct HealthResult: Encodable {
+    let trusted: Bool
+    let screenRecording: Bool
+    let pid: Int32
+    let macosVersion: String
+
+    enum CodingKeys: String, CodingKey {
+        case trusted
+        case screenRecording = "screen_recording"
+        case pid
+        case macosVersion = "macos_version"
+    }
+}
+
+private struct PIDResult: Encodable {
+    let pid: Int32?
+}
+
+private struct OkResult: Encodable {
+    let ok: Bool
+}
+
+private let encoder = JSONEncoder()
+
+private func writeJSONLine<T: Encodable>(_ value: T) {
+    guard let data = try? encoder.encode(value) else { return }
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write(Data([0x0A]))
+}
+
+private func writeResult<T: Encodable>(id: Int, _ result: T) {
+    writeJSONLine(ResponseEnvelope<T>(id: id, ok: true, result: result, error: nil))
+}
+
+private func writeError(id: Int, code: String, message: String) {
+    writeJSONLine(ResponseEnvelope<OkResult>(
+        id: id, ok: false, result: nil, error: BridgeError(code: code, message: message)
+    ))
+}
+
+private func currentMacOSVersion() -> String {
+    let v = ProcessInfo.processInfo.operatingSystemVersion
+    return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
+}
+
+private func healthReport() -> HealthResult {
+    HealthResult(
+        trusted: AXIsProcessTrusted(),
+        screenRecording: CGPreflightScreenCaptureAccess(),
+        pid: getpid(),
+        macosVersion: currentMacOSVersion()
+    )
+}
+
+private func runLoop() {
+    let ax = AXEngine()
+
+    while let line = readLine(strippingNewline: true) {
+        if line.isEmpty { continue }
+        guard let data = line.data(using: .utf8),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let id = json["id"] as? Int,
+            let op = json["op"] as? String
+        else {
+            writeError(id: -1, code: "bad_request", message: "Invalid JSON-RPC request")
+            continue
+        }
+
+        let params = json["params"] as? [String: Any] ?? [:]
+
+        switch op {
+        case "health":
+            writeResult(id: id, healthReport())
+
+        case "ax.resolve_frontmost_pid":
+            writeResult(id: id, PIDResult(pid: ax.resolveFrontmostTargetPID()))
+
+        case "ax.find_app_pid":
+            let name = params["app_name"] as? String ?? ""
+            writeResult(id: id, PIDResult(pid: ax.findAppPID(name: name)))
+
+        case "ax.activate_pid":
+            let pid = Int32((params["pid"] as? NSNumber)?.intValue ?? 0)
+            let timeout = (params["wait_timeout"] as? NSNumber)?.doubleValue ?? 0.5
+            writeResult(id: id, OkResult(ok: ax.activatePID(pid, waitTimeout: timeout)))
+
+        case "ax.activate_app":
+            let name = params["app_name"] as? String ?? ""
+            let timeout = (params["wait_timeout"] as? NSNumber)?.doubleValue ?? 0.0
+            writeResult(id: id, PIDResult(pid: ax.activateApp(name: name, waitTimeout: timeout)))
+
+        case "ax.snapshot":
+            guard AXIsProcessTrusted() else {
+                writeError(id: id, code: "ax_not_trusted", message: "Accessibility permission not granted")
+                continue
+            }
+            let pid = (params["pid"] as? NSNumber).map { Int32($0.intValue) }
+            let maxDepth = (params["max_depth"] as? NSNumber)?.intValue ?? 22
+            let pruneMenus = (params["prune_menus"] as? Bool) ?? true
+            let nodeBudget = (params["node_budget"] as? NSNumber)?.intValue ?? 1500
+            if let snapshot = ax.snapshot(
+                pid: pid, maxDepth: maxDepth, pruneMenus: pruneMenus, nodeBudget: nodeBudget
+            ) {
+                writeResult(id: id, snapshot)
+            } else {
+                writeError(id: id, code: "ax_snapshot_failed", message: "Could not build accessibility tree")
+            }
+
+        case "ax.verify_fresh":
+            let locator = params["locator"] as? String ?? ""
+            let tolerance = (params["tolerance_pt"] as? NSNumber)?.doubleValue ?? 2.0
+            writeResult(id: id, ax.verifyFresh(locator: locator, tolerancePt: tolerance))
+
+        case "ax.perform_action":
+            let locator = params["locator"] as? String ?? ""
+            let actions = params["actions"] as? [String] ?? ["AXPress", "AXConfirm"]
+            writeResult(id: id, ax.performAction(locator: locator, actions: actions))
+
+        case "ax.set_value":
+            let locator = params["locator"] as? String ?? ""
+            let value = params["value"] as? String ?? ""
+            let focus = (params["focus"] as? Bool) ?? true
+            writeResult(id: id, ax.setValue(locator: locator, value: value, focus: focus))
+
+        case "ax.clear_cache":
+            ax.clearCache()
+            writeResult(id: id, OkResult(ok: true))
+
+        default:
+            writeError(id: id, code: "unknown_op", message: "Unknown operation: \(op)")
+        }
+    }
+}
+
+// One-shot health check for CLI diagnostics / `bundle.sh` smoke checks.
+if CommandLine.arguments.contains("--health") {
+    writeJSONLine(healthReport())
+    exit(0)
+}
+
+runLoop()

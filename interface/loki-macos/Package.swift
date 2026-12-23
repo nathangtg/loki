@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .executable(name: "LokiOrb", targets: ["LokiOrb"]),
         .executable(name: "LokiAppleFM", targets: ["LokiAppleFM"]),
+        .executable(name: "LokiMacBridge", targets: ["LokiMacBridge"]),
     ],
     // No external dependencies of any kind.
     targets: [
@@ -26,6 +27,12 @@ let package = Package(
         .executableTarget(
             name: "LokiAppleFM",
             path: "Sources/LokiAppleFM"
+        ),
+        // Persistent native macOS bridge (AX, Capture, Vision OCR, CGEvent) for orchestration/.
+        .executableTarget(
+            name: "LokiMacBridge",
+            dependencies: ["LokiOrbCore"],
+            path: "Sources/LokiMacBridge"
         ),
         // Plain executable, run with `swift run LokiOrbChecks`. No test framework.
         .executableTarget(

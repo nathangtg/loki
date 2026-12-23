@@ -8,6 +8,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.tools.utils import mac_bridge
+
 
 @dataclass
 class AXNode:
@@ -271,6 +273,7 @@ def clear_locator_cache() -> None:
     global _LOCATOR_CACHE_GEN
     _LOCATOR_CACHE_GEN += 1
     _LAST_LOCATOR_CACHE.clear()
+    mac_bridge.try_call("ax.clear_cache", timeout=1.0)
 
 
 def wait_for_safari_ready(timeout: float = 1.5, poll_interval: float = 0.08) -> bool:
@@ -377,6 +380,10 @@ def resolve_frontmost_target_pid() -> int | None:
     """Return the frontmost non-LOKI application PID, falling back to top Z-order window."""
     if platform.system() != "Darwin":
         return None
+    ok, result = mac_bridge.try_call("ax.resolve_frontmost_pid", timeout=2.0)
+    if ok and isinstance(result, dict):
+        pid = result.get("pid")
+        return int(pid) if pid is not None else None
     try:
         import Cocoa
 
@@ -411,6 +418,10 @@ def resolve_frontmost_target_pid() -> int | None:
 def find_app_pid(app_name: str) -> int | None:
     if not app_name or platform.system() != "Darwin":
         return None
+    ok, result = mac_bridge.try_call("ax.find_app_pid", {"app_name": app_name}, timeout=2.0)
+    if ok and isinstance(result, dict):
+        pid = result.get("pid")
+        return int(pid) if pid is not None else None
     target_lower = app_name.strip().lower().removesuffix(".app")
     try:
         import Cocoa
@@ -437,6 +448,13 @@ def activate_pid(pid: int, wait_timeout: float = 0.5) -> bool:
     """Bring a running macOS process and its main window to the foreground by PID."""
     if not pid or platform.system() != "Darwin":
         return False
+    ok, result = mac_bridge.try_call(
+        "ax.activate_pid",
+        {"pid": int(pid), "wait_timeout": float(wait_timeout)},
+        timeout=max(2.0, wait_timeout + 1.0),
+    )
+    if ok and isinstance(result, dict):
+        return bool(result.get("ok"))
     try:
         import ApplicationServices as _AS
         import Cocoa
@@ -473,6 +491,13 @@ def activate_pid(pid: int, wait_timeout: float = 0.5) -> bool:
 def activate_app(app_name: str, wait_timeout: float = 0.0) -> int | None:
     if not app_name or platform.system() != "Darwin":
         return None
+    ok, result = mac_bridge.try_call(
+        "ax.activate_app",
+        {"app_name": app_name, "wait_timeout": float(wait_timeout)},
+        timeout=max(3.0, wait_timeout + 1.5),
+    )
+    if ok and isinstance(result, dict) and result.get("pid") is not None:
+        return int(result["pid"])
     target_lower = app_name.strip().lower().removesuffix(".app")
     try:
         import Cocoa
@@ -904,6 +929,12 @@ def locate(
 
 
 def snapshot(pid: int | None = None) -> list[dict[str, Any]]:
+    params: dict[str, Any] = {}
+    if pid is not None:
+        params["pid"] = int(pid)
+    ok, result = mac_bridge.try_call("ax.snapshot", params, timeout=5.0)
+    if ok and isinstance(result, dict) and isinstance(result.get("nodes"), list):
+        return result["nodes"]
     tree = build_locator_tree(pid=pid)
     if tree is None:
         return []
@@ -913,6 +944,14 @@ def snapshot(pid: int | None = None) -> list[dict[str, Any]]:
 def verify_ax_node_fresh(node: AXNode, *, tolerance_pt: float = 2.0) -> str | None:
     ref = node._ax_ref
     if ref is None:
+        if node.locator_path and "/" in node.locator_path:
+            ok, result = mac_bridge.try_call(
+                "ax.verify_fresh",
+                {"locator": node.locator_path, "tolerance_pt": float(tolerance_pt)},
+                timeout=2.0,
+            )
+            if ok and isinstance(result, dict):
+                return None if result.get("fresh") else str(result.get("reason") or "stale")
         return None
     live = ax_attrs_batch(ref, ("AXRole", "AXEnabled", "AXPosition", "AXSize"))
     live_role = live.get("AXRole")

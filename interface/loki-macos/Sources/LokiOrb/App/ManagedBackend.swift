@@ -208,6 +208,8 @@ final class ManagedBackend: ObservableObject {
         env["LOKI_API_TOKEN"] = token
         env["LOKI_APPLE_FM_BIN"] = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Helpers/LokiAppleFM").path
+        env["LOKI_MAC_BRIDGE_BIN"] = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/LokiMacBridge").path
         child.environment = env
 
         let input = Pipe()

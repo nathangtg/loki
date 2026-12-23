@@ -5,6 +5,7 @@ runSmokeChecks()
 runCoreSafetyChecks()
 runLocalAPIChecks()
 runModelSelectionChecks()
+runAXLocatorChecks()
 await runVoiceStreamChecks()
 
 if recordedFailures.isEmpty {

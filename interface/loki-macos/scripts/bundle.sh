@@ -53,6 +53,12 @@ if [ -f "$BIN_DIR/LokiAppleFM" ]; then
     cp "$BIN_DIR/LokiAppleFM" "$FM_HELPER"
 fi
 
+MAC_BRIDGE_HELPER="$APP/Contents/Helpers/LokiMacBridge"
+if [ -f "$BIN_DIR/LokiMacBridge" ]; then
+    mkdir -p "$APP/Contents/Helpers"
+    cp "$BIN_DIR/LokiMacBridge" "$MAC_BRIDGE_HELPER"
+fi
+
 HELPER="$APP/Contents/Helpers/loki-runtime"
 if [ "${LOKI_BUNDLE_RUNTIME:-0}" = "1" ]; then
     RUNTIME_MANIFEST="$PKG_DIR/../../runtime/Cargo.toml"
@@ -98,6 +104,9 @@ sign() {
 # Helpers are signed first so the bundle seal covers already-signed executables.
 if [ -f "$FM_HELPER" ]; then
     sign "$FM_HELPER"
+fi
+if [ -f "$MAC_BRIDGE_HELPER" ]; then
+    sign "$MAC_BRIDGE_HELPER"
 fi
 if [ -f "$HELPER" ]; then
     sign "$HELPER"
