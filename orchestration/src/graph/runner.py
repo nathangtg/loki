@@ -100,6 +100,7 @@ def _run(
     apps = _installed_apps()
     replay_history = [] if offline else _replay_login_if_known(goal, memory, on_step)
 
+    fresh_ctx = memory.get_fresh_context() if hasattr(memory, "get_fresh_context") else {}
     final = graph.invoke(
         _initial_state(
             goal,
@@ -111,6 +112,7 @@ def _run(
             memory.get_state_only(),
             cancel_event=cancel_event,
             ask_approval=ask_approval,
+            fresh_context=fresh_ctx,
         ),
         config={"recursion_limit": RECURSION_LIMIT},
     )
@@ -234,7 +236,9 @@ def _initial_state(
     cancel_event: Any = None,
     *,
     ask_approval: Callable[..., Any] | None = None,
+    fresh_context: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    ctx = fresh_context or {}
     return {
         "goal": goal,
         "on_step": on_step,
@@ -249,9 +253,10 @@ def _initial_state(
         "plan_reasoning": "",
         "next_action": {},
         "done": False,
-        "current_url": "",
-        "page_title": "",
+        "current_url": ctx.get("current_url", ""),
+        "page_title": ctx.get("current_page_title", ""),
         "page_text": "",
+        "_opened_app_name": ctx.get("current_app", ""),
         "screen_elements": "",
         "installed_apps": installed_apps,
         "shortcuts_raw": "",

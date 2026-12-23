@@ -281,3 +281,34 @@ def test_run_graph_records_a_telemetry_trace(monkeypatch):
     h = _Harness(monkeypatch)
     h.run("traced goal")
     assert telemetry.last_run().goal == "traced goal"
+
+
+def test_initial_state_seeds_fresh_context_and_ignores_stale_memory():
+    import time
+    from src.graph import runner
+    from src.memory import CONTEXT_TTL_SECONDS, SessionMemory
+
+    state = runner._initial_state(
+        "What is this page about?",
+        None,
+        None,
+        None,
+        [],
+        [],
+        "",
+        fresh_context={
+            "current_app": "Safari",
+            "current_url": "https://en.wikipedia.org/wiki/Doctor_Strange",
+            "current_page_title": "Doctor Strange",
+        },
+    )
+    assert state["_opened_app_name"] == "Safari"
+    assert state["current_url"] == "https://en.wikipedia.org/wiki/Doctor_Strange"
+    assert state["page_title"] == "Doctor Strange"
+
+    mem = SessionMemory()
+    mem.reset_context()
+    mem.record_action("safari", "open_safari_result", "1", "Opened result 1: Doctor Strange.")
+    assert mem.get_fresh_context().get("current_app") == "Safari"
+    assert mem.get_fresh_context(now=time.time() + CONTEXT_TTL_SECONDS + 10) == {}
+    mem.reset_context()

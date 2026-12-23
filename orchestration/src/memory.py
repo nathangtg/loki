@@ -167,6 +167,21 @@ class SessionMemory:
 
         LOGGER.info("Condensed %d old actions into summary", len(old))
 
+    def get_fresh_context(self, now: float | None = None) -> dict[str, str]:
+        """Returns active short-term context when within the sliding idle TTL."""
+        if not self._is_fresh(now):
+            return {}
+        ctx: dict[str, str] = {}
+        if self.current_app:
+            ctx["current_app"] = self.current_app
+        if self.current_url:
+            ctx["current_url"] = self.current_url
+        if self.current_page_title:
+            ctx["current_page_title"] = self.current_page_title
+        if self.last_search_query:
+            ctx["last_search_query"] = self.last_search_query
+        return ctx
+
     def get_state_only(self) -> str:
         state_lines = self._format_state_lines()
         if not state_lines:
