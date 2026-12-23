@@ -317,7 +317,7 @@ final class LokiController: ObservableObject {
                         }
                         first = false
                     }
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
                 }
             }
         }

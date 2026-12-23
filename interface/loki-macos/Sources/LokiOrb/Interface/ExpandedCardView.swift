@@ -33,7 +33,7 @@ struct ExpandedCardView: View {
                 .padding(.bottom, LokiDesign.Spacing.m)
                 .padding(.top, LokiDesign.Spacing.xs)
         }
-        .background(CardBackground())
+        .background(CardBackground(isActive: controller.bubble.isRendering))
         .clipShape(RoundedRectangle(cornerRadius: LokiDesign.Radius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: LokiDesign.Radius.card, style: .continuous)
@@ -72,6 +72,7 @@ extension ExpandedCardView {
 
 /// Clean neutral frosted Liquid Glass surface — no neon radial gradients.
 private struct CardBackground: View {
+    var isActive: Bool = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -83,7 +84,7 @@ private struct CardBackground: View {
                 VisualEffectView(
                     material: scheme == .dark ? .hudWindow : .popover,
                     blendingMode: .behindWindow,
-                    state: .active
+                    state: isActive ? .active : .inactive
                 )
                 Rectangle().fill(LokiDesign.Colors.cardWash)
             }

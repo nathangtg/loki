@@ -17,6 +17,13 @@ struct BubbleView: View {
             .adapted(mini: mini, emphasis: reduce ? 0 : model.emphasis)
         if reduce { style = style.reducedMotion() }
 
+        let isStaticPhase = {
+            switch model.phase {
+            case .error, .stopped: return true
+            default: return false
+            }
+        }()
+
         return ZStack {
             // True Liquid Glass lens base (no drop shadow behind the lens)
             lensBase(reduceTransparency: reduceTransparency, style: style)
@@ -29,6 +36,7 @@ struct BubbleView: View {
                 burstStart: model.burstStart,
                 interval: model.phase.renderInterval,
                 paused: !model.isRendering
+                    || isStaticPhase
                     || (model.phase == .idle && !model.isHovering)
                     || (reduce && model.phase != .listening && model.phase != .confirming),
                 frozen: reduce
@@ -64,7 +72,7 @@ struct BubbleView: View {
                 VisualEffectView(
                     material: colorScheme == .dark ? .hudWindow : .popover,
                     blendingMode: .behindWindow,
-                    state: .active
+                    state: model.isRendering ? .active : .inactive
                 )
                 .clipShape(Circle())
             }
@@ -72,7 +80,7 @@ struct BubbleView: View {
             VisualEffectView(
                 material: colorScheme == .dark ? .hudWindow : .popover,
                 blendingMode: .behindWindow,
-                state: .active
+                state: model.isRendering ? .active : .inactive
             )
             .clipShape(Circle())
             #endif
