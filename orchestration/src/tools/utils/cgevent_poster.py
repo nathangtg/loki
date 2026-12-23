@@ -9,6 +9,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from src.tools.utils import mac_bridge
+
 LOGGER = logging.getLogger(__name__)
 
 ExecutionMode = Literal["background", "drive"]
@@ -293,6 +295,23 @@ def ax_select_all_focused(pid: int) -> tuple[bool, str]:
 def list_on_screen_windows() -> list[WindowEntry]:
     if platform.system() != "Darwin":
         return []
+    ok, raw_bridge = mac_bridge.try_call("input.list_windows", timeout=2.0)
+    if ok and isinstance(raw_bridge, list):
+        return [
+            WindowEntry(
+                window_id=int(w.get("window_id", 0)),
+                owner_pid=int(w.get("owner_pid", 0)),
+                owner_name=str(w.get("owner_name", "") or ""),
+                layer=int(w.get("layer", 0)),
+                x=float(w.get("x", 0.0)),
+                y=float(w.get("y", 0.0)),
+                width=float(w.get("width", 0.0)),
+                height=float(w.get("height", 0.0)),
+                alpha=float(w.get("alpha", 1.0)),
+            )
+            for w in raw_bridge
+            if isinstance(w, dict)
+        ]
     try:
         import Quartz
 
@@ -357,6 +376,18 @@ class CGEventPoster:
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
         return "hid-events"
 
+    @staticmethod
+    def _bridge_post(op: str, params: dict[str, Any], *, timeout: float = 5.0) -> PostResult | None:
+        ok_b, res_b = mac_bridge.try_call(op, params, timeout=timeout)
+        if ok_b and isinstance(res_b, dict):
+            return PostResult(
+                bool(res_b.get("ok")),
+                str(res_b.get("via", "none")),
+                message=str(res_b.get("message", "")),
+                error=str(res_b.get("error", "")),
+            )
+        return None
+
     def click(
         self,
         x: float,
@@ -393,6 +424,20 @@ class CGEventPoster:
             if (active_mode == "background" and target_pid)
             else None
         )
+
+        bridged = self._bridge_post(
+            "input.click",
+            {
+                "x": float(x),
+                "y": float(y),
+                "target_pid": int(target_pid) if target_pid is not None else None,
+                "window_id": int(window_id) if window_id is not None else None,
+                "mode": active_mode,
+                "click_count": max(1, int(click_count)),
+            },
+        )
+        if bridged is not None:
+            return bridged
 
         try:
             import Quartz
@@ -444,6 +489,17 @@ class CGEventPoster:
             return PostResult(False, "none", error="Empty text")
 
         active_mode = mode or execution_mode()
+        bridged = self._bridge_post(
+            "input.type_text",
+            {
+                "text": text,
+                "target_pid": int(target_pid) if target_pid is not None else None,
+                "mode": active_mode,
+            },
+            timeout=max(5.0, len(text) * 0.02 + 2.0),
+        )
+        if bridged is not None:
+            return bridged
         try:
             import Quartz
 
@@ -487,6 +543,19 @@ class CGEventPoster:
                 if ok_sel:
                     return PostResult(True, via_sel, message=f"Selected all via {via_sel}")
 
+        bridged = self._bridge_post(
+            "input.key_combo",
+            {
+                "keycode": int(keycode),
+                "flags": int(flags),
+                "target_pid": int(target_pid) if target_pid is not None else None,
+                "mode": active_mode,
+                "combo": combo,
+            },
+        )
+        if bridged is not None:
+            return bridged
+
         try:
             import Quartz
 
@@ -527,6 +596,19 @@ class CGEventPoster:
             return PostResult(False, "none", error="CGEventPoster requires macOS")
 
         active_mode = mode or execution_mode()
+        bridged = self._bridge_post(
+            "input.scroll",
+            {
+                "dy": int(dy),
+                "dx": int(dx),
+                "x": float(x) if x is not None else None,
+                "y": float(y) if y is not None else None,
+                "target_pid": int(target_pid) if target_pid is not None else None,
+                "mode": active_mode,
+            },
+        )
+        if bridged is not None:
+            return bridged
         try:
             import Quartz
 
@@ -551,6 +633,12 @@ class CGEventPoster:
                 released = len(self._held.keys) + (1 if self._held.mouse_down else 0)
                 self._held = HeldState()
             return released
+
+        ok_b, res_b = mac_bridge.try_call("input.release_all", timeout=2.0)
+        if ok_b and isinstance(res_b, dict):
+            with self._lock:
+                self._held = HeldState()
+            return int(res_b.get("released", 0))
 
         try:
             import Quartz

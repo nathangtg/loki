@@ -36,6 +36,10 @@ private struct OkResult: Encodable {
     let ok: Bool
 }
 
+private struct ReleasedResult: Encodable {
+    let released: Int
+}
+
 private let encoder = JSONEncoder()
 
 private func writeJSONLine<T: Encodable>(_ value: T) {
@@ -71,6 +75,7 @@ private func healthReport() -> HealthResult {
 private func runLoop() {
     let ax = AXEngine()
     let captureOCR = CaptureAndOCREngine()
+    let input = InputEngine()
 
     while let line = readLine(strippingNewline: true) {
         if line.isEmpty { continue }
@@ -185,6 +190,48 @@ private func runLoop() {
         case "display.scale":
             let imagePath = params["image_path"] as? String
             writeResult(id: id, captureOCR.displayScale(imagePath: imagePath))
+
+        case "input.list_windows":
+            writeResult(id: id, input.listOnScreenWindows())
+
+        case "input.click":
+            let x = (params["x"] as? NSNumber)?.doubleValue ?? 0
+            let y = (params["y"] as? NSNumber)?.doubleValue ?? 0
+            let targetPID = (params["target_pid"] as? NSNumber).map { pid_t($0.intValue) }
+            let windowID = (params["window_id"] as? NSNumber)?.int64Value
+            let mode = params["mode"] as? String ?? "background"
+            let clickCount = (params["click_count"] as? NSNumber)?.intValue ?? 1
+            ax.clearCache()
+            writeResult(id: id, input.click(x: x, y: y, targetPID: targetPID, windowID: windowID, mode: mode, clickCount: clickCount))
+
+        case "input.type_text":
+            let text = params["text"] as? String ?? ""
+            let targetPID = (params["target_pid"] as? NSNumber).map { pid_t($0.intValue) }
+            let mode = params["mode"] as? String ?? "background"
+            ax.clearCache()
+            writeResult(id: id, input.typeText(text, targetPID: targetPID, mode: mode))
+
+        case "input.key_combo":
+            let keycode = CGKeyCode((params["keycode"] as? NSNumber)?.uint16Value ?? 0)
+            let flags = (params["flags"] as? NSNumber)?.uint64Value ?? 0
+            let targetPID = (params["target_pid"] as? NSNumber).map { pid_t($0.intValue) }
+            let mode = params["mode"] as? String ?? "background"
+            let label = params["combo"] as? String ?? ""
+            ax.clearCache()
+            writeResult(id: id, input.keyCombo(keycode: keycode, flags: flags, targetPID: targetPID, mode: mode, label: label))
+
+        case "input.scroll":
+            let dy = (params["dy"] as? NSNumber)?.int32Value ?? 0
+            let dx = (params["dx"] as? NSNumber)?.int32Value ?? 0
+            let x = (params["x"] as? NSNumber)?.doubleValue
+            let y = (params["y"] as? NSNumber)?.doubleValue
+            let targetPID = (params["target_pid"] as? NSNumber).map { pid_t($0.intValue) }
+            let mode = params["mode"] as? String ?? "background"
+            ax.clearCache()
+            writeResult(id: id, input.scroll(dy: dy, dx: dx, x: x, y: y, targetPID: targetPID, mode: mode))
+
+        case "input.release_all":
+            writeResult(id: id, ReleasedResult(released: input.releaseAll()))
 
         default:
             writeError(id: id, code: "unknown_op", message: "Unknown operation: \(op)")
