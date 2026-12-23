@@ -539,7 +539,9 @@ def evaluate_action(
         return _check_typed_text(str(decision.get("text") or ""), confirm_enabled=use_confirm)
 
     if action == "click":
-        target_label = resolved_label or str(decision.get("selector") or decision.get("target") or "")
+        raw_selector = str(decision.get("selector") or decision.get("target") or "")
+        is_index_selector = bool(re.fullmatch(r"\[?\d+\]?", raw_selector.strip()))
+        target_label = resolved_label or ("" if (element_snapshot is not None or is_index_selector) else raw_selector)
         is_coord = "x" in decision and "y" in decision and not decision.get("selector")
         return _check_click_target(
             target_label,

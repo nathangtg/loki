@@ -24,6 +24,7 @@ class AXNode:
     subrole: str
     enabled: bool
     focused: bool
+    is_default: bool = False
 
     locator_segment: str = ""
     locator_path: str = ""
@@ -130,6 +131,10 @@ class AXNode:
             result["dialog_text"] = dialog_text
         if self.identifier:
             result["identifier"] = self.identifier
+        if self.focused:
+            result["focused"] = True
+        if self.is_default:
+            result["is_default"] = True
         if self.center:
             result["center_x"], result["center_y"] = self.center
         if self.bounds:
@@ -770,6 +775,11 @@ def _build_node(
         return node
 
     if children_raw and (remaining is None or remaining[0] > 0):
+        default_btn_ref = (
+            ax_attr(element, "AXDefaultButton")
+            if role_str in ("AXWindow", "AXSheet", "AXDialog")
+            else None
+        )
         for child_ref in children_raw:
             child_node = _build_node(
                 child_ref,
@@ -780,10 +790,19 @@ def _build_node(
                 remaining=remaining,
             )
             if child_node is not None:
+                if default_btn_ref is not None and _ax_refs_equal(child_ref, default_btn_ref):
+                    child_node.is_default = True
                 child_node.parent = node
                 node.children.append(child_node)
 
     return node
+
+
+def _ax_refs_equal(a: Any, b: Any) -> bool:
+    try:
+        return bool(a == b)
+    except Exception:
+        return False
 
 
 def _sanitize_segment(text: str) -> str:
