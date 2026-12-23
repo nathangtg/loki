@@ -45,6 +45,18 @@ def evict_expired_jobs(now: float | None = None) -> int:
     return removed
 
 
+def evict_idle_embeddings(idle_seconds: float = 300.0) -> bool:
+    try:
+        from src.inference import embeddings
+
+        last = embeddings.last_used_monotonic()
+        if embeddings.is_embedding_loaded() and last is not None and (time.monotonic() - last) >= idle_seconds:
+            return embeddings.unload_embedding_model()
+    except Exception:
+        LOGGER.debug("Idle embedding eviction skipped", exc_info=True)
+    return False
+
+
 def start_job_sweeper(interval: float | None = None) -> threading.Thread:
     period = float(interval if interval is not None else config.JOB_SWEEP_INTERVAL_SECONDS)
 
@@ -53,6 +65,7 @@ def start_job_sweeper(interval: float | None = None) -> threading.Thread:
             time.sleep(period)
             try:
                 evict_expired_jobs()
+                evict_idle_embeddings()
             except Exception:
                 LOGGER.exception("Job sweeper failed")
 
