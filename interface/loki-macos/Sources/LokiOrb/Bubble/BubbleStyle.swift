@@ -26,6 +26,8 @@ struct BubbleStyle: VectorArithmetic, Equatable {
     private static let pulseFast = 22
     private static let accentMix = 23
     private static let swell = 24
+    private static let alertRing = 25
+    private static let stoppedCue = 26
 
     // MARK: Colors
 
@@ -73,6 +75,10 @@ struct BubbleStyle: VectorArithmetic, Equatable {
     var accentMix: Double { v[Self.accentMix] }
     /// Transient scale swell, driven by `BubbleModel.emphasis`.
     var swell: Double { v[Self.swell] }
+    /// Dashed amber outline intensity for `.needsApproval`.
+    var alertRing: Double { v[Self.alertRing] }
+    /// Muted square/stop outline cue for `.stopped`.
+    var stoppedCue: Double { v[Self.stoppedCue] }
 
     // MARK: VectorArithmetic
 
@@ -150,6 +156,20 @@ extension BubbleStyle {
                 drift: 0, pulse: 0.06, pulseFast: 0, brightness: 0.95, audioGain: 0,
                 accentMix: 0.20)
 
+        case .needsApproval:
+            return make(
+                fields: (P.amber, P.paleBlue), accent: P.amber, rim: P.amber,
+                flow: 0.28, glow: 0.58, core: 0.45, ripple: 0.35, swirl: 0.0,
+                drift: 0, pulse: 0.055, pulseFast: 0.015, brightness: 0.98, audioGain: 0,
+                accentMix: 0.72, alertRing: 1.0)
+
+        case .stopped:
+            return make(
+                fields: (P.indigo, P.ember), accent: P.ember, rim: P.ember,
+                flow: 0.10, glow: 0.28, core: 0.18, ripple: 0, swirl: 0,
+                drift: 0, pulse: 0, pulseFast: 0, brightness: 0.75, audioGain: 0,
+                accentMix: 0.35, stoppedCue: 1.0)
+
         case .completed:
             return make(
                 fields: (P.cyan, P.mint), accent: P.mint, rim: P.mint,
@@ -203,7 +223,8 @@ extension BubbleStyle {
         fields: (LokiRGB, LokiRGB), accent: LokiRGB, rim: LokiRGB,
         flow: Double, glow: Double, core: Double, ripple: Double, swirl: Double,
         drift: Double, pulse: Double, pulseFast: Double, brightness: Double,
-        audioGain: Double, accentMix: Double
+        audioGain: Double, accentMix: Double,
+        alertRing: Double = 0, stoppedCue: Double = 0
     ) -> BubbleStyle {
         var s = BubbleStyle()
         s.setColor(0, fields.0)
@@ -222,6 +243,8 @@ extension BubbleStyle {
         s.v[Self.audioGain] = audioGain
         s.v[Self.accentMix] = accentMix
         s.v[Self.bodyRatio] = LokiDesign.Bubble.bodyRatioFull
+        s.v[Self.alertRing] = alertRing
+        s.v[Self.stoppedCue] = stoppedCue
         return s
     }
 }

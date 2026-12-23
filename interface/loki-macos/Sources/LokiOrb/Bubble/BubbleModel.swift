@@ -1,6 +1,29 @@
 import Foundation
 import SwiftUI
 
+/// Why an active run was stopped. Shown in the `Stopped` summary state.
+enum StopReason: Equatable {
+    case stopButton
+    case escape
+    case userTookOver
+
+    var title: String {
+        switch self {
+        case .stopButton: return "Stop button"
+        case .escape: return "Esc"
+        case .userTookOver: return "User took over"
+        }
+    }
+}
+
+/// Non-color shape cue paired with each assistant phase for accessibility.
+enum BubbleShapeVariant: Equatable {
+    case circle
+    case dashedRing
+    case hexagon
+    case roundedSquare
+}
+
 /// What the assistant is doing right now. This is the single source of truth the bubble,
 /// captions and header all derive from.
 enum AssistantPhase: Equatable {
@@ -12,6 +35,8 @@ enum AssistantPhase: Equatable {
     case executing
     case responding
     case awaitingReply
+    case needsApproval
+    case stopped(StopReason)
     case completed
     case error
 
@@ -24,6 +49,8 @@ enum AssistantPhase: Equatable {
         case .executing: return "Working"
         case .responding: return "Responding"
         case .awaitingReply: return "Waiting for your reply"
+        case .needsApproval: return "Needs approval"
+        case .stopped: return "Stopped"
         case .completed: return "Done"
         case .error: return "Something went wrong"
         }
@@ -39,8 +66,20 @@ enum AssistantPhase: Equatable {
         case .executing: return "bolt.fill"
         case .responding: return "sparkles"
         case .awaitingReply: return "bubble.left"
+        case .needsApproval: return "exclamationmark.shield.fill"
+        case .stopped: return "stop.circle.fill"
         case .completed: return "checkmark"
         case .error: return "exclamationmark.triangle"
+        }
+    }
+
+    /// Shape outline cue so state never relies on hue alone.
+    var shapeVariant: BubbleShapeVariant {
+        switch self {
+        case .needsApproval: return .dashedRing
+        case .stopped: return .roundedSquare
+        case .error: return .hexagon
+        default: return .circle
         }
     }
 
@@ -54,6 +93,8 @@ enum AssistantPhase: Equatable {
         case .executing: return LokiDesign.Palette.cyan
         case .responding: return LokiDesign.Palette.electricBlue
         case .awaitingReply: return LokiDesign.Palette.cyan
+        case .needsApproval: return LokiDesign.Palette.amber
+        case .stopped: return LokiDesign.Palette.ember
         case .completed: return LokiDesign.Palette.mint
         case .error: return LokiDesign.Palette.ember
         }
@@ -62,8 +103,8 @@ enum AssistantPhase: Equatable {
     /// Frame interval for the bubble's timeline. Quiet states render at a low rate.
     var renderInterval: TimeInterval {
         switch self {
-        case .idle, .error: return LokiDesign.Bubble.idleInterval
-        case .awaitingReply: return 1.0 / 30.0
+        case .idle, .error, .stopped: return LokiDesign.Bubble.idleInterval
+        case .awaitingReply, .needsApproval: return 1.0 / 30.0
         default: return LokiDesign.Bubble.activeInterval
         }
     }

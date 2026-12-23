@@ -178,6 +178,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         case .thinking, .executing: return "circle.hexagongrid.fill"
         case .responding: return "sparkles"
         case .awaitingReply: return "bubble.left"
+        case .needsApproval: return "exclamationmark.shield.fill"
+        case .stopped: return "stop.circle.fill"
         case .completed: return "checkmark.circle"
         case .error: return "exclamationmark.triangle"
         }

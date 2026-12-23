@@ -99,6 +99,7 @@ enum LokiDesign {
         static let violet = LokiRGB(0.64, 0.66, 0.70)        // brushed pewter
         static let magenta = LokiRGB(0.78, 0.80, 0.84)       // frost
         static let mint = LokiRGB(0.24, 0.78, 0.52)          // semantic emerald (success / offline-local)
+        static let amber = LokiRGB(0.95, 0.64, 0.14)         // semantic amber (needs approval)
         static let ember = LokiRGB(0.92, 0.32, 0.28)         // semantic vermilion (recording / stop / error)
         static let paleBlue = LokiRGB(0.82, 0.84, 0.87)      // cool mist
     }
@@ -139,6 +140,12 @@ enum LokiDesign {
         static let errorStroke = adaptive(
             dark: .rgb(Palette.ember, 0.38), light: .rgb(LokiRGB(0.78, 0.22, 0.16), 0.60),
             darkContrast: .rgb(Palette.ember, 1.0), lightContrast: .rgb(LokiRGB(0.66, 0.12, 0.08), 1.0))
+        static let amberTint = adaptive(
+            dark: .rgb(Palette.amber, 0.14), light: .rgb(Palette.amber, 0.14),
+            darkContrast: .rgb(Palette.amber, 0.24), lightContrast: .rgb(Palette.amber, 0.22))
+        static let amberStroke = adaptive(
+            dark: .rgb(Palette.amber, 0.62), light: .rgb(LokiRGB(0.72, 0.44, 0.04), 0.70),
+            darkContrast: .rgb(Palette.amber, 1.0), lightContrast: .rgb(LokiRGB(0.58, 0.34, 0.0), 1.0))
         static let codeSurface = adaptive(
             dark: .black(0.34), light: .black(0.06),
             darkContrast: .black(0.60), lightContrast: .black(0.10))

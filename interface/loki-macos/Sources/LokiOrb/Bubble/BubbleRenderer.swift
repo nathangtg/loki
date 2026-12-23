@@ -232,6 +232,35 @@ enum BubbleRenderer {
             lineWidth: max(1.0, side * 0.014)
         )
 
+        // 5. Non-color state outline cues (dashed amber ring for needsApproval, rounded square frame for stopped)
+        if style.alertRing > 0.01 {
+            let r = min(radius * 1.14, maxRadius - 2)
+            let ringRect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+            context.stroke(
+                Path(ellipseIn: ringRect),
+                with: .color(LokiDesign.Palette.amber.color(opacity: 0.88 * style.alertRing)),
+                style: StrokeStyle(
+                    lineWidth: max(1.8, side * 0.022),
+                    lineCap: .round,
+                    dash: [max(5, side * 0.06), max(4, side * 0.04)],
+                    dashPhase: t * 14
+                )
+            )
+        }
+        if style.stoppedCue > 0.01 {
+            let boxSide = radius * 0.56
+            let stopRect = CGRect(
+                x: center.x - boxSide / 2,
+                y: center.y - boxSide / 2,
+                width: boxSide,
+                height: boxSide
+            )
+            context.fill(
+                Path(roundedRect: stopRect, cornerRadius: max(3, boxSide * 0.2)),
+                with: .color(LokiDesign.Palette.ember.color(opacity: 0.78 * style.stoppedCue))
+            )
+        }
+
         if let burst {
             drawBurst(&context, center: center, radius: radius, outer: maxRadius, progress: burst)
         }
