@@ -94,7 +94,7 @@
                         mem: { orb: 310, llm: 272, aux: 0, cache: 0, mmap: MMAP_GGUF_MB },
                     },
                     {
-                        text: "Final transcript enters Orchestration; batched AXUIElement Mach IPC walks UI (16–68 ms) and lazy EmbeddingGemma ranks labels (+335 MB).",
+                        text: "Final transcript enters Orchestration; LokiMacBridge (native Swift) walks AXUIElement Mach IPC (16–68 ms Python baseline, ~1.7–1.8× faster in Swift) and lazy EmbeddingGemma ranks labels (+335 MB).",
                         nodes: ["stt", "orch", "aux"],
                         wires: ["stt-orch", "orch-aux", "cpu-mem", "gpu-mem"],
                         lock: "_infer_lock: EMBEDDING RANK",
@@ -363,7 +363,7 @@
             },
             orch: {
                 title: "Python Orchestration Server (127.0.0.1:9820)",
-                hw: "CPU worker threads; pipeline_lock serializes one agent run; batched HIServices AX Mach IPC",
+                hw: "CPU worker threads; pipeline_lock serializes one agent run; delegates AX, CGEvent, Capture, and Vision OCR to LokiMacBridge (Swift)",
                 mem: "84 MB Python baseline; 2.26 ms loopback HTTP latency; SafetyGate checks run in microseconds",
                 evict: "Supervised by loki-runtime; restarts with exponential backoff (0.5 s to 5 s) if /health fails 3 times",
                 file: "orchestration/src/server/handler.py",
