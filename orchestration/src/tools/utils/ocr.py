@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import mac_bridge
 from .constants import SCREENSHOTS_DIR, VALID_IMAGE_EXTENSIONS
 from src.graph.llm import call_llm_vision
 
@@ -28,6 +29,13 @@ def latest_screenshot() -> Path | None:
 def get_scale_factor(img_path: Path) -> float:
     if platform.system() != "Darwin":
         return 1.0
+    ok, result = mac_bridge.try_call(
+        "display.scale",
+        {"image_path": str(img_path)},
+        timeout=2.0,
+    )
+    if ok and isinstance(result, dict) and result.get("scale_factor") is not None:
+        return float(result["scale_factor"])
     try:
         import pyautogui
         from PIL import Image
@@ -64,6 +72,22 @@ def _load_apple_vision() -> dict[str, Any] | None:
 
 
 def _run_apple_vision_ocr(img_path: Path) -> list[str]:
+    ok, result = mac_bridge.try_call(
+        "vision.ocr",
+        {"image_path": str(img_path), "accurate": True},
+        timeout=15.0,
+    )
+    if ok and isinstance(result, dict) and isinstance(result.get("lines"), list):
+        lines = [str(line).strip() for line in result["lines"] if str(line).strip()]
+        if lines:
+            LOGGER.info(
+                "ocr: LokiMacBridge Vision extracted %d text lines from %s in %.1f ms",
+                len(lines),
+                img_path,
+                float(result.get("duration_ms", 0.0)),
+            )
+        return lines
+
     ns = _load_apple_vision()
     if ns is None:
         return []
