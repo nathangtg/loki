@@ -191,6 +191,21 @@ final class AXEngine {
         return NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
+    func focusedBrowserPID(bundleIDs: Set<String>) -> Int32? {
+        guard AXIsProcessTrusted(),
+            let app = NSWorkspace.shared.frontmostApplication,
+            let bundleID = app.bundleIdentifier,
+            bundleIDs.contains(bundleID)
+        else { return nil }
+        let pid = app.processIdentifier
+        guard pid > 0 else { return nil }
+        let element = AXUIElementCreateApplication(pid)
+        guard AXUIElementSetMessagingTimeout(element, 0.2) == .success else { return nil }
+        var windowRef: CFTypeRef?
+        let err = AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &windowRef)
+        return (err == .success && windowRef != nil && app.isActive) ? pid : nil
+    }
+
     func findAppPID(name: String) -> Int32? {
         let target = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !target.isEmpty else { return nil }

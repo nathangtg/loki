@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from src.graph.config import Action
 from src.runtime_policy import strict_offline
+from src.tools.utils import mac_bridge
 from src.tools.utils.cgevent_poster import execution_mode, get_poster
 
 _COMMANDS: dict[str, Action] = {
@@ -49,6 +50,14 @@ def _open_calculator() -> None:
 def _focused_browser_pid() -> int | None:
     if sys.platform != "darwin":
         return None
+    ok, result = mac_bridge.try_call(
+        "ax.focused_browser_pid",
+        {"bundle_ids": sorted(_BROWSER_IDS)},
+        timeout=2.0,
+    )
+    if ok and isinstance(result, dict):
+        pid = result.get("pid")
+        return int(pid) if pid is not None else None
     try:
         from AppKit import NSWorkspace
         from ApplicationServices import (

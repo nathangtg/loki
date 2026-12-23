@@ -6,6 +6,7 @@ import threading
 from src.paths import STATE_DIR
 from src.runtime_memory import memory_profile, phys_footprint
 from src.runtime_policy import strict_offline
+from src.tools.utils import mac_bridge
 
 _lock = threading.Lock()
 _components = {name: {"state": "starting"} for name in ("text", "voice_input", "voice_output", "app_inventory")}
@@ -38,11 +39,24 @@ def set_starting(name: str, detail: str) -> None:
         _components[name] = {"state": "starting", "detail": detail}
 
 
-def readiness() -> tuple[int, dict]:
+def _accessibility_status() -> dict[str, str]:
+    info = mac_bridge.health(timeout=1.5)
+    if info is not None and isinstance(info.get("trusted"), bool):
+        return (
+            {"state": "ready"}
+            if info["trusted"]
+            else {
+                "state": "unavailable",
+                "detail": (
+                    f"Grant Accessibility to {_host_app_hint()} in System Settings > "
+                    "Privacy & Security > Accessibility, then restart LOKI."
+                ),
+            }
+        )
     try:
         from ApplicationServices import AXIsProcessTrusted
 
-        accessibility = (
+        return (
             {"state": "ready"}
             if AXIsProcessTrusted()
             else {
@@ -54,7 +68,11 @@ def readiness() -> tuple[int, dict]:
             }
         )
     except (ImportError, OSError):
-        accessibility = {"state": "unavailable", "detail": "macOS Accessibility is not available."}
+        return {"state": "unavailable", "detail": "macOS Accessibility is not available."}
+
+
+def readiness() -> tuple[int, dict]:
+    accessibility = _accessibility_status()
 
     with _lock:
         components = dict(_components, accessibility=accessibility)
