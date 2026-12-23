@@ -166,3 +166,39 @@ def test_same_destination_site_handles_mobile_and_www_redirects():
     assert results._same_destination_site("en.m.wikipedia.org", "en.wikipedia.org") is True
     assert results._same_destination_site("www.example.org", "example.org") is True
     assert results._same_destination_site("evil.org", "example.org") is False
+
+
+def test_web_results_heading_fallback_and_google_goto_redirect(monkeypatch):
+    # Modern Safari Google SERPs omit rso/search/center_col IDs and wrap results under
+    # "Web results" AXHeadings with /goto?url=... redirect links.
+    ai_heading = _AX("AXHeading", title="AI Overview")
+    ai_link = _AX("AXLink", _AX("AXHeading", title="AI citation"), url="https://www.google.com/goto?url=AI")
+    ai_group = _AX("AXGroup", ai_heading, ai_link)
+
+    wr_heading1 = _AX("AXHeading", title="Web results")
+    first_heading = _AX("AXHeading", title="Doctor Strange (2016 film)")
+    first_link = _AX("AXLink", first_heading, url="https://www.google.com/goto?url=CAESdgHEIkXX")
+    wr_group1 = _AX("AXGroup", wr_heading1, first_link)
+    wr_heading1.attributes["AXParent"] = wr_group1
+
+    wr_heading2 = _AX("AXHeading", title="Web results")
+    second_heading = _AX("AXHeading", title="Doctor Strange | MCU Wiki")
+    second_link = _AX("AXLink", second_heading, url="https://www.google.com/goto?url=CAESfAHEIkXX")
+    wr_group2 = _AX("AXGroup", wr_heading2, second_link)
+    wr_heading2.attributes["AXParent"] = wr_group2
+
+    page = results._Page(
+        object(),
+        object(),
+        _AX("AXWebArea", ai_group, wr_group1, wr_group2),
+        "https://www.google.com/search?q=Doctor+Strange",
+    )
+    monkeypatch.setattr(results, "ax_attr", lambda ref, key: ref.attributes.get(key))
+
+    r1 = results._regular_result_at(page, 1)
+    r2 = results._regular_result_at(page, 2)
+    assert r1 is not None and r1.title == "Doctor Strange (2016 film)"
+    assert r2 is not None and r2.title == "Doctor Strange | MCU Wiki"
+    assert results._is_google_redirect_url(r1.url) is True
+    assert results._is_usable_result_url("https://www.google.com/search?q=other") is False
+

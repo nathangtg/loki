@@ -137,6 +137,20 @@ def _is_google_search_url(url: str) -> bool:
     return bool(parts and _is_google_host(parts[0]) and parts[1:3] == (443, "/search"))
 
 
+def _is_google_redirect_url(url: str) -> bool:
+    parts = _url_parts(url)
+    return bool(parts and _is_google_host(parts[0]) and parts[2] in ("/goto", "/url") and parts[3])
+
+
+def _is_usable_result_url(url: str) -> bool:
+    dest = _url_parts(url)
+    if not dest:
+        return False
+    if _is_google_host(dest[0]):
+        return _is_google_redirect_url(url)
+    return True
+
+
 def _bring_safari_to_front(page: _Page) -> None:
     if page.pid is None:
         return
@@ -213,43 +227,61 @@ def _find_results_container(area: Any) -> Any | None:
     return None
 
 
+def _find_web_result_sections(area: Any) -> list[Any]:
+    sections: list[Any] = []
+    for node, role in _walk(area, limit=2500):
+        if role != "AXHeading":
+            continue
+        label = _extract_label(node).strip().lower()
+        if label != "web results":
+            continue
+        parent = ax_attr(node, "AXParent")
+        if parent is not None and parent not in sections:
+            sections.append(parent)
+    return sections
+
+
 def _regular_result_at(page: _Page, position: int) -> _Result | None:
     if not _is_google_search_url(page.url):
         return None
 
     # Select only from Google's regular results container, not the Overview, ads above it, or sidebar.
     container = _find_results_container(page.area)
-    if container is None:
+    containers = [container] if container is not None else _find_web_result_sections(page.area)
+    if not containers:
         return None
     number = 0
     # Treat either link/heading nesting as a single result; don't visit its children again.
-    for node, role in _walk(container, limit=300, stop_roles=("AXLink", "AXHeading")):
-        if role == "AXLink":
-            link = node
-            heading = next((x for x, r in _walk(link, limit=25) if r == "AXHeading"), None)
-        elif role == "AXHeading":
-            heading = node
-            links = [x for x, r in _walk(heading, limit=25) if r == "AXLink"]
-            if not links:
+    for section in containers:
+        for node, role in _walk(section, limit=300, stop_roles=("AXLink", "AXHeading")):
+            if role == "AXLink":
+                link = node
+                heading = next((x for x, r in _walk(link, limit=25) if r == "AXHeading"), None)
+            elif role == "AXHeading":
+                heading = node
+                links = [x for x, r in _walk(heading, limit=25) if r == "AXLink"]
+                if not links:
+                    continue
+                if len(links) > 1:
+                    return None
+                link = links[0]
+            else:
                 continue
-            if len(links) > 1:
+            if heading is None:
+                continue
+            heading_label = _extract_label(heading)
+            if heading_label.strip().lower() in ("web results", "people also ask", "people also search for", "videos"):
+                continue
+            number += 1
+            if number != position:
+                continue
+            title = heading_label or _extract_label(link)
+            url = _url(link)
+            enabled = ax_attr(link, "AXEnabled")
+            # An unusable target doesn't shift the requested position to another result.
+            if not title or not _is_usable_result_url(url) or (enabled is not None and not enabled):
                 return None
-            link = links[0]
-        else:
-            continue
-        if heading is None:
-            continue
-        number += 1
-        if number != position:
-            continue
-        title = _extract_label(heading) or _extract_label(link)
-        url = _url(link)
-        dest = _url_parts(url)
-        enabled = ax_attr(link, "AXEnabled")
-        # An unusable target doesn't shift the requested position to another result.
-        if not title or not dest or _is_google_host(dest[0]) or (enabled is not None and not enabled):
-            return None
-        return _Result(link, heading, " ".join(title.split())[:120], url)
+            return _Result(link, heading, " ".join(title.split())[:120], url)
     return None
 
 
@@ -304,6 +336,7 @@ def _wait_for_destination(page: _Page, result: _Result, cancelled: Callable[[], 
     expected = _url_parts(result.url)
     if expected is None:
         return False
+    is_redirect = _is_google_redirect_url(result.url)
     deadline = time.monotonic() + 4.0
     while time.monotonic() < deadline and not cancelled():
         current = _focused_page()
@@ -316,7 +349,10 @@ def _wait_for_destination(page: _Page, result: _Result, cancelled: Callable[[], 
             if (
                 cur_parts is not None
                 and not _is_google_search_url(current.url)
-                and _same_destination_site(cur_parts[0], expected[0])
+                and (
+                    (is_redirect and not _is_google_host(cur_parts[0]))
+                    or _same_destination_site(cur_parts[0], expected[0])
+                )
             ):
                 return True
         time.sleep(0.075)
