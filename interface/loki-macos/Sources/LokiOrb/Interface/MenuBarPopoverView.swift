@@ -103,9 +103,9 @@ struct MenuBarPopoverView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Safety confirmation pill if waiting on a yes/no
-            if let q = controller.pendingQuestion, controller.isConfirmationQuestion {
-                SafetyConfirmPill(controller: controller, question: q)
+            // Safety confirmation pill if waiting on a structured approval
+            if let approval = controller.pendingApproval {
+                SafetyConfirmPill(controller: controller, approval: approval)
             }
 
             // Live step timeline

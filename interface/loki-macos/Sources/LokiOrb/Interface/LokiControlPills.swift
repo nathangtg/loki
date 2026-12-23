@@ -1,3 +1,4 @@
+import LokiOrbCore
 import SwiftUI
 
 /// Shared compact capsule pill used by status, execution mode, and stop controls.
@@ -99,10 +100,10 @@ struct EmergencyStopPill: View {
     }
 }
 
-/// Interactive confirmation pill for SafetyGate yes/no prompts (Allow / Cancel buttons).
+/// Interactive confirmation pill for typed SafetyGate approval requests.
 struct SafetyConfirmPill: View {
     @ObservedObject var controller: LokiController
-    let question: String
+    let approval: ApprovalRequest
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -112,7 +113,7 @@ struct SafetyConfirmPill: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(LokiDesign.Palette.ember.color)
                     .padding(.top, 1)
-                Text(question)
+                Text(approval.detail)
                     .font(LokiDesign.Typography.captionStrong)
                     .foregroundColor(LokiDesign.Colors.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -122,7 +123,7 @@ struct SafetyConfirmPill: View {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 Button {
-                    controller.submitQuickReply("no")
+                    controller.respondToApproval(approved: false)
                 } label: {
                     Text("Cancel")
                         .font(.system(size: 11, weight: .semibold))
@@ -135,9 +136,9 @@ struct SafetyConfirmPill: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    controller.submitQuickReply("yes")
+                    controller.respondToApproval(approved: true)
                 } label: {
-                    Text("Allow")
+                    Text(approval.confirmLabel)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(LokiDesign.Colors.primaryForeground)
                         .padding(.horizontal, 14)

@@ -1,5 +1,73 @@
 import Foundation
 
+public enum Reversibility: String, Codable, Equatable {
+    case yes
+    case no
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Reversibility(rawValue: raw) ?? .unknown
+    }
+}
+
+public struct ApprovalRequest: Codable, Equatable, Identifiable {
+    public let id: String
+    public let action: String
+    public let actionKind: String
+    public let targetApp: String
+    public let item: String
+    public let reversible: Reversibility
+    public let detail: String
+    public let confirmLabel: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case action
+        case actionKind = "action_kind"
+        case targetApp = "target_app"
+        case item
+        case reversible
+        case detail
+        case confirmLabel = "confirm_label"
+    }
+
+    public init(
+        id: String,
+        action: String,
+        actionKind: String,
+        targetApp: String,
+        item: String,
+        reversible: Reversibility,
+        detail: String,
+        confirmLabel: String
+    ) {
+        self.id = id
+        self.action = action
+        self.actionKind = actionKind
+        self.targetApp = targetApp
+        self.item = item
+        self.reversible = reversible
+        self.detail = detail
+        self.confirmLabel = confirmLabel
+    }
+}
+
+public struct ApprovalReplyPayload: Encodable, Equatable {
+    public let approvalId: String
+    public let approved: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case approvalId = "approval_id"
+        case approved
+    }
+
+    public init(approvalId: String, approved: Bool) {
+        self.approvalId = approvalId
+        self.approved = approved
+    }
+}
+
 public enum LocalAPIError: LocalizedError {
     case invalidEndpoint
     case missingCredential

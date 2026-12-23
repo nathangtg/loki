@@ -32,8 +32,8 @@ struct CompactBubbleView: View {
     var body: some View {
         let hovering = hover.isOn
         return VStack(spacing: 6) {
-            if let q = controller.pendingQuestion, controller.isConfirmationQuestion {
-                SafetyConfirmPill(controller: controller, question: q)
+            if let approval = controller.pendingApproval {
+                SafetyConfirmPill(controller: controller, approval: approval)
                     .frame(maxWidth: 260)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if controller.phase == .confirming {

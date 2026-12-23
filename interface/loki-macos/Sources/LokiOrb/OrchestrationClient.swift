@@ -113,6 +113,8 @@ struct JobPollResponse: Decodable {
     let status: String
     let result: OrchestrateResultPayload?
     let question: String?
+    /// Typed approval request when paused at the safety gate. Older servers omit it.
+    let approval: ApprovalRequest?
     /// Full, append-only message log for the job. Older servers may omit it.
     let messages: [JobMessage]
     /// Top-level error text (e.g. "Job not found"), present on non-job error responses.
@@ -122,6 +124,7 @@ struct JobPollResponse: Decodable {
         case status
         case result
         case question
+        case approval
         case messages
         case message
     }
@@ -131,6 +134,7 @@ struct JobPollResponse: Decodable {
         status = try c.decode(String.self, forKey: .status)
         result = try? c.decodeIfPresent(OrchestrateResultPayload.self, forKey: .result)
         question = try? c.decodeIfPresent(String.self, forKey: .question)
+        approval = try? c.decodeIfPresent(ApprovalRequest.self, forKey: .approval)
         messages = (try? c.decodeIfPresent([JobMessage].self, forKey: .messages)) ?? []
         message = try? c.decodeIfPresent(String.self, forKey: .message)
     }
@@ -402,6 +406,13 @@ final class OrchestrationClient {
         try await postJSON("reply/\(jobId)", body: ["reply": reply])
     }
 
+    func sendApproval(jobId: String, approvalId: String, approved: Bool) async throws {
+        try await postJSON(
+            "reply/\(jobId)",
+            body: ApprovalReplyPayload(approvalId: approvalId, approved: approved)
+        )
+    }
+
     /// Read-only reachability check against `GET /health`.
     func checkHealth() async -> Bool {
         guard let endpoint else { return false }
@@ -573,6 +584,14 @@ extension OrchestrationClient: VoiceTransport {
 
     func sendVoiceReply(sessionID: String, reply: String) async throws {
         try await postJSON(voicePath(sessionID, "reply"), body: ["reply": reply], timeout: 5)
+    }
+
+    func sendVoiceApproval(sessionID: String, approvalId: String, approved: Bool) async throws {
+        try await postJSON(
+            voicePath(sessionID, "reply"),
+            body: ApprovalReplyPayload(approvalId: approvalId, approved: approved),
+            timeout: 5
+        )
     }
 
     func cancelVoiceSession(sessionID: String) async {

@@ -13,8 +13,8 @@ struct ExpandedCardView: View {
                 .fill(LokiDesign.Colors.hairline)
                 .frame(height: 1)
             ConversationView(controller: controller)
-            if let q = controller.pendingQuestion, controller.isConfirmationQuestion {
-                SafetyConfirmPill(controller: controller, question: q)
+            if let approval = controller.pendingApproval {
+                SafetyConfirmPill(controller: controller, approval: approval)
                     .padding(.horizontal, LokiDesign.Spacing.m)
                     .padding(.bottom, LokiDesign.Spacing.xs)
                     .transition(.move(edge: .bottom).combined(with: .opacity))

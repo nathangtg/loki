@@ -73,6 +73,7 @@ final class LokiController: ObservableObject {
     @Published private(set) var partialTranscript: String? = nil
     @Published var inputText: String = ""
     @Published var pendingQuestion: String? = nil
+    @Published var pendingApproval: ApprovalRequest? = nil
     /// True when macOS reports no active network path (e.g. Wi-Fi off / Airplane mode).
     @Published private(set) var isOffline: Bool = false
     /// Mirrors `LokiSettings.shared.executionMode` for quick header/popover switching.
@@ -128,12 +129,6 @@ final class LokiController: ObservableObject {
 
     var canShowSettings: Bool { onShowSettings != nil }
 
-    /// True when the pending question is a yes/no SafetyGate confirmation prompt.
-    var isConfirmationQuestion: Bool {
-        guard let q = pendingQuestion?.lowercased(), !q.isEmpty else { return false }
-        return q.contains("(yes/no)") || q.contains("proceed?") || q.contains("confirm")
-    }
-
     /// True while Loki is speaking a reply aloud.
     var isSpeaking: Bool { speechOutput.isSpeaking }
 
@@ -143,7 +138,7 @@ final class LokiController: ObservableObject {
     }
 
     var canSubmitText: Bool {
-        pendingQuestion != nil || (voiceStream == nil && phase != .listening && phase != .confirming)
+        pendingApproval == nil && (pendingQuestion != nil || (voiceStream == nil && phase != .listening && phase != .confirming))
     }
 
     /// One-line description of what is happening, shared by the header and the compact caption.
@@ -441,8 +436,9 @@ final class LokiController: ObservableObject {
             abandonCapture()
             return
         }
-        if pendingQuestion != nil {
+        if pendingApproval != nil || pendingQuestion != nil {
             if voiceStream != nil { emergencyStop() }
+            pendingApproval = nil
             pendingQuestion = nil
             if phase == .awaitingReply { phase = .idle }
         }
@@ -472,6 +468,7 @@ final class LokiController: ObservableObject {
         pollTask?.cancel()
         pollTask = nil
         activeJobId = nil
+        pendingApproval = nil
         pendingQuestion = nil
         activityLabel = nil
         bubble.meter.reset()
@@ -647,9 +644,11 @@ final class LokiController: ObservableObject {
                             noSpeech = true
                         case "message":
                             if self.consume(JobMessage(type: event.messageType ?? "", content: event.content ?? "")),
-                                self.pendingQuestion == nil, self.phase == .thinking {
+                                self.pendingQuestion == nil, self.pendingApproval == nil, self.phase == .thinking {
                                 self.phase = .executing
                             }
+                        case "approval":
+                            if let approval = event.approval { await self.presentApproval(approval) }
                         case "question":
                             if let text = event.text, !text.isEmpty { await self.presentQuestion(text) }
                         case "assistant.text":
@@ -668,6 +667,7 @@ final class LokiController: ObservableObject {
                 case .done where reply?.status == "cancelled":
                     self.abandonCapture()
                 case .done:
+                    self.pendingApproval = nil
                     self.pendingQuestion = nil
                     let message = reply?.text ?? ""
                     let delivered = await self.deliverReply(display: message, spoken: message, speak: true)
@@ -695,6 +695,7 @@ final class LokiController: ObservableObject {
         _ = audioCapture.stopRecording(submit: false)
         commandTimer = nil
         graceStartedAt = nil
+        pendingApproval = nil
         pendingQuestion = nil
         activeJobId = nil
         speechOutput.stop()
@@ -718,6 +719,40 @@ final class LokiController: ObservableObject {
 
     func submitQuickReply(_ reply: String) {
         submitCommand(reply)
+    }
+
+    /// Sends a typed approval decision scoped strictly to the active `pendingApproval.id`.
+    func respondToApproval(approved: Bool) {
+        guard let approval = pendingApproval, let id = voiceStream?.sessionID ?? activeJobId else { return }
+        let stream = voiceStream
+        pendingApproval = nil
+        pendingQuestion = nil
+        speechOutput.stop()
+        activityLabel = nil
+        append(ChatMessage(role: .user, text: approved ? approval.confirmLabel : "Cancel"))
+        phase = .thinking
+        onFocusRequest?(false)
+        Task {
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            do {
+                if stream != nil {
+                    try await client.sendVoiceApproval(sessionID: id, approvalId: approval.id, approved: approved)
+                } else {
+                    try await client.sendApproval(jobId: id, approvalId: approval.id, approved: approved)
+                }
+            } catch let err as OrchestrationServerError where err.statusCode == 409 {
+                let message = "That approval request expired and was not applied."
+                append(ChatMessage(role: .error, text: message))
+                announcer.announce(message, priority: .high)
+            } catch {
+                guard voiceStream === stream, stream != nil || activeJobId == id else { return }
+                pendingApproval = approval
+                phase = .awaitingReply
+                let message = "Your decision couldn't be delivered. Try again."
+                append(ChatMessage(role: .error, text: message))
+                announcer.announce(message, priority: .high)
+            }
+        }
     }
 
     func submitCommand(_ command: String) {
@@ -805,6 +840,7 @@ final class LokiController: ObservableObject {
 
     private func pollUntilFinished(jobId: String, speakFinalReply: Bool) async {
         var lastQuestion: String? = nil
+        var lastApprovalId: String? = nil
         var seenMessages = 0
         var hasExecuted = false
         let deadline = Date().addingTimeInterval(300)
@@ -831,21 +867,34 @@ final class LokiController: ObservableObject {
                 seenMessages = poll.messages.count
             }
 
-            if poll.question != lastQuestion {
-                lastQuestion = poll.question
-                if let q = lastQuestion, !q.isEmpty {
-                    await presentQuestion(q)
+            if let approval = poll.approval {
+                if approval.id != lastApprovalId {
+                    lastApprovalId = approval.id
+                    await presentApproval(approval)
                     if Task.isCancelled { return }
+                }
+            } else {
+                if lastApprovalId != nil {
+                    lastApprovalId = nil
+                    pendingApproval = nil
+                }
+                if poll.question != lastQuestion {
+                    lastQuestion = poll.question
+                    if let q = lastQuestion, !q.isEmpty {
+                        await presentQuestion(q)
+                        if Task.isCancelled { return }
+                    }
                 }
             }
 
             switch poll.status {
             case "running":
-                if phase != .responding && phase != .listening && pendingQuestion == nil {
+                if phase != .responding && phase != .listening && pendingQuestion == nil && pendingApproval == nil {
                     let busy: AssistantPhase = hasExecuted ? .executing : .thinking
                     if phase != busy { phase = busy }
                 }
             case "done":
+                pendingApproval = nil
                 pendingQuestion = nil
                 let payload = poll.result
                 if payload?.status == "error" {
@@ -865,6 +914,7 @@ final class LokiController: ObservableObject {
                 if !delivered { announcer.announce("Done") }
                 return
             case "error":
+                pendingApproval = nil
                 pendingQuestion = nil
                 let errMsg = poll.result?.message ?? poll.message ?? "Something went wrong."
                 await finishWithError(errMsg, detail: nil, speak: speakFinalReply)
@@ -876,6 +926,21 @@ final class LokiController: ObservableObject {
         }
         if !Task.isCancelled {
             fail("Loki took too long to respond.", detail: "No result after 5 minutes.")
+        }
+    }
+
+    private func presentApproval(_ approval: ApprovalRequest) async {
+        pendingApproval = approval
+        pendingQuestion = nil
+        append(ChatMessage(role: .assistant, text: approval.detail))
+        if settings.openConversationForQuestions { setExpanded(true) }
+        announcer.announce("Approval needed: \(approval.action)", priority: .high)
+        if speaksAloud {
+            phase = .responding
+            await speechOutput.speak(approval.detail)
+        } else {
+            bubble.meter.reset()
+            phase = .awaitingReply
         }
     }
 
