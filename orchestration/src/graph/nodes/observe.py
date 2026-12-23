@@ -351,9 +351,12 @@ def _format_locator_elements(
         snapshots_map[str(i)] = {
             "role": e.get("role", ""),
             "label": e.get("label", ""),
+            "identifier": e.get("identifier", ""),
             "layer": layer,
             "dialog_text": e.get("dialog_text", ""),
             "enabled": bool(e.get("enabled", True)),
+            "focused": bool(e.get("focused", False)),
+            "is_default": bool(e.get("is_default", False)),
         }
 
     return "\n".join(lines), loc_map, coords_map, snapshots_map

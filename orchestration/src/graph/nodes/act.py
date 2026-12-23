@@ -591,15 +591,29 @@ def _resolve_snapshot(index_str: str, state: LokiState) -> dict[str, Any] | None
     return snap if isinstance(snap, dict) else None
 
 
+def _find_focused_snapshot(state: LokiState) -> dict[str, Any] | None:
+    snapshots = state.get("_element_snapshots") or {}
+    if not isinstance(snapshots, dict):
+        return None
+    for snap in snapshots.values():
+        if isinstance(snap, dict) and snap.get("focused"):
+            return snap
+    return None
+
+
 def check_safety_gate(action: str, decision: Action, state: LokiState) -> str | None:
     raw_sel = str(decision.get("selector") or decision.get("target") or "")
     resolved_label = _resolve_element(raw_sel, state.get("screen_elements", "")) if action == "click" else ""
     snapshot = _resolve_snapshot(raw_sel, state) if action == "click" else None
+    target_app = str(state.get("_opened_app_name") or "")
+    focused_element = _find_focused_snapshot(state) if action == "key_combo" else None
     verdict = evaluate_action(
         action,
         dict(decision),
         resolved_label=resolved_label,
         element_snapshot=snapshot,
+        target_app=target_app,
+        focused_element=focused_element,
     )
     if verdict.decision == "allow":
         return None
