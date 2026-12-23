@@ -666,6 +666,10 @@ final class LokiController: ObservableObject {
                             }
                         case "voice.no_speech":
                             noSpeech = true
+                        case "plan.status":
+                            if let steps = event.steps, let statuses = event.statuses {
+                                self.applyPlanStatus(steps: steps, statuses: statuses)
+                            }
                         case "message":
                             if self.consume(JobMessage(type: event.messageType ?? "", content: event.content ?? "")),
                                 self.pendingQuestion == nil, self.pendingApproval == nil, self.phase == .thinking {
@@ -895,6 +899,10 @@ final class LokiController: ObservableObject {
                 seenMessages = poll.messages.count
             }
 
+            if let steps = poll.plan, let statuses = poll.stepStatuses {
+                applyPlanStatus(steps: steps, statuses: statuses)
+            }
+
             if let approval = poll.approval {
                 if approval.id != lastApprovalId {
                     lastApprovalId = approval.id
@@ -955,6 +963,12 @@ final class LokiController: ObservableObject {
         if !Task.isCancelled {
             fail("Loki took too long to respond.", detail: "No result after 5 minutes.")
         }
+    }
+
+    private func applyPlanStatus(steps: [String], statuses: [String]) {
+        guard !steps.isEmpty, steps.count == statuses.count else { return }
+        completedSteps = zip(steps, statuses).compactMap { $1 == "done" ? $0 : nil }
+        skippedSteps = zip(steps, statuses).compactMap { $1 != "done" ? $0 : nil }
     }
 
     private func presentApproval(_ approval: ApprovalRequest) async {

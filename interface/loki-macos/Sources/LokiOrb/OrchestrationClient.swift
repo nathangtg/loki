@@ -115,6 +115,9 @@ struct JobPollResponse: Decodable {
     let question: String?
     /// Typed approval request when paused at the safety gate. Older servers omit it.
     let approval: ApprovalRequest?
+    /// Structured plan step list and per-step status (`pending`/`active`/`done`/`skipped`/`failed`).
+    let plan: [String]?
+    let stepStatuses: [String]?
     /// Full, append-only message log for the job. Older servers may omit it.
     let messages: [JobMessage]
     /// Top-level error text (e.g. "Job not found"), present on non-job error responses.
@@ -125,6 +128,8 @@ struct JobPollResponse: Decodable {
         case result
         case question
         case approval
+        case plan
+        case stepStatuses = "step_statuses"
         case messages
         case message
     }
@@ -135,6 +140,8 @@ struct JobPollResponse: Decodable {
         result = try? c.decodeIfPresent(OrchestrateResultPayload.self, forKey: .result)
         question = try? c.decodeIfPresent(String.self, forKey: .question)
         approval = try? c.decodeIfPresent(ApprovalRequest.self, forKey: .approval)
+        plan = try? c.decodeIfPresent([String].self, forKey: .plan)
+        stepStatuses = try? c.decodeIfPresent([String].self, forKey: .stepStatuses)
         messages = (try? c.decodeIfPresent([JobMessage].self, forKey: .messages)) ?? []
         message = try? c.decodeIfPresent(String.self, forKey: .message)
     }

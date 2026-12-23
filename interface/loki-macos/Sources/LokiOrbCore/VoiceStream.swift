@@ -27,10 +27,14 @@ public struct VoiceEvent: Decodable {
     public let messageType: String?
     public let status: String?
     public let approval: ApprovalRequest?
+    public let steps: [String]?
+    public let statuses: [String]?
+    public let currentStep: Int?
 
     enum CodingKeys: String, CodingKey {
-        case sequence, type, text, content, status, approval
+        case sequence, type, text, content, status, approval, steps, statuses
         case messageType = "message_type"
+        case currentStep = "current_step"
     }
 }
 
