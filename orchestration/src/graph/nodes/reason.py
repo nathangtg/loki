@@ -217,9 +217,9 @@ def _last_action_hint(state: LokiState) -> str:
         )
     if last_entry.get("action") == "read_page" and str(state.get("page_text") or "").strip():
         return (
-            '\nIMPORTANT: You JUST read the page in the previous turn (shown in PAGE TEXT above). '
-            'Do NOT call read_page again and do NOT click page navigation links like "Read" or "Article". '
-            'Finish now with {"action":"done","summary":"..."} answering the user from PAGE TEXT.\n'
+            '\nIMPORTANT: You JUST read the content above (shown in PAGE TEXT and RESEARCH FINDINGS). '
+            'Do NOT call read_page again or click unrelated navigation controls if the content already answers the goal. '
+            'Finish now with {"action":"done","summary":"..."} based on the text you read.\n'
         )
     if (
         last_entry.get("action") == "open_app"
