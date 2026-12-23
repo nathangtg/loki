@@ -4,12 +4,11 @@ import SwiftUI
 /// message surfaces stay solid enough to read.
 struct ExpandedCardView: View {
     @ObservedObject var controller: LokiController
-    let bubbleSpace: Namespace.ID
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(spacing: 0) {
-            CardHeader(controller: controller, bubbleSpace: bubbleSpace)
+            CardHeader(controller: controller)
             Rectangle()
                 .fill(LokiDesign.Colors.hairline)
                 .frame(height: 1)
@@ -25,7 +24,7 @@ struct ExpandedCardView: View {
                 .padding(.bottom, LokiDesign.Spacing.m)
                 .padding(.top, LokiDesign.Spacing.xs)
         }
-        .background(CardBackground(phase: controller.phase))
+        .background(CardBackground())
         .clipShape(RoundedRectangle(cornerRadius: LokiDesign.Radius.card, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: LokiDesign.Radius.card, style: .continuous)
@@ -64,7 +63,6 @@ extension ExpandedCardView {
 
 /// Clean neutral frosted Liquid Glass surface — no neon radial gradients.
 private struct CardBackground: View {
-    let phase: AssistantPhase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -93,7 +91,6 @@ private struct CardBackground: View {
 
 private struct CardHeader: View {
     @ObservedObject var controller: LokiController
-    let bubbleSpace: Namespace.ID
 
     var body: some View {
         let statusTransition = controller.phase == .listening

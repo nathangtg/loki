@@ -41,10 +41,7 @@ final class OnboardingModel: ObservableObject {
             textReady = false
             if ok, let ready = try? await client.checkReadiness() {
                 textReady = ready.components["text"]?.state == "ready"
-                if let active = ready.activeLlm {
-                    let prefix = active.backendKind?.shortBadge ?? active.backend
-                    activeModelLabel = "\(prefix) · \(active.displayName)"
-                }
+                activeModelLabel = ready.activeLlm?.badgeTitle
                 if let ax = ready.components["accessibility"], ax.state != "ready" {
                     serverAccessibilityDetail =
                         ax.detail

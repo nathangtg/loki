@@ -1,20 +1,17 @@
 import SwiftUI
 
-/// Root of the floating panel. Hosts either the compact bubble or the expanded conversation card;
-/// the bubble itself is shared between them through a matched-geometry transition, so it travels
-/// (rather than cross-fades) from the floating bubble to the header avatar and back.
+/// Root of the floating panel. Hosts either the compact bubble or the expanded conversation card.
 struct AssistantRootView: View {
     @ObservedObject var controller: LokiController
-    @Namespace private var bubbleSpace
 
     var body: some View {
         ZStack(alignment: .bottom) {
             if controller.isExpanded {
-                ExpandedCardView(controller: controller, bubbleSpace: bubbleSpace)
+                ExpandedCardView(controller: controller)
                     .padding(LokiDesign.Window.cardInset)
                     .transition(.opacity)
             } else {
-                CompactBubbleView(controller: controller, bubbleSpace: bubbleSpace)
+                CompactBubbleView(controller: controller)
                     .padding(.bottom, LokiDesign.Window.compactBottomPadding)
                     .transition(.opacity)
             }
@@ -29,7 +26,6 @@ struct AssistantRootView: View {
 /// The floating bubble with a caption describing the current activity.
 struct CompactBubbleView: View {
     @ObservedObject var controller: LokiController
-    let bubbleSpace: Namespace.ID
     @StateObject private var hover = LocalFlag()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -99,9 +95,7 @@ struct CompactBubbleView: View {
                         .foregroundColor(LokiDesign.Colors.textPrimary)
                         .frame(width: 28, height: 28)
                         .background(
-                            reduceTransparency
-                                ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
-                                : AnyShapeStyle(.ultraThinMaterial),
+                            LokiDesign.Colors.glassMaterial(reduceTransparency: reduceTransparency),
                             in: Circle()
                         )
                         .overlay(Circle().stroke(LokiDesign.Colors.hairline, lineWidth: 1))
@@ -148,9 +142,7 @@ struct GraceCancelButton: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
             .background(
-                reduceTransparency
-                    ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
-                    : AnyShapeStyle(.ultraThinMaterial),
+                LokiDesign.Colors.glassMaterial(reduceTransparency: reduceTransparency),
                 in: Capsule()
             )
             .overlay(Capsule().stroke(LokiDesign.Colors.hairline, lineWidth: 1))
@@ -184,9 +176,7 @@ struct StatusCaption: View {
         .padding(.vertical, 6)
         .frame(maxWidth: 290)
         .background(
-            reduceTransparency
-                ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
-                : AnyShapeStyle(.ultraThinMaterial),
+            LokiDesign.Colors.glassMaterial(reduceTransparency: reduceTransparency),
             in: Capsule()
         )
         .background(

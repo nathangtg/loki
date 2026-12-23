@@ -216,15 +216,19 @@ final class LokiController: ObservableObject {
 
     // MARK: - Wake word
 
+    private func resetWakeRetry() {
+        wakeRetryTask?.cancel()
+        wakeRetryTask = nil
+        wakeRetryUsed = false
+    }
+
     private func wakeWordSettingChanged(_ enabled: Bool) {
         if enabled {
             settings.wakeWordFailureReason = nil
             wakeRetryUsed = false
             startWakeListenerIfNeeded()
         } else {
-            wakeRetryTask?.cancel()
-            wakeRetryTask = nil
-            wakeRetryUsed = false
+            resetWakeRetry()
             wakeListener.stop()
         }
     }
@@ -248,9 +252,7 @@ final class LokiController: ObservableObject {
         bubble.wakeListenerArmed = wakeListenerArmed
         switch state {
         case .armed:
-            wakeRetryTask?.cancel()
-            wakeRetryTask = nil
-            wakeRetryUsed = false
+            resetWakeRetry()
         case .retrying(let reason):
             guard !wakeRetryUsed else {
                 disableWakeWord(reason: reason)
@@ -278,9 +280,7 @@ final class LokiController: ObservableObject {
 
     /// Turns the setting off and records why, so Settings can explain it.
     private func disableWakeWord(reason: String) {
-        wakeRetryTask?.cancel()
-        wakeRetryTask = nil
-        wakeRetryUsed = false
+        resetWakeRetry()
         settings.wakeWordFailureReason = reason
         settings.wakeWordEnabled = false
     }
@@ -698,7 +698,6 @@ final class LokiController: ObservableObject {
         pendingQuestion = nil
         activeJobId = nil
         speechOutput.stop()
-        phase = .error
         fail(message, detail: nil)
     }
 
@@ -718,8 +717,7 @@ final class LokiController: ObservableObject {
     // MARK: - Text
 
     func submitQuickReply(_ reply: String) {
-        inputText = reply
-        submitText()
+        submitCommand(reply)
     }
 
     func submitCommand(_ command: String) {
