@@ -215,6 +215,12 @@ def _last_action_hint(state: LokiState) -> str:
             '\nIMPORTANT: You JUST typed text in the previous turn. '
             'If it was a search or form input, press return now with {"action":"key_combo","combo":"return"}.\n'
         )
+    if last_entry.get("action") == "read_page" and str(state.get("page_text") or "").strip():
+        return (
+            '\nIMPORTANT: You JUST read the page in the previous turn (shown in PAGE TEXT above). '
+            'Do NOT call read_page again and do NOT click page navigation links like "Read" or "Article". '
+            'Finish now with {"action":"done","summary":"..."} answering the user from PAGE TEXT.\n'
+        )
     if (
         last_entry.get("action") == "open_app"
         and "error" not in str(last_entry.get("result", "")).lower()

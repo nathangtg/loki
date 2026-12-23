@@ -503,7 +503,12 @@ def _dispatch(
     if action == "read_page":
         if strict_offline():
             return f"Read {len(state.get('page_text') or '')} characters from local Accessibility.", False
-        return _handle_read_page(updates, nt), False
+        res = _handle_read_page(updates, nt)
+        page_text = str(updates.get("page_text") or "")
+        if page_text:
+            src = str(updates.get("page_title") or state.get("current_url") or "Safari page")
+            _append_finding(state, updates, "read", src, page_text[:2000])
+        return res, False
     if action == "web_search":
         return _handle_web_search(decision, state, updates), False
     if action == "read_url":

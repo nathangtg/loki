@@ -75,15 +75,6 @@ def observe_node(state: LokiState) -> dict[str, Any]:
         if safari_text:
             page_text = f"{safari_text}\n{page_text}".strip() if page_text else safari_text
 
-    LOGGER.info(
-        "observe: url=%s title=%s text=%d chars, ax_tree=%d chars, %d element lines",
-        cur_url[:_LOG_URL_CHARS] if cur_url else "(none)",
-        page_title[:_LOG_TITLE_CHARS] if page_title else "(none)",
-        len(page_text),
-        len(ax_tree),
-        elements_str.count("\n") + 1 if elements_str else 0,
-    )
-
     # Preserve richer page_text fetched by an explicit read_page on the immediately preceding step.
     history = state.get("history") or []
     prev_action = history[-1].get("action") if history else None
@@ -92,6 +83,15 @@ def observe_node(state: LokiState) -> dict[str, Any]:
         page_text = existing_text
         if not page_title and state.get("page_title"):
             page_title = str(state["page_title"])
+
+    LOGGER.info(
+        "observe: url=%s title=%s text=%d chars, ax_tree=%d chars, %d element lines",
+        cur_url[:_LOG_URL_CHARS] if cur_url else "(none)",
+        page_title[:_LOG_TITLE_CHARS] if page_title else "(none)",
+        len(page_text),
+        len(ax_tree),
+        elements_str.count("\n") + 1 if elements_str else 0,
+    )
 
     updates: dict[str, Any] = {
         "current_url": cur_url,
