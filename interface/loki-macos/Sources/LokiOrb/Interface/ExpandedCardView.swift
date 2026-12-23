@@ -184,6 +184,7 @@ private struct CardHeader: View {
         .padding(.leading, LokiDesign.Spacing.m)
         .padding(.trailing, LokiDesign.Spacing.l)
         .padding(.vertical, LokiDesign.Spacing.s)
+        .background(WindowDragSurface())
     }
 }
 
@@ -261,6 +262,10 @@ struct InputBar: View {
         .overlay(
             RoundedRectangle(cornerRadius: LokiDesign.Radius.input, style: .continuous)
                 .stroke(inputStroke, lineWidth: inputStrokeWidth)
+        )
+        .lokiDropTarget(
+            controller: controller,
+            highlight: RoundedRectangle(cornerRadius: LokiDesign.Radius.input, style: .continuous)
         )
         .scaleEffect(submitFlash ? 0.992 : 1)
         .animation(LokiDesign.Motion.focus, value: focused)

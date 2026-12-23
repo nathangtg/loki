@@ -58,8 +58,11 @@ struct CompactBubbleView: View {
                         width: LokiDesign.Bubble.compactFrame,
                         height: LokiDesign.Bubble.compactFrame
                     )
+                    .overlay(
+                        WindowDragSurface { controller.toggleVoice() }
+                            .clipShape(Circle().inset(by: LokiDesign.Bubble.compactFrame * 0.22))
+                    )
                     .contentShape(Circle().inset(by: LokiDesign.Bubble.compactFrame * 0.22))
-                    .onTapGesture { controller.toggleVoice() }
                     .contextMenu {
                         Button("Open Conversation") { controller.setExpanded(true) }
                         Button(

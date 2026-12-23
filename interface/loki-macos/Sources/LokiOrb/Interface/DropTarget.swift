@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Turns what the user dropped on Loki into text for the input field.
 enum DroppedContent {
-    static let types: [UTType] = [.fileURL, .plainText]
+    static let types: [UTType] = [.fileURL, .url, .utf8PlainText, .plainText]
 
     /// A file path as it can be pasted after a command: untouched when it only has characters a
     /// shell treats literally, otherwise in single quotes.
@@ -26,11 +26,20 @@ enum DroppedContent {
         var parts: [String] = []
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                if let url = await fileURL(from: provider), url.isFileURL {
+                if let url = await loadURL(from: provider, type: .fileURL), url.isFileURL {
                     parts.append(shellQuoted(url.path))
                 }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                if let url = await loadURL(from: provider, type: .url) {
+                    parts.append(url.isFileURL ? shellQuoted(url.path) : url.absoluteString)
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier) {
+                if let text = await string(from: provider, type: .utf8PlainText) {
+                    let line = singleLine(text)
+                    if !line.isEmpty { parts.append(line) }
+                }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                if let text = await string(from: provider) {
+                if let text = await string(from: provider, type: .plainText) {
                     let line = singleLine(text)
                     if !line.isEmpty { parts.append(line) }
                 }
@@ -39,14 +48,16 @@ enum DroppedContent {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
-    private static func fileURL(from provider: NSItemProvider) async -> URL? {
+    private static func loadURL(from provider: NSItemProvider, type: UTType) async -> URL? {
         await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
                 switch item {
                 case let url as URL:
                     continuation.resume(returning: url)
                 case let data as Data:
                     continuation.resume(returning: URL(dataRepresentation: data, relativeTo: nil))
+                case let str as String:
+                    continuation.resume(returning: URL(string: str))
                 default:
                     continuation.resume(returning: nil)
                 }
@@ -54,9 +65,9 @@ enum DroppedContent {
         }
     }
 
-    private static func string(from provider: NSItemProvider) async -> String? {
+    private static func string(from provider: NSItemProvider, type: UTType) async -> String? {
         await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
+            provider.loadItem(forTypeIdentifier: type.identifier, options: nil) { item, _ in
                 switch item {
                 case let string as String:
                     continuation.resume(returning: string)
