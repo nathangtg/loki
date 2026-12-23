@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import mac_bridge
+
 logger = logging.getLogger(__name__)
 
 
@@ -163,6 +165,22 @@ def get_latest_frame_b64(*, max_age_s: float = 5.0) -> str:
 
 
 def capture_focused_window(path: Path) -> CaptureResult | None:
+    ok, result = mac_bridge.try_call(
+        "capture.window",
+        {"output_path": str(path), "max_edge": 1280},
+        timeout=10.0,
+    )
+    if ok and isinstance(result, dict) and path.exists():
+        return CaptureResult(
+            path=path,
+            window_x=int(result.get("window_x", 0)),
+            window_y=int(result.get("window_y", 0)),
+            window_w=int(result.get("window_w", 0)),
+            window_h=int(result.get("window_h", 0)),
+            is_logical=bool(result.get("is_logical", False)),
+            scale_factor=float(result.get("scale_factor", 1.0)),
+        )
+
     info = _get_frontmost_window_info()
     if info is None:
         return None

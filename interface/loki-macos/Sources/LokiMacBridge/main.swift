@@ -70,6 +70,7 @@ private func healthReport() -> HealthResult {
 
 private func runLoop() {
     let ax = AXEngine()
+    let captureOCR = CaptureAndOCREngine()
 
     while let line = readLine(strippingNewline: true) {
         if line.isEmpty { continue }
@@ -141,6 +142,49 @@ private func runLoop() {
         case "ax.clear_cache":
             ax.clearCache()
             writeResult(id: id, OkResult(ok: true))
+
+        case "capture.window":
+            let outputPath = params["output_path"] as? String
+            let maxEdge = (params["max_edge"] as? NSNumber)?.intValue ?? 1280
+            let marginPx = (params["margin_px"] as? NSNumber)?.intValue ?? 2
+            var secureRects: [CGRect] = []
+            if let rawRects = params["secure_rects"] as? [[NSNumber]] {
+                for r in rawRects where r.count == 4 {
+                    secureRects.append(CGRect(
+                        x: r[0].doubleValue, y: r[1].doubleValue,
+                        width: r[2].doubleValue, height: r[3].doubleValue
+                    ))
+                }
+            }
+            if let result = captureOCR.captureWindow(
+                outputPath: outputPath, maxEdge: maxEdge, secureRects: secureRects, marginPx: marginPx
+            ) {
+                writeResult(id: id, result)
+            } else {
+                writeError(id: id, code: "capture_failed", message: "Could not capture focused window")
+            }
+
+        case "vision.ocr":
+            let imagePath = params["image_path"] as? String ?? ""
+            let accurate = (params["accurate"] as? Bool) ?? true
+            if let result = captureOCR.recognizeText(imagePath: imagePath, accurate: accurate) {
+                writeResult(id: id, result)
+            } else {
+                writeError(id: id, code: "ocr_failed", message: "Vision OCR failed")
+            }
+
+        case "vision.capture_ocr":
+            let maxEdge = (params["max_edge"] as? NSNumber)?.intValue ?? 1280
+            let accurate = (params["accurate"] as? Bool) ?? true
+            if let result = captureOCR.captureAndRecognizeText(maxEdge: maxEdge, accurate: accurate) {
+                writeResult(id: id, result)
+            } else {
+                writeError(id: id, code: "capture_ocr_failed", message: "In-memory capture and OCR failed")
+            }
+
+        case "display.scale":
+            let imagePath = params["image_path"] as? String
+            writeResult(id: id, captureOCR.displayScale(imagePath: imagePath))
 
         default:
             writeError(id: id, code: "unknown_op", message: "Unknown operation: \(op)")
