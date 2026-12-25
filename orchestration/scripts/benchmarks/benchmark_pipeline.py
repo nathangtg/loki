@@ -26,6 +26,7 @@ configure_offline_environment()
 
 from src.graph import config, telemetry
 from src.graph.runner import run_graph
+from src.inference.config import INFER_MODE
 
 DEFAULT_GOALS = Path(__file__).resolve().parent / "benchmark_goals.json"
 
@@ -95,6 +96,7 @@ def _machine() -> dict[str, Any]:
 def _settings() -> dict[str, Any]:
     return {
         "backend": config.LLM_BACKEND,
+        "infer_mode": INFER_MODE,
         "model": os.path.basename(config.MODEL_PATH),
         "mmproj_set": bool(config.MMPROJ_PATH),
         "n_ctx": config.N_CTX,

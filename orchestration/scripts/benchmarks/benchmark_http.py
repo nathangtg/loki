@@ -255,7 +255,9 @@ def _add_inference_metrics(trace: RunTrace, marks: dict[str, float]) -> dict:
     metrics = {"llm_calls": len(calls)}
     if calls:
         marks["llm_ms"] = sum(call.seconds for call in calls) * 1000
-        for name in ("prefill_ms", "decode_ms", "prompt_tokens", "completion_tokens", "evaluated_prompt_tokens"):
+        for name in (
+            "prefill_ms", "decode_ms", "prompt_tokens", "completion_tokens", "evaluated_prompt_tokens", "reused_tokens"
+        ):
             values = [getattr(call, name) for call in calls]
             if all(value is not None for value in values):
                 if name.endswith("_ms"):

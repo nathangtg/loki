@@ -439,3 +439,119 @@ Same machine, same session. Measured `readiness.readiness()` (cold + 30 warm run
 | **Combined `phys_footprint` delta** | **+64.0 MB** | **+3.0 MB** | **-61.0 MB (-95.3%)** |
 | PyObjC modules loaded | `true` | **`false`** | eliminated |
 | Warm `/ready` p50 | 0.007 ms | 0.360 ms | +0.353 ms IPC RTT |
+
+## 2026-12-25: Strict-offline structured inference baseline
+
+Apple M4 with 16 GiB, macOS 27.4, Python 3.12.11, base `1487b6c` plus the benchmark harness
+in this change. Both runs used the verified local Gemma 4 E2B Q4_K_M GGUF,
+llama-cpp-python 0.3.33 with Metal offload, in process, `n_ctx=4096`, KV `q8_0`, and greedy
+decoding. The harness generated action JSON without executing any action. Each profile ran in
+a fresh process with one interleaved warm-up round excluded and 30 measured rounds per case.
+
+All timings are p50 / p95 in milliseconds. Prefill and decode are llama.cpp context timings;
+call spans `call_llm` and also includes work outside those two counters.
+
+| Profile | Case | Call | Prefill | Decode | Verified |
+| :-- | :-- | --: | --: | --: | --: |
+| Standard (512, mlock on) | Type text | 1,037.4 / 1,111.3 | 164.3 / 181.5 | 427.1 / 470.8 | 30/30 |
+| | Click | 691.3 / 761.8 | 214.3 / 240.0 | 224.9 / 251.8 | 30/30 |
+| | Open app | 560.7 / 617.0 | 113.6 / 124.7 | 223.9 / 253.0 | 30/30 |
+| | Done | 464.5 / 518.3 | 168.3 / 186.1 | 143.8 / 164.4 | 30/30 |
+| Forced 8 GB (256, mlock off) | Type text | 1,412.9 / 1,583.7 | 230.0 / 262.1 | 513.3 / 555.4 | 30/30 |
+| | Click | 922.6 / 1,016.8 | 263.5 / 288.1 | 278.0 / 296.3 | 30/30 |
+| | Open app | 781.0 / 827.1 | 149.8 / 161.7 | 267.8 / 281.7 | 30/30 |
+| | Done | 625.6 / 706.2 | 218.3 / 245.7 | 179.8 / 196.1 | 30/30 |
+
+Both profiles had the same median token counts per case:
+
+| Case | Prompt | Engine evaluated prompt | Engine reused | Completion |
+| :-- | --: | --: | --: | --: |
+| Type text | 628 | 74 | 20 | 21 |
+| Click | 663 | 109 | 10 | 11 |
+| Open app | 605 | 51 | 10 | 11 |
+| Done | 642 | 88 | 6 | 7 |
+
+| Profile | Cold first result (from runner entry) | `phys_footprint` after warm-up / at end / lifetime peak | Measured-round page-ins / swap-ins / swap-outs |
+| :-- | --: | --: | --: |
+| Standard | 3,985.8 ms | 507.0 / 569.0 / 569.0 MiB | 39,127 / 0 / 0 |
+| Forced 8 GB | 3,731.2 ms | 480.6 / 533.6 / 533.6 MiB | 9,026 / 0 / 0 |
+
+Cold first result includes GGUF verification, loading and the first complete response; the
+OS page cache was not flushed. The VM counters are system-wide, not attributable to the
+benchmark process. `phys_footprint` is for the inference process and does not account for all
+resident mapped model pages. The forced profile on this host does not qualify the 8 GB budget.
+
+**Decision:** No batch sweep or setting change. On the standard profile, prefill exceeded
+decode in only 30 of 120 calls, and no warm call reported more than 109 evaluated prompt
+tokens. The two profiles also differed in mlock, so their latency difference does not establish
+a batch-size effect. No candidate advanced to the HTTP check. In standard-profile calls,
+the median time outside prefill and decode was 152.3–443.8 ms depending on the case (calculated
+per call before taking the median). Profile that gap and decode on the current backend before
+deciding whether to tune inference further. These runs neither measure MLX grammar performance
+nor establish a reason to change Metal eviction policy.
+
+### How to reproduce
+
+From `orchestration/`, with the existing GGUF in `../models/`, run the two profiles sequentially:
+
+```bash
+export LOKI_IGNORE_SAVED_MODEL=1 LOKI_LLM_BACKEND=llamacpp LOKI_INFER_MODE=inprocess LOKI_OFFLINE_STRICT=1
+export LOKI_MODEL_PATH="$PWD/../models/gemma-4-E2B-it-Q4_K_M.gguf" LOKI_MODEL_PATH_SHA256=
+export LOKI_N_CTX=4096 LOKI_N_GPU_LAYERS=-1 LOKI_KV_TYPE=8 LOKI_CHAT_FORMAT=auto
+export LOKI_PROMPT_CACHE_MB=0 LOKI_SPECULATIVE_MODE=none LOKI_LORA_PATH= LOKI_DRAFT_MODEL_PATH= LOKI_MMPROJ_PATH=
+out=$(mktemp -d "${TMPDIR:-/tmp}/loki-inference.XXXXXX")
+LOKI_MEMORY_PROFILE=standard LOKI_N_BATCH=512 LOKI_MLOCK=1 \
+  uv run --frozen python scripts/benchmarks/benchmark_models.py --label standard-512 --runs 30 --out "$out/standard-512.json"
+LOKI_MEMORY_PROFILE=8gb LOKI_N_BATCH=256 LOKI_MLOCK=0 \
+  uv run --frozen python scripts/benchmarks/benchmark_models.py --label forced-8gb-256 --runs 30 --out "$out/forced-8gb-256.json"
+```
+
+## 2026-12-25: Native llama-server versus the Python binding
+
+Same M4 with 16 GiB and macOS 27.4; base `1421820` plus the comparison harness. Python used
+llama-cpp-python 0.3.33; the installed native server was build 9850 (`4f31eedb0`).
+The runner sent the native server the exact token IDs captured from Loki's Python chat
+formatter, plus the same verified GGUF, GBNF action grammar, stop strings, penalties, and
+greedy temperature. Both had one request in flight, context 4096, batch and microbatch 512,
+full Metal offload and SWA, `q8_0` KV, mlock, and 5 decode / 10 batch threads. Both reused
+live prompt KV, with no separate prompt RAM cache. The Python model was closed before
+starting the private Unix-socket worker. No actions were executed.
+
+**Warm call latency** (p50 / p95, milliseconds; 30 measured interleaved rounds after one
+warm-up round):
+
+| Case | Python | Native | Native speedup (p50) | Matched parsed decisions |
+| :-- | --: | --: | --: | --: |
+| Type text | 1,095.6 / 1,131.1 | 794.4 / 856.7 | 1.38x | 30/30 |
+| Click | 735.3 / 774.9 | 613.6 / 658.2 | 1.20x | 30/30 |
+| Open app | 592.3 / 623.8 | 454.5 / 488.6 | 1.30x | 30/30 |
+| Done | 488.7 / 509.1 | 445.8 / 468.9 | 1.10x | 30/30 |
+
+- Each backend passed 120/120 fixture checks. Both evaluated the same number of prompt
+  tokens per case (74, 109, 51, and 88 respectively). Native reported one more completion
+  token per case; parsed output parity does not imply token or stop-count parity.
+- The Python runner's lifetime physical footprint was 593.7 MiB; the native worker's
+  was 221.8 MiB. This is not a system-memory comparison: the processes include different
+  software and the figures do not fully account for mapped model pages.
+- A separate five-round diagnostic inserted a GPU synchronization before each Python
+  `sample` call. For click, median time per request was 570.2 ms in the inserted wait and
+  415.9 ms inside `sample` after the wait. All 20 decisions matched in that run. The
+  diagnostic changes the schedule and is not part of the headline comparison. Native
+  `/completion` does not expose a separate sampler clock; its `predicted_ms` is a server
+  generation interval, not the same counter as Python's `t_eval_ms`.
+- The installed native source
+  [checks the sampled candidate against the grammar first](https://github.com/ggml-org/llama.cpp/blob/4f31eedb0/common/sampling.cpp#L577-L623)
+  and applies the grammar to all candidates only when it needs to resample. The Python
+  binding puts the grammar in the sampling chain before greedy selection. That's a concrete
+  difference to isolate next, not proof that it accounts for the entire gain. The two
+  builds use different engine revisions, and direct native `/completion` bypasses both
+  chat formatting and Loki's Rust router. No production backend was switched.
+
+From `orchestration/` with the same already installed `llama-server` and verified local GGUF:
+
+```bash
+out=$(mktemp -d "${TMPDIR:-/tmp}/loki-native-results.XXXXXX")
+uv run --frozen python scripts/benchmarks/benchmark_llama_native.py --out "$out/native.json"
+uv run --frozen python scripts/benchmarks/benchmark_llama_native.py \
+  --runs 5 --split-sample-wait --out "$out/sampling-diagnostic.json"
+```
