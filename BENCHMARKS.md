@@ -505,3 +505,53 @@ LOKI_MEMORY_PROFILE=standard LOKI_N_BATCH=512 LOKI_MLOCK=1 \
 LOKI_MEMORY_PROFILE=8gb LOKI_N_BATCH=256 LOKI_MLOCK=0 \
   uv run --frozen python scripts/benchmarks/benchmark_models.py --label forced-8gb-256 --runs 30 --out "$out/forced-8gb-256.json"
 ```
+
+## 2026-12-25: Native llama-server versus the Python binding
+
+Same M4 with 16 GiB and macOS 27.4; base `1421820` plus the comparison harness. Python used
+llama-cpp-python 0.3.33; the installed native server was build 9850 (`4f31eedb0`).
+The runner sent the native server the exact token IDs captured from Loki's Python chat
+formatter, plus the same verified GGUF, GBNF action grammar, stop strings, penalties, and
+greedy temperature. Both had one request in flight, context 4096, batch and microbatch 512,
+full Metal offload and SWA, `q8_0` KV, mlock, and 5 decode / 10 batch threads. Both reused
+live prompt KV, with no separate prompt RAM cache. The Python model was closed before
+starting the private Unix-socket worker. No actions were executed.
+
+**Warm call latency** (p50 / p95, milliseconds; 30 measured interleaved rounds after one
+warm-up round):
+
+| Case | Python | Native | Native speedup (p50) | Matched parsed decisions |
+| :-- | --: | --: | --: | --: |
+| Type text | 1,095.6 / 1,131.1 | 794.4 / 856.7 | 1.38x | 30/30 |
+| Click | 735.3 / 774.9 | 613.6 / 658.2 | 1.20x | 30/30 |
+| Open app | 592.3 / 623.8 | 454.5 / 488.6 | 1.30x | 30/30 |
+| Done | 488.7 / 509.1 | 445.8 / 468.9 | 1.10x | 30/30 |
+
+- Each backend passed 120/120 fixture checks. Both evaluated the same number of prompt
+  tokens per case (74, 109, 51, and 88 respectively). Native reported one more completion
+  token per case; parsed output parity does not imply token or stop-count parity.
+- The Python runner's lifetime physical footprint was 593.7 MiB; the native worker's
+  was 221.8 MiB. This is not a system-memory comparison: the processes include different
+  software and the figures do not fully account for mapped model pages.
+- A separate five-round diagnostic inserted a GPU synchronization before each Python
+  `sample` call. For click, median time per request was 570.2 ms in the inserted wait and
+  415.9 ms inside `sample` after the wait. All 20 decisions matched in that run. The
+  diagnostic changes the schedule and is not part of the headline comparison. Native
+  `/completion` does not expose a separate sampler clock; its `predicted_ms` is a server
+  generation interval, not the same counter as Python's `t_eval_ms`.
+- The installed native source
+  [checks the sampled candidate against the grammar first](https://github.com/ggml-org/llama.cpp/blob/4f31eedb0/common/sampling.cpp#L577-L623)
+  and applies the grammar to all candidates only when it needs to resample. The Python
+  binding puts the grammar in the sampling chain before greedy selection. That's a concrete
+  difference to isolate next, not proof that it accounts for the entire gain. The two
+  builds use different engine revisions, and direct native `/completion` bypasses both
+  chat formatting and Loki's Rust router. No production backend was switched.
+
+From `orchestration/` with the same already installed `llama-server` and verified local GGUF:
+
+```bash
+out=$(mktemp -d "${TMPDIR:-/tmp}/loki-native-results.XXXXXX")
+uv run --frozen python scripts/benchmarks/benchmark_llama_native.py --out "$out/native.json"
+uv run --frozen python scripts/benchmarks/benchmark_llama_native.py \
+  --runs 5 --split-sample-wait --out "$out/sampling-diagnostic.json"
+```

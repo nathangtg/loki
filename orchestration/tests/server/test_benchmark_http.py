@@ -1,4 +1,5 @@
 from scripts.benchmarks import benchmark_http
+from src.inference.telemetry import LlmCall, RunTrace
 
 
 def test_http_benchmark_observes_real_dispatch_with_fake_app_state():
@@ -39,3 +40,12 @@ def test_local_benchmark_interleaves_goals_and_excludes_first_round(monkeypatch)
 def test_local_benchmark_does_not_accept_wrong_answers_that_contain_the_expected_number():
     assert benchmark_http._verified_local_reply("chat_units", "180.", "")
     assert not benchmark_http._verified_local_reply("chat_units", "180 is wrong; the answer is 300.", "")
+
+
+def test_local_benchmark_reports_zero_reuse_but_omits_unavailable_reuse():
+    call = LlmCall(stage="plan", seconds=0.5, prompt_tokens=30, evaluated_prompt_tokens=30, reused_tokens=0)
+    trace = RunTrace(goal="fixture", llm_calls=[call])
+    assert benchmark_http._add_inference_metrics(trace, {})["reused_tokens"] == 0
+
+    call.reused_tokens = None
+    assert "reused_tokens" not in benchmark_http._add_inference_metrics(trace, {})

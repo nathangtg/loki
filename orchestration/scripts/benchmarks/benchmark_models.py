@@ -17,7 +17,6 @@ _ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(_ROOT / "orchestration"))
 
 from scripts.benchmarks.memory_budget import _vm_counters  # noqa: E402
-from src.inference import telemetry  # noqa: E402
 from src.runtime_memory import (  # noqa: E402
     lifetime_max_phys_footprint,
     memory_profile,
@@ -80,6 +79,8 @@ _SCENARIOS = [
 
 
 def _summary(rows: list[dict]) -> dict:
+    from src.inference import telemetry
+
     report = {"verified": sum(row["verified"] for row in rows), "runs": len(rows)}
     for key in _METRICS:
         values = [row[key] for row in rows if row[key] is not None]
@@ -147,6 +148,7 @@ def main() -> int:
 
     from src.graph.grammars import ACTION_GRAMMAR, load_grammar
     from src.graph.prompts import REASON_SYSTEM
+    from src.inference import telemetry
     from src.inference.llm import call_llm, extract_json
 
     before_footprint = phys_footprint()
